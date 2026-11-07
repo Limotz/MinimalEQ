@@ -370,7 +370,7 @@ class HelperMonitor implements AppMonitor, PerAppEngine, SpectrumSource {
   }
 
   // Uscendo l'helper deve avere il tempo di riportare le app spostate su CABLE all'uscita
-  // normale: si chiede "quit" e si aspetta che finisca; lo si chiude a forza solo se non risponde.
+  // normale: si chiede "quit" e si aspetta che finisca (al massimo 2 secondi, poi continua da solo).
   async dispose(): Promise<void> {
     this.disposed = true;
     const p = this.proc;
@@ -381,7 +381,8 @@ class HelperMonitor implements AppMonitor, PerAppEngine, SpectrumSource {
       setTimeout(() => res(false), 2000);
     });
     try { p.stdin?.end('quit\n'); } catch { /* già chiuso */ }
-    if (!(await exited)) p.kill();
+    // se ci mette di più non lo si chiude a forza: è staccato da MinimalEQ e finisce il lavoro da solo
+    if (!(await exited)) p.unref();
   }
 }
 

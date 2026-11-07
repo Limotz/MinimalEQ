@@ -272,6 +272,25 @@ namespace MinimalEQHelper
             }
         }
 
+        // Uscita dell'helper: le app spostate tornano all'uscita normale. Quelle che ora non suonano
+        // (app chiusa) le riporta indietro un "restore" separato, appena risuonano.
+        static readonly object finishGate = new object();
+        static void Finish()
+        {
+            lock (finishGate)
+            {
+                engine.Shutdown();
+                if (!engine.HasLeftovers) return;
+                try
+                {
+                    serveMutex.Dispose(); // altrimenti il restore vede MinimalEQ ancora aperto e si ferma
+                    var psi = new ProcessStartInfo(Process.GetCurrentProcess().MainModule.FileName, "restore") { UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden }; // senza ereditare le pipe di MinimalEQ
+                    Process.Start(psi).Dispose();
+                }
+                catch { }
+            }
+        }
+
         static int Serve(int ownPid)
         {
             serveMutex = new Mutex(false, ServeMutex);
@@ -339,7 +358,7 @@ namespace MinimalEQHelper
                 }
                 catch { }
                 // MinimalEQ si è chiuso: le app spostate tornano all'uscita normale, poi si chiude anche l'helper
-                engine.Shutdown();
+                Finish();
                 Environment.Exit(0);
             });
             input.IsBackground = true;
@@ -369,7 +388,7 @@ namespace MinimalEQHelper
                 sb.Append('}');
                 // pipe chiusa = MinimalEQ si è chiuso (anche per un crash): prima di uscire le app
                 // spostate tornano all'uscita normale
-                if (!writeLine(sb.ToString())) { engine.Shutdown(); return 0; }
+                if (!writeLine(sb.ToString())) { Finish(); return 0; }
                 Thread.Sleep(1000);
             }
         }

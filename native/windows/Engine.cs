@@ -544,7 +544,9 @@ namespace MinimalEQHelper
                 List<SessionInfo> sessions;
                 try { sessions = Sessions(out deviceIds, out defaultId); }
                 catch { en = null; return false; }
-                ReturnLeftovers(sessions, savedPark, new List<Channel>(), false);
+                string parkId;
+                lock (gate) parkId = park ?? savedPark;
+                ReturnLeftovers(sessions, parkId, new List<Channel>(), false);
                 SaveRouted();
                 return pending.Count == 0;
             }
@@ -790,8 +792,32 @@ namespace MinimalEQHelper
             {
                 if (shut) return;
                 shut = true;
+                int before = routed.Count;
                 try { StopAll(); } catch { }
+                // anche i processi che questo helper non ha spostato di persona (Edge e Spotify cambiano
+                // spesso il processo che suona, l'helper può essere ripartito): tutti quelli dell'elenco
+                // che ora stanno sul parcheggio tornano all'uscita normale
+                try
+                {
+                    List<string> ids; string def;
+                    var sessions = Sessions(out ids, out def);
+                    string parkId;
+                    lock (gate) parkId = park ?? savedPark;
+                    ReturnLeftovers(sessions, parkId, new List<Channel>(), false);
+                    SaveRouted();
+                }
+                catch { }
+                Log("chiusura: " + before + " processi spostati, restano da riportare: " + (pending.Count == 0 ? "nessuno" : string.Join(", ", pending)));
             }
+        }
+
+        // ci sono app rimaste sul parcheggio (app chiusa: si riporta indietro quando risuona)
+        public bool HasLeftovers { get { lock (tickLock) return pending.Count > 0; } }
+
+        void Log(string msg)
+        {
+            try { File.WriteAllText(Path.Combine(Path.GetDirectoryName(routedFile), "helper-log.txt"), DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + msg + "\r\n"); }
+            catch { }
         }
 
         string Status(List<string> deviceIds, string defaultId, string err)
