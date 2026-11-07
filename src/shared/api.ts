@@ -35,7 +35,19 @@ export const CH = {
   analysisFinish: 'meq:analysis-finish',
   analysisStop: 'meq:analysis-stop',
   analysisCreate: 'meq:analysis-create',
+  dialog: 'meq:dialog',          // main -> interfaccia: mostra una finestra di messaggio
+  dialogReply: 'meq:dialog-reply',
 } as const;
+
+// ---------- finestre di messaggio (disegnate dall'interfaccia, non quelle di Windows) ----------
+
+export interface DialogRequest {
+  id: number;
+  title: string;
+  message: string;
+  buttons: string[];   // [0] = azione principale; l'ultimo = annulla (se ce n'è più di uno)
+  danger: boolean;     // azione distruttiva: bottone rosso e focus iniziale su "Annulla"
+}
 
 // ---------- analisi intelligente ----------
 
@@ -173,4 +185,7 @@ export interface MeqApi {
   // crea il profilo, lo collega all'app e lo seleziona; restituisce il nome usato
   analysisCreate(name: string, bands: Band[], exe: string): Promise<string | null>;
   onAnalysis(cb: (m: AnalysisMsg) => void): () => void;
+  // finestre di messaggio: il processo principale chiede, l'interfaccia risponde col bottone scelto
+  onDialog(cb: (d: DialogRequest) => void): () => void;
+  dialogReply(id: number, button: number): Promise<void>;
 }

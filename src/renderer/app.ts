@@ -5,6 +5,7 @@ import { effectivePreamp, fmtGain } from '../shared/dsp';
 import { EqGraph } from './graph';
 import { AnalysisDialog } from './analysis';
 import { AppPicker } from './picker';
+import { MessageDialogs } from './dialog';
 
 declare global { interface Window { meq: MeqApi } }
 const meq = window.meq;
@@ -45,6 +46,7 @@ const graph = new EqGraph($<HTMLCanvasElement>('graph'), {
 });
 const analysis = new AnalysisDialog(meq, () => st);
 const picker = new AppPicker(meq, () => st);
+const dialogs = new MessageDialogs(meq);
 
 function openAnalysis(): void {
   closeProfilePanel();
@@ -458,7 +460,7 @@ function wire(): void {
     if (!$('settingsPanel').hidden && !$('settingsPanel').contains(t) && !$('gear').contains(t)) closeSettingsPanel();
   });
   document.addEventListener('keydown', e => {
-    if (e.key !== 'Escape' || renaming) return;
+    if (e.key !== 'Escape' || renaming || dialogs.open) return;
     if (picker.open) { picker.close(); return; }
     if (analysis.open) { analysis.close(); return; }
     if (!$('setup').hidden) { closeSetup(); return; }

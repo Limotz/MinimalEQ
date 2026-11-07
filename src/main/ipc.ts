@@ -2,7 +2,7 @@
 // (2) valida tipi e valori degli argomenti, (3) chiama il motore. Nessun canale generico
 // tipo "esegui questo" o "leggi questo file": solo azioni precise.
 import { dialog, ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
-import { CH, type AppState, type EditPatch, type SetupActionId } from '../shared/api';
+import { CH, type AppState, type DialogRequest, type EditPatch, type SetupActionId } from '../shared/api';
 import { cleanApp, cleanBands, cleanName, cleanPreamp, LIMITS, WAVES } from '../shared/model';
 import type { Engine } from './engine';
 import type { Platform } from './platform/types';
@@ -40,11 +40,35 @@ export function registerIpc(d: Deps): void {
     });
   };
 
-  const box = async (message: string, type: 'info' | 'warning' | 'question' = 'info', buttons = ['OK']) => {
+  // Finestre di messaggio: le disegna l'interfaccia (stesso tema dell'app) e risponde con l'indice
+  // del bottone; annullare (Esc, clic fuori) = ultimo bottone. Se la finestra non è visibile si
+  // ripiega sulla finestra di sistema.
+  let nextDialog = 1;
+  const waiting = new Map<number, (button: number) => void>();
+  const box = async (title: string, message = '', opts: { buttons?: string[]; danger?: boolean } = {}): Promise<number> => {
+    const buttons = opts.buttons ?? ['OK'];
+    const cancel = buttons.length - 1;
     const w = d.getWindow();
-    const opts = { message, type, buttons, title: 'MinimalEQ', defaultId: 0, cancelId: buttons.length - 1, noLink: true };
-    return (w ? await dialog.showMessageBox(w, opts) : await dialog.showMessageBox(opts)).response;
+    if (!w || w.isDestroyed() || !w.isVisible()) {
+      const o = { title: 'MinimalEQ', message: title, detail: message, buttons, defaultId: 0, cancelId: cancel, noLink: true };
+      return (w && !w.isDestroyed() ? await dialog.showMessageBox(w, o) : await dialog.showMessageBox(o)).response;
+    }
+    const id = nextDialog++;
+    const req: DialogRequest = { id, title, message, buttons, danger: !!opts.danger };
+    return new Promise<number>(resolve => {
+      waiting.set(id, resolve);
+      // se la finestra si chiude prima della risposta vale "annulla"
+      w.once('closed', () => { if (waiting.delete(id)) resolve(cancel); });
+      w.webContents.send(CH.dialog, req);
+    });
   };
+  handle(CH.dialogReply, (id: unknown, button: unknown) => {
+    if (typeof id !== 'number' || typeof button !== 'number' || !Number.isInteger(button)) throw new BadInput('risposta non valida');
+    const done = waiting.get(id);
+    if (!done) return;
+    waiting.delete(id);
+    done(button);
+  });
 
   handle(CH.getState, () => d.state());
 
@@ -57,14 +81,14 @@ export function registerIpc(d: Deps): void {
     const n = cleanName(to);
     if (!n) return false;
     const r = engine.rename(str(from), n);
-    if (r === 'exists') { await box(`Esiste già un profilo chiamato "${n}".`); return false; }
+    if (r === 'exists') { await box('Nome già usato', `Esiste già un profilo chiamato "${n}": scegline un altro.`); return false; }
     return r === 'ok';
   });
 
   handle(CH.remove, async (name: unknown) => {
     const n = str(name);
     if (!engine.canRemove(n)) return; // il predefinito non si elimina (l'interfaccia non lo propone)
-    const answer = await box(`Eliminare il profilo "${n}"?`, 'question', ['Elimina', 'Annulla']);
+    const answer = await box(`Eliminare "${n}"?`, 'Le app collegate torneranno all\'audio normale. Non si può annullare.', { buttons: ['Elimina', 'Annulla'], danger: true });
     if (answer === 0) engine.remove(n);
   });
 
@@ -101,7 +125,7 @@ export function registerIpc(d: Deps): void {
       const app = cleanApp(file);
       if (!app) continue;
       const movedFrom = engine.addApp(n, app);
-      if (movedFrom) await box(`${app} era collegata al profilo "${movedFrom}": ora è collegata a "${n}".`);
+      if (movedFrom) await box('App spostata', `${app} era collegata a "${movedFrom}": ora è collegata a "${n}".`);
     }
   });
 
@@ -111,7 +135,7 @@ export function registerIpc(d: Deps): void {
     const a = cleanApp(exe);
     if (!a) throw new BadInput('app non valida');
     const movedFrom = engine.addApp(n, a);
-    if (movedFrom) await box(`${a} era collegata al profilo "${movedFrom}": ora è collegata a "${n}".`);
+    if (movedFrom) await box('App spostata', `${a} era collegata a "${movedFrom}": ora è collegata a "${n}".`);
   });
 
   handle(CH.appCatalog, async () => {
@@ -153,7 +177,7 @@ export function registerIpc(d: Deps): void {
     const a = str(id) as SetupActionId;
     if (!SETUP_ACTIONS.includes(a)) throw new BadInput('azione non valida');
     if (a === 'restart') {
-      const answer = await box('Riavviare il PC adesso?\n\nSalva prima il lavoro aperto nelle altre app.', 'question', ['Riavvia', 'Annulla']);
+      const answer = await box('Riavviare il PC adesso?', 'Salva prima il lavoro aperto nelle altre app.', { buttons: ['Riavvia', 'Annulla'] });
       if (answer !== 0) return;
     }
     await d.setup.run(a);
@@ -213,7 +237,7 @@ export function registerIpc(d: Deps): void {
     const ok = await d.platform.backend.link();
     engine.evaluate(true); // scrive subito il profilo attivo nel file appena collegato
     await engine.refreshBackend();
-    if (ok) await box('Collegato!\n\nSe l\'audio non cambia, apri il Configurator di Equalizer APO, verifica che sia spuntato il dispositivo audio che usi (cuffie, DAC o scheda audio) e riavvia il PC.');
-    else await box('Collegamento non riuscito: servono i permessi di amministratore e la richiesta è stata annullata.', 'warning');
+    if (ok) await box('Collegato', 'Se l\'audio non cambia, apri il Configurator di Equalizer APO, verifica che sia spuntato il dispositivo audio che usi (cuffie, DAC o scheda audio) e riavvia il PC.');
+    else await box('Collegamento non riuscito', 'Servono i permessi di amministratore e la richiesta è stata annullata.');
   });
 }
