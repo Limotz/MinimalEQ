@@ -4,6 +4,7 @@ import { DEFAULT_Q, LIMITS, themeOf, waveOf, WAVES, type Band, type Profile, typ
 import { effectivePreamp, fmtGain } from '../shared/dsp';
 import { EqGraph } from './graph';
 import { AnalysisDialog } from './analysis';
+import { AppPicker } from './picker';
 
 declare global { interface Window { meq: MeqApi } }
 const meq = window.meq;
@@ -44,6 +45,7 @@ const graph = new EqGraph($<HTMLCanvasElement>('graph'), {
   },
 });
 const analysis = new AnalysisDialog(meq, () => st);
+const picker = new AppPicker(meq, () => st);
 
 function openAnalysis(): void {
   closeProfilePanel();
@@ -148,15 +150,18 @@ function renderChips(): void {
 }
 
 // con la configurazione guidata (Windows) il pulsante in basso apre il wizard invece di link/download
-const setupPending = () => st.setup.supported && st.setup.checked && !st.setup.ready;
+const setupPending = () => st.setup.supported && !st.setup.ready;
 
 function renderFooter(): void {
   const f = $('footer');
   const btn = $<HTMLButtonElement>('backendBtn');
   if (setupPending()) {
     const todo = st.setup.steps.find(x => !x.optional && x.state !== 'done');
-    f.textContent = '⚠  ' + (todo?.id === 'restart' ? 'Riavvia il PC per attivare l\'EQ.' : 'Configurazione da completare: l\'EQ non è ancora attivo su tutto l\'audio.');
-    f.className = '';
+    // un errore (es. programma di supporto mancante) si dice per quello che è, non come "da completare"
+    f.textContent = '⚠  ' + (todo?.state === 'error' ? todo.detail
+      : todo?.id === 'restart' ? 'Riavvia il PC per attivare l\'EQ.'
+      : 'Configurazione da completare: l\'EQ non è ancora attivo su tutto l\'audio.');
+    f.className = todo?.state === 'error' ? 'err' : '';
     btn.hidden = false;
     btn.textContent = 'Completa la configurazione';
     return;
@@ -191,7 +196,7 @@ function renderSetup(): void {
   // l'app chiede di mostrarla (primo avvio, nuova uscita senza EQ, EQ per app senza VB-CABLE)
   if (s.openSeq > seenSetupSeq) {
     seenSetupSeq = s.openSeq;
-    if ($('setup').hidden && s.checked) { openSetup(); return; }
+    if ($('setup').hidden) { openSetup(); return; }
   }
   if ($('setup').hidden) return;
   const list = $('setupSteps');
@@ -451,6 +456,7 @@ function wire(): void {
   });
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape' || renaming) return;
+    if (picker.open) { picker.close(); return; }
     if (analysis.open) { analysis.close(); return; }
     if (!$('setup').hidden) { closeSetup(); return; }
     closeProfilePanel();
@@ -514,7 +520,11 @@ function wire(): void {
   $('preUp').addEventListener('click', () => setPre(sel.Preamp + 0.5));
   $('preDown').addEventListener('click', () => setPre(sel.Preamp - 0.5));
 
-  $('addApp').addEventListener('click', () => void meq.addApps(sel.Name));
+  // dove c'è il catalogo (Windows) si apre il selettore con icone; altrove la scelta del file
+  $('addApp').addEventListener('click', () => {
+    if (st.platform === 'win32') picker.show(sel.Name);
+    else void meq.addApps(sel.Name);
+  });
 
   // salva / annulla: anche con Ctrl+S e Ctrl+Z (se non stai scrivendo in un campo)
   const save = () => { if (st.dirty.includes(sel.Name)) void meq.saveProfile(sel.Name); };
@@ -522,7 +532,7 @@ function wire(): void {
   $('saveBtn').addEventListener('click', save);
   $('revertBtn').addEventListener('click', revert);
   document.addEventListener('keydown', e => {
-    if (!(e.ctrlKey || e.metaKey) || e.altKey || !$('setup').hidden || analysis.open) return;
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || !$('setup').hidden || analysis.open || picker.open) return;
     const k = e.key.toLowerCase();
     if (k === 's') { e.preventDefault(); save(); }
     else if (k === 'z' && !(document.activeElement instanceof HTMLInputElement)) { e.preventDefault(); revert(); }

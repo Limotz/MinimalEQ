@@ -27,29 +27,71 @@ export class SetupManager extends EventEmitter<{ change: []; installed: []; cabl
   private lastDefault: string | null = null;
   private apoDevices = new Set<string>();
   private key = '';
+  private failure: string | null = null;   // il programma di supporto non risponde
+  // prima configurazione automatica: 'idle' = da fare, 'running' = in corso, 'done' = già tentata
+  private auto: 'idle' | 'running' | 'done' = 'idle';
+  private linker: (() => Promise<boolean>) | null = null;
 
   constructor(private readonly provider: SetupProvider | undefined, private readonly file: string) {
     super();
   }
 
-  async start(): Promise<void> {
+  async start(link: () => Promise<boolean>): Promise<void> {
+    this.linker = link;
     try {
-      const j = JSON.parse(await readFile(this.file, 'utf8')) as { restartAfter?: unknown };
+      const j = JSON.parse(await readFile(this.file, 'utf8')) as { restartAfter?: unknown; autoDone?: unknown };
       if (typeof j.restartAfter === 'number') this.restartAfter = j.restartAfter;
+      if (j.autoDone === true) this.auto = 'done';
     } catch { /* primo avvio */ }
     this.provider?.onSys(s => this.onSys(s));
+    this.provider?.onFail(reason => {
+      if (this.failure === reason) return;
+      this.failure = reason;
+      this.key = '';
+      this.emit('change');
+    });
   }
 
   private bootTime(): number { return Date.now() - os.uptime() * 1000; }
   private get restartNeeded(): boolean { return this.restartAfter > this.bootTime(); }
 
+  private async save(): Promise<void> {
+    try {
+      await writeFile(this.file, JSON.stringify({ restartAfter: this.restartAfter, autoDone: this.auto === 'done' }), 'utf8');
+    } catch { /* non grave */ }
+  }
+
   private async markRestart(): Promise<void> {
     this.restartAfter = Date.now();
-    try { await writeFile(this.file, JSON.stringify({ restartAfter: this.restartAfter }), 'utf8'); } catch { /* non grave */ }
+    await this.save();
+  }
+
+  // ---------- prima configurazione automatica ----------
+
+  // Al primo avvio MinimalEQ installa da solo quello che manca: una sola richiesta di permessi,
+  // nessun pulsante da premere. Si tenta UNA volta sola nella vita dell'installazione: se va male
+  // (permessi negati, rete, antivirus) restano i passi manuali con il loro "Riprova".
+  private maybeAuto(): void {
+    const s = this.sys;
+    if (this.auto !== 'idle' || !s || this.busy || !this.provider) return;
+    const needInstall = !s.apo.installed || !s.cable;
+    const needLink = s.apo.installed && !s.apo.linked;
+    if (!needInstall && !needLink) { this.auto = 'done'; void this.save(); return; }
+    this.auto = 'running';
+    void (async () => {
+      // la finestra si apre: l'utente vede cosa sta succedendo mentre succede
+      this.requestOpen();
+      if (needInstall) await this.run('install-all');
+      else if (needLink) await this.run('link');
+      this.auto = 'done';
+      await this.save();
+      this.emit('change');
+    })();
   }
 
   private onSys(s: SysInfo): void {
     const first = this.sys === null;
+    this.failure = null;   // l'helper risponde: l'eventuale errore precedente non vale più
     const def = s.outputs.find(o => o.default) ?? null;
     // Equalizer APO appena attivato su un'uscita (dalla sua finestra): Windows lo carica dopo il riavvio
     const nowApo = new Set(s.outputs.filter(o => o.apo).map(o => o.id));
@@ -64,6 +106,7 @@ export class SetupManager extends EventEmitter<{ change: []; installed: []; cabl
 
     const k = JSON.stringify(this.state);
     if (k !== this.key) { this.key = k; this.emit('change'); }
+    this.maybeAuto();
   }
 
   // l'interfaccia chiede di mostrare la configurazione (es. EQ per app senza VB-CABLE)
@@ -80,12 +123,36 @@ export class SetupManager extends EventEmitter<{ change: []; installed: []; cabl
   get state(): SetupState {
     const supported = !!this.provider;
     const s = this.sys;
-    if (!supported || !s) return { supported, checked: false, ready: true, steps: [], openSeq: this.openSeq };
+    if (!supported) return { supported, checked: false, ready: true, steps: [], openSeq: this.openSeq };
+    // Nessun controllo ancora arrivato: NON si può dire che tutto è pronto (prima si diceva, e la
+    // configurazione guidata si apriva vuota con scritto "l'EQ è attivo su tutto l'audio").
+    if (!s) {
+      return {
+        supported, checked: false, ready: false, openSeq: this.openSeq,
+        steps: [{
+          id: 'apo', state: this.failure ? 'error' : 'busy', title: 'Controllo del sistema',
+          detail: this.failure ?? 'Sto leggendo la configurazione audio di Windows…',
+          progress: null, optional: false, action: null,
+        }],
+      };
+    }
     const steps: SetupStep[] = [];
     const busy = this.busy;
     const step = (x: Omit<SetupStep, 'progress' | 'optional'> & Partial<Pick<SetupStep, 'progress' | 'optional'>>) =>
       steps.push({ progress: null, optional: false, ...x });
     const err = (id: SetupActionId) => this.errors.get(id);
+
+    // 0) configurazione automatica in corso: un passo solo, niente pulsanti da premere
+    if (busy?.id === 'install-all') {
+      step({
+        id: 'apo', state: 'busy', title: 'Configurazione automatica', action: null, progress: busy.progress,
+        detail: busy.progress !== null
+          ? `Scarico Equalizer APO e VB-CABLE… ${busy.progress}%`
+          : 'Installazione in corso. Se Windows chiede il permesso premi Sì; alla fine Equalizer APO '
+            + 'apre la scelta delle uscite: spunta quella che usi e premi OK.',
+      });
+      return { supported, checked: true, ready: false, steps, openSeq: this.openSeq };
+    }
 
     // 1) Equalizer APO
     if (busy?.id === 'install-apo') {
@@ -161,10 +228,11 @@ export class SetupManager extends EventEmitter<{ change: []; installed: []; cabl
     return { supported, checked: true, ready, steps, openSeq: this.openSeq };
   }
 
-  async run(id: SetupActionId, link: () => Promise<boolean>): Promise<void> {
+  async run(id: SetupActionId): Promise<void> {
     const p = this.provider;
     if (!p || this.busy) return;
     this.errors.delete(id);
+    if (id === 'install-all') { this.errors.delete('install-apo'); this.errors.delete('install-cable'); }
     this.busy = { id, progress: null };
     this.emit('change');
     const progress = (pct: number | null) => {
@@ -174,8 +242,17 @@ export class SetupManager extends EventEmitter<{ change: []; installed: []; cabl
     try {
       if (id === 'install-apo') { r = await p.installApo(progress); if (r === 'ok') { await this.markRestart(); this.emit('installed'); } }
       else if (id === 'install-cable') { r = await p.installCable(progress); if (r === 'ok') this.emit('cableInstalled'); }
+      else if (id === 'install-all') {
+        const need = { apo: !this.sys?.apo.installed, cable: !this.sys?.cable };
+        const res = await p.installAll(need, progress);
+        if (need.apo && res.apo === 'ok') { await this.markRestart(); this.emit('installed'); }
+        if (need.cable && res.cable === 'ok') this.emit('cableInstalled');
+        // l'esito si registra sui singoli passi: ognuno mostra il suo errore e il suo "Riprova"
+        if (need.apo && res.apo !== 'ok') this.errors.set('install-apo', FAIL[res.apo]);
+        if (need.cable && res.cable !== 'ok') this.errors.set('install-cable', FAIL[res.cable]);
+      }
       else if (id === 'select-device') r = await p.openDeviceSelector();
-      else if (id === 'link') r = (await link()) ? 'ok' : 'denied';
+      else if (id === 'link') r = (await this.linker!()) ? 'ok' : 'denied';
       else if (id === 'restart') await p.restartPc();
     } catch { r = 'error'; }
     if (r !== 'ok') this.errors.set(id, FAIL[r]);

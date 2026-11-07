@@ -6,12 +6,12 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { access, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { Profile } from '../../shared/model';
+import { cleanApp, type Profile } from '../../shared/model';
 import { effectivePreamp } from '../../shared/dsp';
-import type { AnalysisMsg, BackendStatus } from '../../shared/api';
+import type { AnalysisMsg, AppCatalog, AppCatalogEntry, BackendStatus } from '../../shared/api';
 import type {
-  AnalysisSource, AppMonitor, AppSnapshot, AudioBackend, EngineConfig, EngineStatus, PerAppEngine, Platform,
-  SetupProvider, SetupResult, SpectrumSource, SysInfo,
+  AnalysisSource, AppCatalogSource, AppMonitor, AppSnapshot, AudioBackend, EngineConfig, EngineStatus,
+  PerAppEngine, Platform, SetupProvider, SetupResult, SpectrumSource, SysInfo,
 } from './types';
 import { run } from './common';
 import { downloadFile, fetchText } from '../download';
@@ -130,13 +130,22 @@ class HelperMonitor implements AppMonitor, PerAppEngine, SpectrumSource {
     if (this.disposed) return;
     const p = spawn(helperPath(), ['serve', String(process.pid)], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
     this.proc = p;
-    p.on('error', () => { /* helper mancante: il cambio automatico resta fermo, il resto funziona */ });
+    // Senza helper si fermano cambio automatico, EQ per app, spettro, analisi e configurazione
+    // guidata: non è un dettaglio da ignorare, va detto all'utente.
+    p.on('error', (e: NodeJS.ErrnoException) => {
+      this.fail(e.code === 'ENOENT'
+        ? 'Il programma di supporto (MinimalEQHelper.exe) non è presente in questa installazione: reinstalla MinimalEQ.'
+        : 'Il programma di supporto non parte: controlla che l\'antivirus non lo stia bloccando.');
+    });
     p.on('exit', () => {
       if (this.proc === p) this.proc = null;
       // l'analisi in corso si perde con l'helper: lo si dice all'interfaccia
       if (this.analyzing) { this.analyzing = false; this.onAn?.({ state: 'error', msg: 'il programma di supporto si è riavviato' }); }
+      // chi aspetta il catalogo non deve restare appeso
+      if (this.catalogWait.length) this.settleCatalog({ supported: true, apps: [], error: 'Lettura delle app interrotta: riprova.' });
       // se l'helper si chiude da solo lo si riavvia, con calma (max 5 volte)
       if (!this.disposed && this.restarts++ < 5) setTimeout(() => this.spawn(), 2000);
+      else if (!this.disposed) this.fail('Il programma di supporto si chiude subito dopo l\'avvio: reinstalla MinimalEQ.');
     });
     createInterface({ input: p.stdout! }).on('line', line => this.onLine(line));
     this.sendWatch();
@@ -172,6 +181,18 @@ class HelperMonitor implements AppMonitor, PerAppEngine, SpectrumSource {
   }
 
   onSys(cb: (s: SysInfo) => void): void { this.onSysCb = cb; }
+
+  private onFailCb: ((reason: string) => void) | null = null;
+  private failed = false;
+
+  onFail(cb: (reason: string) => void): void { this.onFailCb = cb; }
+
+  // si segnala una volta sola: i tentativi di riavvio non devono riempire l'interfaccia di errori
+  private fail(reason: string): void {
+    if (this.failed) return;
+    this.failed = true;
+    this.onFailCb?.(reason);
+  }
 
   private parseSys(v: unknown): SysInfo | null {
     if (typeof v !== 'object' || v === null) return null;
@@ -214,6 +235,56 @@ class HelperMonitor implements AppMonitor, PerAppEngine, SpectrumSource {
     onData: cb => { this.onAn = cb; },
   };
 
+  // ---------- catalogo delle app installate ----------
+
+  // una richiesta alla volta: chi arriva mentre l'helper sta ancora leggendo il menu Start
+  // aspetta la stessa risposta invece di farne partire un'altra
+  private catalogWait: Array<(c: AppCatalog) => void> = [];
+  private catalogTimer: NodeJS.Timeout | null = null;
+
+  readonly catalog: AppCatalogSource = {
+    list: () => new Promise<AppCatalog>(resolve => {
+      if (!this.proc) { resolve({ supported: true, apps: [], error: 'Il programma di supporto non è in esecuzione.' }); return; }
+      this.catalogWait.push(resolve);
+      if (this.catalogWait.length > 1) return;
+      this.write('apps');
+      // l'helper non risponde (chiuso nel frattempo): non si resta in attesa per sempre
+      this.catalogTimer = setTimeout(() => this.settleCatalog({
+        supported: true, apps: [], error: 'Lettura delle app non riuscita: riprova.',
+      }), 45_000);
+    }),
+  };
+
+  private settleCatalog(c: AppCatalog): void {
+    if (this.catalogTimer) { clearTimeout(this.catalogTimer); this.catalogTimer = null; }
+    const waiting = this.catalogWait;
+    this.catalogWait = [];
+    for (const r of waiting) r(c);
+  }
+
+  private parseCatalog(json: string): AppCatalog {
+    let v: unknown;
+    try { v = JSON.parse(json); } catch { return { supported: true, apps: [], error: 'Risposta non valida.' }; }
+    if (typeof v !== 'object' || v === null) return { supported: true, apps: [], error: 'Risposta non valida.' };
+    const m = v as Record<string, unknown>;
+    if (typeof m.error === 'string') return { supported: true, apps: [], error: m.error.slice(0, 200) };
+    const raw = Array.isArray(m.apps) ? m.apps as Array<Record<string, unknown>> : [];
+    const apps: AppCatalogEntry[] = [];
+    for (const a of raw) {
+      const exe = cleanApp(a.exe);
+      if (!exe) continue;
+      apps.push({
+        exe,
+        name: typeof a.name === 'string' && a.name.trim() ? a.name.trim().slice(0, 80) : exe,
+        open: a.open === true,
+        playing: a.playing === true,
+        // base64 e nulla più: finisce in un src="data:image/png;base64,…" nella pagina
+        icon: typeof a.icon === 'string' && /^[A-Za-z0-9+/=]+$/.test(a.icon) ? a.icon : null,
+      });
+    }
+    return { supported: true, apps, error: null };
+  }
+
   private parseAnalysis(json: string): AnalysisMsg | null {
     let v: unknown;
     try { v = JSON.parse(json); } catch { return null; }
@@ -247,6 +318,11 @@ class HelperMonitor implements AppMonitor, PerAppEngine, SpectrumSource {
       if (!this.spectrumOn || !this.onSpec) return;
       const b = Buffer.from(line.slice(2), 'base64');
       if (b.length === 96) this.onSpec(new Uint8Array(b));
+      return;
+    }
+    // catalogo delle app: "C\t<json>" (una riga grande, arriva una volta per richiesta)
+    if (line.startsWith('C\t')) {
+      this.settleCatalog(this.parseCatalog(line.slice(2)));
       return;
     }
     if (line.startsWith('A\t')) {
@@ -322,6 +398,8 @@ class WindowsSetup implements SetupProvider {
 
   onSys(cb: (s: SysInfo) => void): void { this.helper.onSys(cb); }
 
+  onFail(cb: (reason: string) => void): void { this.helper.onFail(cb); }
+
   private dir(): string { return path.join(app.getPath('temp'), 'MinimalEQ-setup'); }
 
   async installApo(progress: (pct: number | null) => void): Promise<SetupResult> {
@@ -346,6 +424,36 @@ class WindowsSetup implements SetupProvider {
     return resultOf(r.code);
   }
 
+  // Prima configurazione automatica: si scarica tutto quello che manca, poi l'helper si eleva
+  // UNA volta sola e installa Equalizer APO e VB-CABLE di fila.
+  async installAll(need: { apo: boolean; cable: boolean }, progress: (pct: number | null) => void):
+    Promise<{ apo: SetupResult; cable: SetupResult }> {
+    const apoFile = path.join(this.dir(), 'EqualizerAPO-x64-1.4.2.exe');
+    const cableFile = path.join(this.dir(), 'VBCABLE_Driver_Pack.zip');
+    // due download in uno: la barra va da 0 a 100 una volta sola
+    const slice = (from: number, to: number) => (pct: number | null) =>
+      progress(pct === null ? null : from + Math.round((pct / 100) * (to - from)));
+    const both = need.apo && need.cable;
+    try {
+      if (need.apo) {
+        const md5 = await downloadFile(APO_URL, apoFile, both ? slice(0, 50) : slice(0, 100));
+        if (md5 !== APO_MD5) { await rm(apoFile, { force: true }); return { apo: 'verify', cable: 'error' }; }
+      }
+      if (need.cable) await downloadFile(await latestCableUrl(), cableFile, both ? slice(50, 100) : slice(0, 100));
+    } catch {
+      await Promise.all([rm(apoFile, { force: true }), rm(cableFile, { force: true })]);
+      return { apo: need.apo ? 'network' : 'ok', cable: 'network' };
+    }
+    progress(null);
+    const r = await run(helperPath(),
+      ['setup-all', need.apo ? apoFile : '-', need.cable ? cableFile : '-'], 40 * 60_000);
+    await Promise.all([rm(apoFile, { force: true }), rm(cableFile, { force: true })]);
+    // 10 = Equalizer APO installato, VB-CABLE no (succede, e non blocca l'EQ su tutto l'audio)
+    if (r.code === 10) return { apo: 'ok', cable: 'error' };
+    const res = resultOf(r.code);
+    return { apo: need.apo ? res : 'ok', cable: need.cable ? res : 'ok' };
+  }
+
   async openDeviceSelector(): Promise<SetupResult> {
     return resultOf((await run(helperPath(), ['devsel'], 60_000)).code);
   }
@@ -365,6 +473,7 @@ export function createWindowsPlatform(): Platform {
     setup: new WindowsSetup(helper),
     spectrum: helper,
     analysis: helper.analysis,
+    catalog: helper.catalog,
     autostart: {
       async get() { return app.getLoginItemSettings({ args: ['--hidden'] }).openAtLogin; },
       async set(on) { app.setLoginItemSettings({ openAtLogin: on, args: ['--hidden'] }); },

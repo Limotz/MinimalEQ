@@ -13,6 +13,8 @@ export const CH = {
   setDefault: 'meq:set-default',
   edit: 'meq:edit',
   addApps: 'meq:add-apps',
+  addApp: 'meq:add-app',
+  appCatalog: 'meq:app-catalog',
   removeApp: 'meq:remove-app',
   setAutoSwitch: 'meq:set-auto-switch',
   setBypass: 'meq:set-bypass',
@@ -52,7 +54,8 @@ export type AnalysisMsg =
 
 // ---------- configurazione guidata ----------
 
-export type SetupActionId = 'install-apo' | 'link' | 'select-device' | 'restart' | 'install-cable';
+// 'install-all' = prima configurazione automatica: Equalizer APO + VB-CABLE con un solo permesso
+export type SetupActionId = 'install-apo' | 'link' | 'select-device' | 'restart' | 'install-cable' | 'install-all';
 export type SetupStepState = 'done' | 'todo' | 'busy' | 'error' | 'waiting';
 
 export interface SetupStep {
@@ -71,6 +74,22 @@ export interface SetupState {
   ready: boolean;               // l'EQ funziona su tutto l'audio
   steps: SetupStep[];
   openSeq: number;              // cresce quando l'app vuole mostrare la configurazione
+}
+
+// ---------- catalogo delle app installate (selettore) ----------
+
+export interface AppCatalogEntry {
+  exe: string;            // nome del file, minuscolo: la chiave usata dai profili
+  name: string;           // nome leggibile ("Counter-Strike 2")
+  open: boolean;          // aperta adesso
+  playing: boolean;       // sta suonando adesso
+  icon: string | null;    // PNG in base64 (48x48), null se l'eseguibile non ha icona
+}
+
+export interface AppCatalog {
+  supported: boolean;
+  apps: AppCatalogEntry[];
+  error: string | null;
 }
 
 export interface AudioDevice { id: string; name: string; default: boolean }
@@ -127,6 +146,10 @@ export interface MeqApi {
   // final = modifica conclusa (si salva); false = trascinamento in corso (si applica soltanto)
   edit(name: string, patch: EditPatch, final: boolean): Promise<void>;
   addApps(name: string): Promise<void>;
+  // collega un'app scelta dal catalogo (nome del file, es. "cs2.exe")
+  addApp(name: string, exe: string): Promise<void>;
+  // app installate con nome e icona, per il selettore
+  appCatalog(): Promise<AppCatalog>;
   removeApp(name: string, app: string): Promise<void>;
   setAutoSwitch(on: boolean): Promise<void>;
   setBypass(on: boolean): Promise<void>;

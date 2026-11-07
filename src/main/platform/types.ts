@@ -1,7 +1,7 @@
 // Interfacce che ogni sistema operativo implementa. Il resto dell'app (motore, interfaccia,
 // profili) è identico ovunque: per supportare un nuovo sistema basta una nuova cartella qui.
 import type { Profile } from '../../shared/model';
-import type { AnalysisMsg, BackendStatus } from '../../shared/api';
+import type { AnalysisMsg, AppCatalog, BackendStatus } from '../../shared/api';
 
 // Motore audio: applica il profilo attivo all'audio di sistema
 export interface AudioBackend {
@@ -69,8 +69,14 @@ export type SetupResult = 'ok' | 'denied' | 'verify' | 'network' | 'timeout' | '
 
 export interface SetupProvider {
   onSys(cb: (s: SysInfo) => void): void;
+  // il programma di supporto non parte (manca o viene bloccato): niente di tutto questo può funzionare
+  onFail(cb: (reason: string) => void): void;
   installApo(progress: (pct: number | null) => void): Promise<SetupResult>;
   installCable(progress: (pct: number | null) => void): Promise<SetupResult>;
+  // tutto quello che manca in una sola volta, con una sola richiesta di permessi (primo avvio).
+  // 'cable' può fallire da solo: l'EQ su tutto l'audio funziona comunque.
+  installAll(need: { apo: boolean; cable: boolean }, progress: (pct: number | null) => void):
+    Promise<{ apo: SetupResult; cable: SetupResult }>;
   openDeviceSelector(): Promise<SetupResult>;
   restartPc(): Promise<void>;
 }
@@ -89,8 +95,14 @@ export interface AnalysisSource {
   onData(cb: (m: AnalysisMsg) => void): void;
 }
 
+// Catalogo delle app installate per il selettore (nome leggibile + icona)
+export interface AppCatalogSource {
+  list(): Promise<AppCatalog>;
+}
+
 export interface Platform {
   analysis?: AnalysisSource;
+  catalog?: AppCatalogSource;  // selettore app con icone (per ora Windows)
   backend: AudioBackend;
   monitor: AppMonitor;
   perApp?: PerAppEngine;  // solo dove è disponibile (per ora Windows)

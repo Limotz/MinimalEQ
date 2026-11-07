@@ -118,7 +118,8 @@ async function start(): Promise<void> {
     if (!sysTimer) sysTimer = setTimeout(() => { sysTimer = null; void engine!.refreshBackend(); }, 500);
   });
   setup.on('installed', () => engine!.evaluate(true));
-  await setup.start();
+  // la prima configurazione la fa SetupManager da solo: gli serve anche il collegamento a APO
+  await setup.start(() => platform.backend.link());
 
   registerIpc({ engine, setup, platform, getWindow: () => win, state, onLook: () => { updateTray(); applyWindowTheme(); } });
 

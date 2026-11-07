@@ -113,6 +113,24 @@
     </section>
   </div>
 
+  <div id="picker" class="setup" hidden>
+    <section class="setup-card pick-card" role="dialog" aria-modal="true" aria-labelledby="pickTitle">
+      <header class="setup-head">
+        <span class="an-logo" aria-hidden="true">▣</span>
+        <div>
+          <h2 id="pickTitle">Scegli l'app</h2>
+          <p id="pickSub" class="setup-sub"></p>
+        </div>
+      </header>
+      <input id="pickSearch" class="pick-search" placeholder="Cerca un gioco o un'app…" spellcheck="false" autocomplete="off" aria-label="Cerca tra le app">
+      <div id="pickList" class="pick-list"></div>
+      <footer class="setup-foot pick-foot">
+        <button id="pickFile" class="btn">Scegli un file .exe…</button>
+        <button id="pickClose" class="btn primary">Annulla</button>
+      </footer>
+    </section>
+  </div>
+
   <div id="setup" class="setup" hidden>
     <section class="setup-card" role="dialog" aria-modal="true" aria-labelledby="setupTitle">
       <header class="setup-head">

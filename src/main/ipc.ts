@@ -105,6 +105,21 @@ export function registerIpc(d: Deps): void {
     }
   });
 
+  // app scelta dal selettore: non è un percorso, è il nome del file che i profili usano
+  handle(CH.addApp, async (name: unknown, exe: unknown) => {
+    const n = str(name);
+    const a = cleanApp(exe);
+    if (!a) throw new BadInput('app non valida');
+    const movedFrom = engine.addApp(n, a);
+    if (movedFrom) await box(`${a} era collegata al profilo "${movedFrom}": ora è collegata a "${n}".`);
+  });
+
+  handle(CH.appCatalog, async () => {
+    const c = d.platform.catalog;
+    if (!c) return { supported: false, apps: [], error: null };
+    return c.list();
+  });
+
   handle(CH.removeApp, (name: unknown, app: unknown) => {
     const a = cleanApp(app);
     if (a) engine.removeApp(str(name), a);
@@ -132,6 +147,7 @@ export function registerIpc(d: Deps): void {
     if (v && d.platform.setup && !d.setup.hasCable) d.setup.requestOpen();
   });
 
+  // 'install-all' la decide l'app al primo avvio, non la pagina
   const SETUP_ACTIONS: readonly SetupActionId[] = ['install-apo', 'link', 'select-device', 'restart', 'install-cable'];
   handle(CH.setupAction, async (id: unknown) => {
     const a = str(id) as SetupActionId;
@@ -140,7 +156,7 @@ export function registerIpc(d: Deps): void {
       const answer = await box('Riavviare il PC adesso?\n\nSalva prima il lavoro aperto nelle altre app.', 'question', ['Riavvia', 'Annulla']);
       if (answer !== 0) return;
     }
-    await d.setup.run(a, () => d.platform.backend.link());
+    await d.setup.run(a);
     engine.evaluate(true); // scrive subito il profilo attivo (anche nel file appena collegato)
     await engine.refreshBackend();
   });

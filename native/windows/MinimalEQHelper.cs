@@ -205,6 +205,8 @@ namespace MinimalEQHelper
             if (args.Length >= 3 && args[0] == "setup-apo-admin") return Setup.SetupApoAdmin(args[1], args[2]);
             if (args.Length >= 2 && args[0] == "setup-cable") return Setup.SetupCable(args[1]);
             if (args.Length >= 3 && args[0] == "setup-cable-admin") return Setup.SetupCableAdmin(args[1], args[2]);
+            if (args.Length >= 3 && args[0] == "setup-all") return Setup.SetupAll(args[1], args[2]);
+            if (args.Length >= 5 && args[0] == "setup-all-admin") return Setup.SetupAllAdmin(args[1], args[2], args[3], args[4]);
             if (args.Length >= 1 && args[0] == "devsel") return Setup.OpenDeviceSelector();
             if (args.Length >= 2 && args[0] == "signer") return Setup.PrintSigner(args[1]);
             return 2;
@@ -291,6 +293,21 @@ namespace MinimalEQHelper
                         {
                             try { engine.Configure(line.Substring(7)); }
                             catch { }
+                        }
+                        // catalogo delle app installate: la risposta arriva su un thread a parte
+                        // (leggere i collegamenti del menu Start ed estrarre le icone richiede un attimo)
+                        else if (line == "apps")
+                        {
+                            var worker = new Thread(() =>
+                            {
+                                string json;
+                                try { json = Catalog.Json(audio.Playing()); }
+                                catch (Exception ex) { json = "{\"error\":" + Json(ex.Message) + "}"; }
+                                writeLine("C\t" + json);
+                            });
+                            worker.IsBackground = true;
+                            worker.SetApartmentState(ApartmentState.STA); // WScript.Shell per i .lnk
+                            worker.Start();
                         }
                     }
                 }

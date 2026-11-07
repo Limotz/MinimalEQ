@@ -358,6 +358,36 @@ namespace MinimalEQHelper
             finally { if (dir != null) TryDelete(dir); }
         }
 
+        // ---------- prima configurazione automatica ----------
+
+        // Equalizer APO e VB-CABLE insieme, con UNA sola richiesta di permessi: e' la prima
+        // configurazione che MinimalEQ fa da solo al primo avvio. "-" = quel pezzo non serve.
+        // Codici: 0 = fatto, 10 = Equalizer APO installato ma VB-CABLE no, altrimenti l'errore di APO.
+        public static int SetupAll(string apoInstaller, string cableZip)
+        {
+            bool wantApo = apoInstaller != "-";
+            bool wantCable = cableZip != "-";
+            if (!wantApo && !wantCable) return 0;
+            if (wantApo && !File.Exists(apoInstaller)) return 1;
+            if (wantCable && !File.Exists(cableZip)) return 1;
+            string sid = WindowsIdentity.GetCurrent().User.Value;
+            // le uscite predefinite si leggono qui, nella sessione dell'utente, e si passano all'amministratore
+            string defaults = string.Join(",", DefaultIds());
+            if (IsAdmin()) return SetupAllAdmin(sid, apoInstaller, cableZip, defaults);
+            return Elevated("setup-all-admin " + sid + " " + Quote(apoInstaller) + " " + Quote(cableZip) + " " + Quote(defaults));
+        }
+
+        public static int SetupAllAdmin(string sid, string apoInstaller, string cableZip, string defaults)
+        {
+            if (apoInstaller != "-")
+            {
+                int r = SetupApoAdmin(sid, apoInstaller);
+                if (r != 0) return r;
+            }
+            if (cableZip != "-" && SetupCableAdmin(cableZip, defaults) != 0) return 10;
+            return 0;
+        }
+
         // ---------- firma digitale ----------
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
