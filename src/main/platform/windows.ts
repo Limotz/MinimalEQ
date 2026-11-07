@@ -105,7 +105,13 @@ class EqualizerApo implements AudioBackend {
     return this.linked(dir);
   }
 
-  async dispose(): Promise<void> { /* il file resta: Equalizer APO continua ad applicare l'ultimo profilo */ }
+  // Uscendo da MinimalEQ l'audio torna "normale": Equalizer APO resta installato ma non applica
+  // più nessun filtro finché MinimalEQ non riparte (all'avvio riscrive il profilo attivo).
+  async dispose(): Promise<void> {
+    const dir = await this.configDir();
+    if (!dir) return;
+    try { await writeFile(path.join(dir, ACTIVE_FILE), '# MinimalEQ - chiuso: nessun filtro\r\n', 'utf8'); } catch { /* cartella non scrivibile */ }
+  }
 }
 
 // ---------- monitor delle app (helper nativo) ----------
@@ -128,7 +134,10 @@ class HelperMonitor implements AppMonitor, PerAppEngine, SpectrumSource {
 
   private spawn(): void {
     if (this.disposed) return;
-    const p = spawn(helperPath(), ['serve', String(process.pid)], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+    // detached: se MinimalEQ crasha, Windows non deve chiudere l'helper insieme a lui (Node mette i
+    // figli in un job che muore col padre). Così l'helper vede la pipe chiusa, riporta le app spostate
+    // all'uscita normale e si chiude da solo.
+    const p = spawn(helperPath(), ['serve', String(process.pid)], { windowsHide: true, detached: true, stdio: ['pipe', 'pipe', 'ignore'] });
     this.proc = p;
     // Senza helper si fermano cambio automatico, EQ per app, spettro, analisi e configurazione
     // guidata: non è un dettaglio da ignorare, va detto all'utente.
@@ -360,11 +369,19 @@ class HelperMonitor implements AppMonitor, PerAppEngine, SpectrumSource {
     this.write('watch\t' + this.apps.join('\t'));
   }
 
-  dispose(): void {
+  // Uscendo l'helper deve avere il tempo di riportare le app spostate su CABLE all'uscita
+  // normale: si chiede "quit" e si aspetta che finisca; lo si chiude a forza solo se non risponde.
+  async dispose(): Promise<void> {
     this.disposed = true;
-    try { this.proc?.stdin?.end('quit\n'); } catch { /* già chiuso */ }
-    this.proc?.kill();
+    const p = this.proc;
     this.proc = null;
+    if (!p || p.exitCode !== null) return;
+    const exited = new Promise<boolean>(res => {
+      p.once('exit', () => res(true));
+      setTimeout(() => res(false), 2000);
+    });
+    try { p.stdin?.end('quit\n'); } catch { /* già chiuso */ }
+    if (!(await exited)) p.kill();
   }
 }
 

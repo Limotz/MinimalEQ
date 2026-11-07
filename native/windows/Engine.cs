@@ -449,6 +449,11 @@ namespace MinimalEQHelper
         readonly int ownPid = Process.GetCurrentProcess().Id;
         readonly string routedFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MinimalEQ", "routed-apps.txt");
         readonly Dictionary<int, string> routed = new Dictionary<int, string>();   // pid -> exe spostati sul parcheggio
+        // App (exe) che MinimalEQ ha spostato e non ha ancora riportato indietro con successo.
+        // Windows ricorda la scelta per l'exe, non per il processo: se l'app si chiude o si riapre
+        // resta sul parcheggio anche dopo. Restano qui (anche su disco) finché un processo vivo
+        // di quell'app non viene riportato sull'uscita normale.
+        readonly HashSet<string> pending = new HashSet<string>();
         readonly Dictionary<int, AppCapture> captures = new Dictionary<int, AppCapture>();
         readonly object gate = new object();
         readonly Dictionary<string, string> names = new Dictionary<string, string>();
@@ -461,31 +466,107 @@ namespace MinimalEQHelper
 
         public ChannelEngine() { RestoreLeftovers(); }
 
-        // Se l'helper si era chiuso male, rimette le app spostate sull'uscita normale
+        // Se l'helper si era chiuso male: le app spostate allora vanno riportate indietro appena suonano
+        // (righe = nomi exe; le versioni vecchie scrivevano i PID, che si provano subito)
         void RestoreLeftovers()
         {
             try
             {
                 if (!File.Exists(routedFile)) return;
-                foreach (var line in File.ReadAllLines(routedFile))
+                foreach (var raw in File.ReadAllLines(routedFile))
                 {
+                    if (raw.StartsWith("park\t")) { savedPark = raw.Substring(5).Trim(); continue; }
+                    string line = raw.Trim().ToLowerInvariant();
                     int pid;
-                    if (int.TryParse(line.Trim(), out pid)) { try { AppRouting.Set(pid, null); } catch { } }
+                    if (int.TryParse(line, out pid)) { try { AppRouting.Set(pid, null); } catch { } }
+                    else if (line.Length > 0) pending.Add(line);
                 }
-                File.Delete(routedFile);
             }
             catch { }
         }
 
+        string savedKey = "";
+        string savedPark; // uscita di parcheggio letta dal file (serve al ripristino dopo un crash del PC)
         void SaveRouted()
         {
             try
             {
-                if (routed.Count == 0) { if (File.Exists(routedFile)) File.Delete(routedFile); return; }
+                var all = new SortedSet<string>(pending);
+                foreach (var e in routed.Values) all.Add(e);
+                string parkId;
+                lock (gate) parkId = park ?? savedPark;
+                string key = (parkId ?? "") + "\n" + string.Join("\n", all);
+                if (key == savedKey) return;
+                savedKey = key;
+                if (all.Count == 0)
+                {
+                    if (File.Exists(routedFile)) File.Delete(routedFile);
+                    SetLogonRestore(false);
+                    return;
+                }
                 Directory.CreateDirectory(Path.GetDirectoryName(routedFile));
-                File.WriteAllLines(routedFile, routed.Keys.Select(k => k.ToString()));
+                var lines = new List<string>();
+                if (parkId != null) lines.Add("park\t" + parkId);
+                lines.AddRange(all);
+                File.WriteAllLines(routedFile, lines);
+                SetLogonRestore(true);
             }
             catch { }
+        }
+
+        // Se il PC si blocca mentre ci sono app spostate, Windows le lascia su CABLE anche dopo il riavvio.
+        // Finché ce ne sono, una voce RunOnce fa partire "MinimalEQHelper restore" al prossimo accesso;
+        // a chiusura normale (nessuna app spostata) la voce viene tolta. Windows la cancella da solo
+        // quando la esegue.
+        const string RunOnceKey = @"Software\Microsoft\Windows\CurrentVersion\RunOnce";
+        const string RunOnceName = "MinimalEQ - ripristino audio";
+        static void SetLogonRestore(bool on)
+        {
+            try
+            {
+                using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RunOnceKey))
+                {
+                    if (on) k.SetValue(RunOnceName, "\"" + Process.GetCurrentProcess().MainModule.FileName + "\" restore");
+                    else if (k.GetValue(RunOnceName) != null) k.DeleteValue(RunOnceName, false);
+                }
+            }
+            catch { }
+        }
+
+        // Un passo del ripristino all'accesso (EQ per app spento): riporta indietro le app rimaste
+        // sul parcheggio appena suonano. true = non resta più niente da riportare.
+        public bool RestoreStep()
+        {
+            lock (tickLock)
+            {
+                if (pending.Count == 0) { SaveRouted(); return true; }
+                List<string> deviceIds; string defaultId;
+                List<SessionInfo> sessions;
+                try { sessions = Sessions(out deviceIds, out defaultId); }
+                catch { en = null; return false; }
+                ReturnLeftovers(sessions, savedPark, new List<Channel>(), false);
+                SaveRouted();
+                return pending.Count == 0;
+            }
+        }
+
+        // Riporta sull'uscita normale le app spostate da MinimalEQ che ora non devono stare sul parcheggio
+        // (nessun profilo per app, EQ per app spento, app riaperta). Serve un processo vivo che suona.
+        void ReturnLeftovers(List<SessionInfo> sessions, string parkId, List<Channel> chans, bool active)
+        {
+            if (pending.Count == 0 || parkId == null) return;
+            var done = new HashSet<string>();   // almeno un processo riportato indietro
+            var stuck = new HashSet<string>();  // un processo è rimasto sul parcheggio
+            foreach (var s in sessions)
+            {
+                if (s.Device != parkId || !pending.Contains(s.Exe)) continue;
+                if (active && chans.Any(c => c.Apps.Contains(s.Exe))) continue; // ha ancora un profilo: resta
+                bool ok = false;
+                try { ok = AppRouting.Set(s.Pid, null); } catch { }
+                if (ok) { done.Add(s.Exe); routed.Remove(s.Pid); } else stuck.Add(s.Exe);
+            }
+            // un'app con più processi (Spotify, browser) è a posto quando nessuno resta indietro
+            foreach (var e in done) if (!stuck.Contains(e)) pending.Remove(e);
         }
 
         // {"on":true,"park":"{id}","channels":[{"name":"x","apps":["a.exe"],"gain":-3,"filters":[[f,g,q],...]}]}
@@ -592,7 +673,7 @@ namespace MinimalEQHelper
         }
 
         // Chiamato una volta al secondo: sposta le app, apre e chiude le catture, controlla l'uscita.
-        public string Tick()
+        string TickCore()
         {
             List<string> deviceIds; string defaultId;
             List<SessionInfo> sessions;
@@ -606,7 +687,13 @@ namespace MinimalEQHelper
             if (active && (parkId == null || !deviceIds.Contains(parkId))) { error = "scegli un'uscita di parcheggio nelle impostazioni"; active = false; }
             else if (active && parkId == defaultId) { error = "l'uscita di parcheggio è anche l'uscita predefinita di Windows: scegline un'altra"; active = false; }
 
-            if (!active) { StopAll(); return Status(deviceIds, defaultId, error); }
+            if (!active)
+            {
+                StopAll();
+                ReturnLeftovers(sessions, parkId ?? savedPark, chans, false);
+                SaveRouted();
+                return Status(deviceIds, defaultId, error);
+            }
 
             // uscita vera = uscita predefinita di Windows; se cambia, si riapre
             if (renderer == null || renderer.DeviceId != defaultId || !renderer.Alive)
@@ -620,19 +707,24 @@ namespace MinimalEQHelper
             foreach (var s in sessions)
             {
                 var ch = chans.FirstOrDefault(c => c.Apps.Contains(s.Exe));
-                if (ch == null || s.Device == parkId || s.State != 1) continue;
-                try { if (AppRouting.Set(s.Pid, parkId)) routed[s.Pid] = s.Exe; }
+                if (ch == null) continue;
+                // già sul parcheggio (es. app riaperta: Windows ricorda la scelta per l'exe): va comunque
+                // segnata, altrimenti quando perde il profilo nessuno la riporta indietro
+                if (s.Device == parkId) { routed[s.Pid] = s.Exe; pending.Add(s.Exe); continue; }
+                if (s.State != 1) continue;
+                try { if (AppRouting.Set(s.Pid, parkId)) { routed[s.Pid] = s.Exe; pending.Add(s.Exe); } }
                 catch (Exception ex) { error = ex.Message; }
             }
-            // 2) le app che non hanno più un profilo tornano all'uscita normale
+            // 2) le app che non hanno più un profilo tornano all'uscita normale. Un processo chiuso non
+            //    si può più spostare: l'exe resta "da riportare indietro" finché non risuona.
             foreach (var pid in routed.Keys.ToList())
             {
                 string exe = routed[pid];
                 bool alive = sessions.Any(s => s.Pid == pid);
                 if (chans.Any(c => c.Apps.Contains(exe)) && alive) continue;
-                try { AppRouting.Set(pid, null); } catch { }
                 routed.Remove(pid);
             }
+            ReturnLeftovers(sessions, parkId, chans, true);
             SaveRouted();
             // 3) una cattura per ogni app che sta sul parcheggio
             var want = new HashSet<int>();
@@ -663,17 +755,43 @@ namespace MinimalEQHelper
 
         void StopAll()
         {
-            foreach (var pid in routed.Keys.ToList()) { try { AppRouting.Set(pid, null); } catch { } }
+            // ogni app spostata torna indietro; se non riesce (processo chiuso) resta in "pending"
+            var done = new HashSet<string>(); var stuck = new HashSet<string>();
+            foreach (var kv in routed.ToList())
+            {
+                bool ok = false;
+                try { ok = AppRouting.Set(kv.Key, null); } catch { }
+                if (ok) done.Add(kv.Value); else { stuck.Add(kv.Value); pending.Add(kv.Value); }
+            }
+            foreach (var e in done) if (!stuck.Contains(e)) pending.Remove(e);
             routed.Clear();
             SaveRouted();
             lock (gate) { foreach (var c in captures.Values) c.Stop(); captures.Clear(); }
             if (renderer != null) { renderer.Stop(); renderer = null; }
         }
 
+        // Tick (thread principale) e Shutdown (chiusura) non devono mai lavorare insieme sulle app spostate
+        readonly object tickLock = new object();
+        bool shut;
+
+        public string Tick()
+        {
+            lock (tickLock)
+            {
+                if (shut) return "{\"on\":false}";
+                return TickCore();
+            }
+        }
+
         public void Shutdown()
         {
             lock (gate) on = false;
-            try { StopAll(); } catch { }
+            lock (tickLock)
+            {
+                if (shut) return;
+                shut = true;
+                try { StopAll(); } catch { }
+            }
         }
 
         string Status(List<string> deviceIds, string defaultId, string err)

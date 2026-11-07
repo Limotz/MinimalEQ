@@ -63,7 +63,7 @@ export function registerIpc(d: Deps): void {
 
   handle(CH.remove, async (name: unknown) => {
     const n = str(name);
-    if (!engine.canRemove()) { await box('Serve almeno un profilo.'); return; }
+    if (!engine.canRemove(n)) return; // il predefinito non si elimina (l'interfaccia non lo propone)
     const answer = await box(`Eliminare il profilo "${n}"?`, 'question', ['Elimina', 'Annulla']);
     if (answer === 0) engine.remove(n);
   });

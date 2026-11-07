@@ -145,8 +145,7 @@ export class Engine extends EventEmitter<{ change: []; applyError: [string] }> {
       const st = this.perApp;
       if (st.error) return `EQ per app: ${st.error}`;
       const apps = st.apps.map(a => `${a.channel} ← ${a.app}`);
-      return `EQ per app   ·   altre app: ${this.active}` + (apps.length ? `   ·   ${apps.join('   ·   ')}` : '')
-        + (st.latencyMs !== null && apps.length ? `   ·   ritardo ${st.latencyMs} ms` : '');
+      return `EQ per app   ·   altre app: ${this.active}` + (apps.length ? `   ·   ${apps.join('   ·   ')}` : '');
     }
     const mode = !this.s.AutoSwitch ? 'manuale'
       : this.active === this.pickedProfile ? 'scelto a mano, poi cambio automatico' : 'cambio automatico';
@@ -293,20 +292,26 @@ export class Engine extends EventEmitter<{ change: []; applyError: [string] }> {
     return 'ok';
   }
 
-  canRemove(): boolean { return this.s.Profiles.length > 1; }
+  // Il profilo predefinito non si elimina: vale per tutto l'audio senza un profilo dedicato e, se al suo
+  // posto finisse un profilo collegato a un'app (es. Spotify), il suo EQ andrebbe ovunque e l'app
+  // uscirebbe dall'EQ per app. Per eliminarlo, prima se ne imposta un altro come predefinito.
+  canRemove(name: string): boolean {
+    const p = findProfile(this.s, name);
+    return !!p && p.Name !== this.s.DefaultProfile && this.s.Profiles.length > 1;
+  }
 
   remove(name: string): void {
     const p = findProfile(this.s, name);
-    if (!p || !this.canRemove()) return;
+    if (!p || !this.canRemove(p.Name)) return;
     const s = this.s;
     const wasSelected = p.Name === this.selected;
     s.Profiles.splice(s.Profiles.indexOf(p), 1);
     this.saved.delete(p.Name);
-    if (!findProfile(s, s.DefaultProfile)) s.DefaultProfile = s.Profiles[0].Name;
     if (!findProfile(s, s.ManualProfile)) s.ManualProfile = s.DefaultProfile;
     this.lastAutoTarget = null;
     if (wasSelected) this.selected = s.DefaultProfile;
     this.watchApps();
+    this.pushEngine();
     this.evaluate(true);
     this.save();
   }
@@ -454,11 +459,13 @@ export class Engine extends EventEmitter<{ change: []; applyError: [string] }> {
 
   async dispose(): Promise<void> {
     if (this.engineTimer) { clearTimeout(this.engineTimer); this.engineTimer = null; }
-    this.platform.monitor.dispose();
-    // uscendo, Equalizer APO resta con la versione salvata del profilo attivo, non con quella in prova
+    // l'helper riporta le app spostate all'uscita normale prima di chiudersi (va atteso)
+    const monitorDone = this.platform.monitor.dispose();
+    // le modifiche in prova non salvate tornano alla versione salvata
     if (this.saved.has(this.active)) this.revertProfile(this.active);
-    if (this.applyTimer) { clearTimeout(this.applyTimer); this.applyTimer = null; this.applyNow(); }
+    if (this.applyTimer) { clearTimeout(this.applyTimer); this.applyTimer = null; }
     await this.applying;
-    await this.platform.backend.dispose();
+    // poi il backend lascia l'audio senza filtri (Equalizer APO) finché MinimalEQ non riparte
+    await Promise.allSettled([monitorDone, this.platform.backend.dispose()]);
   }
 }

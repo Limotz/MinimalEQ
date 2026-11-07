@@ -26,7 +26,6 @@ const svgIcon = (d: string) => {
   return s;
 };
 const ICONS = {
-  star: 'M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z',
   pen: 'M4 20h4L19 9l-4-4L4 16zM14 6l4 4',
   copy: 'M9 9h10v10H9zM5 15V5h10',
   x: 'M6 6l12 12M18 6L6 18',
@@ -85,6 +84,10 @@ function render(s: AppState): void {
 
   const nameBox = $<HTMLInputElement>('nameBox');
   if (document.activeElement !== nameBox || prevSelected !== s.selected) nameBox.value = sel.Name;
+  // il profilo predefinito (Flat) non si rinomina
+  const isDef = sel.Name === s.settings.DefaultProfile;
+  nameBox.readOnly = isDef;
+  nameBox.title = isDef ? 'Il profilo di base non si rinomina' : 'Clicca per rinominare il profilo';
   $('profileName').textContent = sel.Name;
   $('profileDot').classList.toggle('on', isOn(sel.Name));
   const tAuto = $<HTMLInputElement>('tAuto');
@@ -269,27 +272,27 @@ function buildProfilePanel(renameAfter?: string): void {
   const panel = $('profilePanel');
   panel.replaceChildren(el('span', 'caps', 'PROFILI'));
   renaming = null;
-  for (const p of st.settings.Profiles) {
+  // Il predefinito ("Flat", l'audio di base) sta sempre in cima e non si elimina
+  const def = st.settings.DefaultProfile;
+  const list = [...st.settings.Profiles.filter(p => p.Name === def), ...st.settings.Profiles.filter(p => p.Name !== def)];
+  for (const p of list) {
     const row = el('div', 'row' + (p.Name === sel.Name ? ' sel' : ''));
     row.setAttribute('role', 'menuitem');
     row.tabIndex = 0;
     const dot = el('span', 'dot' + (isOn(p.Name) ? ' on' : ''));
     const label = el('span', 'label', p.Name);
-    const isDef = p.Name === st.settings.DefaultProfile;
-    const tag = el('span', 'tag', st.dirty.includes(p.Name) ? 'non salvato'
-      : isDef ? 'predefinito' : p.Apps.length > 0 ? `${p.Apps.length} app` : '');
+    const tag = el('span', 'tag', st.dirty.includes(p.Name) ? 'non salvato' : p.Apps.length > 0 ? `${p.Apps.length} app` : '');
     const icons = el('span', 'icons');
-    const mk = (d: string, title: string, fn: () => void, on = false) => {
-      const b = el('button', 'icon' + (on ? ' on' : ''));
+    const mk = (d: string, title: string, fn: () => void) => {
+      const b = el('button', 'icon');
       b.title = title;
       b.appendChild(svgIcon(d));
       b.addEventListener('click', ev => { ev.stopPropagation(); fn(); });
       icons.appendChild(b);
     };
-    mk(ICONS.star, 'Imposta come predefinito', () => void meq.setDefault(p.Name), isDef);
-    mk(ICONS.pen, 'Rinomina', () => startPanelRename(row, p.Name));
+    if (p.Name !== def) mk(ICONS.pen, 'Rinomina', () => startPanelRename(row, p.Name));
     mk(ICONS.copy, 'Duplica', () => void meq.duplicate(p.Name));
-    mk(ICONS.x, 'Elimina', () => void meq.remove(p.Name));
+    if (p.Name !== def) mk(ICONS.x, 'Elimina', () => void meq.remove(p.Name));
     row.append(dot, label, tag, icons);
     const pick = () => { void meq.select(p.Name); closeProfilePanel(); };
     row.addEventListener('click', pick);
@@ -467,7 +470,7 @@ function wire(): void {
   const nameBox = $<HTMLInputElement>('nameBox');
   const commitName = async () => {
     const to = nameBox.value.trim();
-    if (!to || to === sel.Name) { nameBox.value = sel.Name; return; }
+    if (!to || to === sel.Name || nameBox.readOnly) { nameBox.value = sel.Name; return; }
     const ok = await meq.rename(sel.Name, to);
     if (!ok) nameBox.value = sel.Name;
   };

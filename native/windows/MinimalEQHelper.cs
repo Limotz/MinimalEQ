@@ -198,6 +198,7 @@ namespace MinimalEQHelper
         static int Main(string[] args)
         {
             if (args.Length >= 2 && args[0] == "serve") return Serve(int.Parse(args[1]));
+            if (args.Length >= 1 && args[0] == "restore") return Restore();
             if (args.Length >= 2 && args[0] == "link") return Link(args[1]);
             if (args.Length >= 3 && args[0] == "link-admin") return LinkAdmin(args[1], args[2]);
             if (args.Length >= 1 && args[0] == "check") { Console.WriteLine(Setup.Json()); return 0; }
@@ -247,8 +248,33 @@ namespace MinimalEQHelper
             return any;
         }
 
+        // Segnale "MinimalEQ è aperto": il ripristino all'accesso si ferma e lascia fare a lui
+        const string ServeMutex = @"Local\MinimalEQHelperServe";
+        static Mutex serveMutex;
+
+        // Avviato da Windows (RunOnce) al primo accesso dopo un crash del PC: riporta all'uscita normale
+        // le app che MinimalEQ aveva spostato su CABLE, man mano che suonano. Si chiude quando non ne
+        // restano, o appena si apre MinimalEQ (che fa lo stesso lavoro da solo).
+        static int Restore()
+        {
+            bool created;
+            using (var single = new Mutex(true, @"Local\MinimalEQHelperRestore", out created))
+            {
+                if (!created) return 0; // ce n'è già uno
+                var eng = new ChannelEngine();
+                while (true)
+                {
+                    Mutex open;
+                    if (Mutex.TryOpenExisting(ServeMutex, out open)) { open.Dispose(); return 0; }
+                    if (eng.RestoreStep()) return 0;
+                    Thread.Sleep(3000);
+                }
+            }
+        }
+
         static int Serve(int ownPid)
         {
+            serveMutex = new Mutex(false, ServeMutex);
             // senza console (winexe) si usano direttamente le pipe di stdin/stdout, in UTF-8
             var stdin = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
             var stdout = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false));
@@ -341,7 +367,9 @@ namespace MinimalEQHelper
                     try { sb.Append(",\"sys\":").Append(Setup.Json()); } catch { }
                 }
                 sb.Append('}');
-                if (!writeLine(sb.ToString())) return 0; // pipe chiusa
+                // pipe chiusa = MinimalEQ si è chiuso (anche per un crash): prima di uscire le app
+                // spostate tornano all'uscita normale
+                if (!writeLine(sb.ToString())) { engine.Shutdown(); return 0; }
                 Thread.Sleep(1000);
             }
         }

@@ -143,9 +143,10 @@ export class EqGraph {
   private fromY(py: number) { const r = this.plot; return RANGE - ((py - r.t) / r.h) * 2 * RANGE; }
 
   // Il pallino sta sulla curva: la risposta totale alla frequenza della banda (la sua banda più
-  // quello che aggiungono le vicine), non il solo guadagno della banda.
+  // quello che aggiungono le vicine), non il solo guadagno della banda. Se la somma supera la scala
+  // (±12 dB) il pallino resta sul bordo della griglia, dove la curva viene tagliata: mai fuori.
   private dotDb(i: number): number {
-    return Math.max(-RANGE - 2, Math.min(RANGE + 2, responseDb(this.bands, this.bands[i].Freq)));
+    return Math.max(-RANGE, Math.min(RANGE, responseDb(this.bands, this.bands[i].Freq)));
   }
 
   // quanto aggiungono le altre bande alla frequenza della banda i (i dB dei filtri in serie si sommano)

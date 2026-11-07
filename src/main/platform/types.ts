@@ -26,7 +26,7 @@ export interface AppMonitor {
   start(onSnapshot: (s: AppSnapshot) => void): void;
   // le app collegate ai profili: solo per queste serve sapere se sono aperte
   watch(apps: readonly string[]): void;
-  dispose(): void;
+  dispose(): void | Promise<void>;
 }
 
 export interface Autostart {
