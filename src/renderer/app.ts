@@ -1,0 +1,508 @@
+// Interfaccia di MinimalEQ. Nessun accesso a Node: parla col processo principale solo tramite window.meq.
+import type { AppState, MeqApi } from '../shared/api';
+import { DEFAULT_Q, LIMITS, themeOf, waveOf, WAVES, type Band, type Profile, type ThemeName } from '../shared/model';
+import { effectivePreamp, fmtGain } from '../shared/dsp';
+import { EqGraph } from './graph';
+
+declare global { interface Window { meq: MeqApi } }
+const meq = window.meq;
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+};
+const svgIcon = (d: string) => {
+  const ns = 'http://www.w3.org/2000/svg';
+  const s = document.createElementNS(ns, 'svg');
+  s.setAttribute('viewBox', '0 0 24 24');
+  const p = document.createElementNS(ns, 'path');
+  p.setAttribute('d', d);
+  s.appendChild(p);
+  return s;
+};
+const ICONS = {
+  star: 'M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z',
+  pen: 'M4 20h4L19 9l-4-4L4 16zM14 6l4 4',
+  copy: 'M9 9h10v10H9zM5 15V5h10',
+  x: 'M6 6l12 12M18 6L6 18',
+};
+
+let st: AppState;
+let sel: Profile;            // copia locale del profilo mostrato
+let pendingState: AppState | null = null;
+
+const graph = new EqGraph($<HTMLCanvasElement>('graph'), {
+  changed(bands, final) {
+    sel.Bands = bands;
+    updatePreamp();
+    void meq.edit(sel.Name, { bands }, final);
+    if (final && pendingState) { const s = pendingState; pendingState = null; render(s); }
+  },
+});
+
+// ---------- tema ----------
+
+function applyLook(): void {
+  const root = document.documentElement;
+  root.dataset.theme = themeOf(st.settings);
+  const rgb = WAVES.find(w => w.name === waveOf(st.settings))!.rgb;
+  root.style.setProperty('--wave', '#' + rgb.map(v => v.toString(16).padStart(2, '0')).join(''));
+  graph.refreshColors();
+}
+
+// ---------- stato -> interfaccia ----------
+
+// profilo che sta suonando adesso: quello attivo, o (con l'EQ per app) un canale con un'app che passa dal motore
+function isOn(name: string): boolean {
+  if (st.settings.Bypass) return false;
+  return name === st.active || (st.settings.PerApp && st.perApp.apps.some(a => a.channel === name));
+}
+
+function render(s: AppState): void {
+  // mentre trascini un punto lo stato in arrivo aspetta: l'editor non deve saltare
+  if (graph.dragging) { pendingState = s; return; }
+  const prevSelected = st?.selected;
+  st = s;
+  document.body.classList.toggle('platform-' + s.platform, true);
+  $('title').textContent = `MinimalEQ ${s.version.replace(/\.0$/, '')}`;
+  const p = s.settings.Profiles.find(x => x.Name === s.selected) ?? s.settings.Profiles[0];
+  sel = structuredClone(p);
+  applyLook();
+
+  const nameBox = $<HTMLInputElement>('nameBox');
+  if (document.activeElement !== nameBox || prevSelected !== s.selected) nameBox.value = sel.Name;
+  $('profileName').textContent = sel.Name;
+  $('profileDot').classList.toggle('on', isOn(sel.Name));
+  const tAuto = $<HTMLInputElement>('tAuto');
+  tAuto.checked = s.settings.AutoSwitch;
+  // con l'EQ per app ogni app ha già il suo profilo: il cambio automatico non serve
+  tAuto.disabled = s.settings.PerApp;
+  tAuto.parentElement!.classList.toggle('disabled', s.settings.PerApp);
+  tAuto.parentElement!.title = s.settings.PerApp
+    ? 'Con "EQ per app" attivo ogni app usa già il suo profilo'
+    : 'Attiva da solo il profilo dell\'app collegata che usi (es. Spotify) e lo tiene finché resta aperta';
+  $<HTMLInputElement>('tBypass').checked = s.settings.Bypass;
+  $('status').textContent = s.statusText;
+  graph.setBands(sel.Bands);
+  $<HTMLInputElement>('tAutoPre').checked = sel.AutoPreamp;
+  updatePreamp(true);
+  renderChips();
+  renderFooter();
+  renderSetup();
+  if (!$('profilePanel').hidden && !renaming) buildProfilePanel();
+  if (!$('settingsPanel').hidden) buildSettingsPanel();
+}
+
+function updatePreamp(force = false): void {
+  const pre = effectivePreamp(sel);
+  $('preLabel').textContent = `Preamp   ${fmtGain(pre)} dB`;
+  const box = $<HTMLInputElement>('preNum');
+  const auto = sel.AutoPreamp;
+  box.disabled = auto;
+  $<HTMLButtonElement>('preUp').disabled = auto;
+  $<HTMLButtonElement>('preDown').disabled = auto;
+  $('preWrap').classList.toggle('disabled', auto);
+  if (auto || force || document.activeElement !== box) box.value = fmtNum(Math.max(-24, Math.min(12, pre)));
+}
+
+const fmtNum = (v: number) => v.toLocaleString('it-IT', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
+function renderChips(): void {
+  const box = $('chips');
+  box.replaceChildren();
+  if (sel.Apps.length === 0) {
+    box.appendChild(el('span', 'empty', sel.Name === st.settings.DefaultProfile
+      ? 'Nessuna app: è il profilo predefinito, si usa quando nessuna app collegata è aperta.'
+      : `Nessuna app collegata: aggiungi un gioco (${st.appHint}) per attivare questo profilo in automatico.`));
+    return;
+  }
+  for (const app of sel.Apps) {
+    const b = el('button', 'chip');
+    b.title = `Clic per scollegare ${app}`;
+    b.append(el('span', '', app), el('span', 'x', '✕'));
+    b.addEventListener('click', () => void meq.removeApp(sel.Name, app));
+    box.appendChild(b);
+  }
+}
+
+// con la configurazione guidata (Windows) il pulsante in basso apre il wizard invece di link/download
+const setupPending = () => st.setup.supported && st.setup.checked && !st.setup.ready;
+
+function renderFooter(): void {
+  const f = $('footer');
+  const btn = $<HTMLButtonElement>('backendBtn');
+  if (setupPending()) {
+    const todo = st.setup.steps.find(x => !x.optional && x.state !== 'done');
+    f.textContent = '⚠  ' + (todo?.id === 'restart' ? 'Riavvia il PC per attivare l\'EQ.' : 'Configurazione da completare: l\'EQ non è ancora attivo su tutto l\'audio.');
+    f.className = '';
+    btn.hidden = false;
+    btn.textContent = 'Completa la configurazione';
+    return;
+  }
+  f.textContent = st.backend.message;
+  f.className = st.backend.kind === 'ready' ? 'ok' : st.backend.kind === 'error' ? 'err' : '';
+  btn.hidden = !st.backend.action;
+  if (st.backend.action) btn.textContent = st.backend.action.label;
+}
+
+// ---------- configurazione guidata ----------
+
+let seenSetupSeq = 0;
+const CHECK = 'M5 12.5l4.5 4.5L19 7.5';
+
+function openSetup(): void {
+  closeProfilePanel();
+  closeSettingsPanel();
+  $('setup').hidden = false;
+  renderSetup();
+  ($('setup').querySelector<HTMLButtonElement>('.sstep .btn') ?? $<HTMLButtonElement>('setupClose')).focus();
+}
+
+function closeSetup(): void {
+  $('setup').hidden = true;
+  $('graph').focus({ preventScroll: true });
+}
+
+function renderSetup(): void {
+  const s = st.setup;
+  if (!s.supported) return;
+  // l'app chiede di mostrarla (primo avvio, nuova uscita senza EQ, EQ per app senza VB-CABLE)
+  if (s.openSeq > seenSetupSeq) {
+    seenSetupSeq = s.openSeq;
+    if ($('setup').hidden && s.checked) { openSetup(); return; }
+  }
+  if ($('setup').hidden) return;
+  const list = $('setupSteps');
+  list.replaceChildren();
+  let n = 0;
+  for (const step of s.steps) {
+    n++;
+    const li = el('li', `sstep ${step.state}${step.optional ? ' optional' : ''}`);
+    const badge = el('span', 'badge');
+    if (step.state === 'done') badge.appendChild(svgIcon(CHECK));
+    else if (step.state === 'error') badge.textContent = '!';
+    else if (step.state !== 'busy') badge.textContent = String(n);
+    const body = el('div', 'sbody');
+    const title = el('div', 'stitle', step.title);
+    if (step.optional) title.appendChild(el('span', 'stag', 'FACOLTATIVO'));
+    title.title = step.title;
+    body.append(title, el('div', 'sdetail', step.detail));
+    if (step.progress !== null) {
+      const bar = el('div', 'sbar');
+      const fill = el('span');
+      fill.style.width = `${step.progress}%`;
+      bar.appendChild(fill);
+      body.appendChild(bar);
+    }
+    li.append(badge, body);
+    if (step.action) {
+      const { id, label } = step.action;
+      const b = el('button', 'btn' + (step.optional ? '' : ' primary'), label);
+      // un'azione alla volta: mentre una è in corso gli altri pulsanti aspettano
+      b.disabled = s.steps.some(x => x.state === 'busy');
+      b.addEventListener('click', () => { b.disabled = true; void meq.setupAction(id); });
+      li.appendChild(b);
+    }
+    list.appendChild(li);
+  }
+  $('vbLink').parentElement!.hidden = !s.steps.some(x => x.id === 'cable');
+  const sum = $('setupSummary');
+  const busy = s.steps.some(x => x.state === 'busy');
+  sum.textContent = s.ready ? '●  Tutto pronto: l\'EQ è attivo su tutto l\'audio.' : busy ? 'Un momento…' : '';
+  sum.className = 'setup-summary' + (s.ready ? ' ok' : '');
+  $('setupClose').textContent = s.ready ? 'Fatto' : 'Più tardi';
+}
+
+// ---------- pannello profili ----------
+
+let renaming: string | null = null;
+
+function placePanel(panel: HTMLElement, anchor: HTMLElement, alignRight: boolean): void {
+  const r = anchor.getBoundingClientRect();
+  panel.style.top = `${r.bottom + 4}px`;
+  panel.style.left = alignRight ? `${r.right - 300}px` : `${r.left + 4}px`;
+}
+
+function openProfilePanel(): void {
+  closeSettingsPanel();
+  const panel = $('profilePanel');
+  buildProfilePanel();
+  panel.hidden = false;
+  placePanel(panel, $('profileBtn'), true);
+  $('profileBtn').setAttribute('aria-expanded', 'true');
+}
+
+function closeProfilePanel(): void {
+  if (renaming) commitPanelRename();
+  $('profilePanel').hidden = true;
+  $('profileBtn').setAttribute('aria-expanded', 'false');
+}
+
+function buildProfilePanel(renameAfter?: string): void {
+  const panel = $('profilePanel');
+  panel.replaceChildren(el('span', 'caps', 'PROFILI'));
+  renaming = null;
+  for (const p of st.settings.Profiles) {
+    const row = el('div', 'row' + (p.Name === sel.Name ? ' sel' : ''));
+    row.setAttribute('role', 'menuitem');
+    row.tabIndex = 0;
+    const dot = el('span', 'dot' + (isOn(p.Name) ? ' on' : ''));
+    const label = el('span', 'label', p.Name);
+    const isDef = p.Name === st.settings.DefaultProfile;
+    const tag = el('span', 'tag', isDef ? 'predefinito' : p.Apps.length > 0 ? `${p.Apps.length} app` : '');
+    const icons = el('span', 'icons');
+    const mk = (d: string, title: string, fn: () => void, on = false) => {
+      const b = el('button', 'icon' + (on ? ' on' : ''));
+      b.title = title;
+      b.appendChild(svgIcon(d));
+      b.addEventListener('click', ev => { ev.stopPropagation(); fn(); });
+      icons.appendChild(b);
+    };
+    mk(ICONS.star, 'Imposta come predefinito', () => void meq.setDefault(p.Name), isDef);
+    mk(ICONS.pen, 'Rinomina', () => startPanelRename(row, p.Name));
+    mk(ICONS.copy, 'Duplica', () => void meq.duplicate(p.Name));
+    mk(ICONS.x, 'Elimina', () => void meq.remove(p.Name));
+    row.append(dot, label, tag, icons);
+    const pick = () => { void meq.select(p.Name); closeProfilePanel(); };
+    row.addEventListener('click', pick);
+    row.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target === row) pick(); });
+    panel.appendChild(row);
+    if (renameAfter === p.Name) queueMicrotask(() => startPanelRename(row, p.Name));
+  }
+  panel.appendChild(el('div', 'sep'));
+  const add = el('button', 'add-row', '+   Nuovo profilo');
+  add.addEventListener('click', async () => {
+    const name = await meq.create();
+    // lo stato aggiornato arriva subito dopo: si ricostruisce e si apre la rinomina
+    setTimeout(() => buildProfilePanel(name), 40);
+  });
+  panel.appendChild(add);
+}
+
+function startPanelRename(row: HTMLElement, name: string): void {
+  if (renaming) commitPanelRename();
+  renaming = name;
+  const input = el('input', 'rename');
+  input.value = name;
+  input.maxLength = LIMITS.maxName;
+  input.spellcheck = false;
+  const label = row.querySelector('.label')!;
+  label.replaceWith(input);
+  row.querySelector('.tag')?.remove();
+  row.querySelector('.icons')?.remove();
+  input.addEventListener('click', e => e.stopPropagation());
+  input.addEventListener('keydown', e => {
+    e.stopPropagation();
+    if (e.key === 'Enter') { e.preventDefault(); commitPanelRename(); }
+    else if (e.key === 'Escape') { e.preventDefault(); renaming = null; buildProfilePanel(); }
+  });
+  input.addEventListener('blur', () => commitPanelRename());
+  input.focus();
+  input.select();
+}
+
+function commitPanelRename(): void {
+  const from = renaming;
+  const input = $('profilePanel').querySelector<HTMLInputElement>('input.rename');
+  renaming = null;
+  if (from && input) {
+    const to = input.value.trim();
+    void (to && to !== from ? meq.rename(from, to) : Promise.resolve(false)).then(() => {
+      if (!$('profilePanel').hidden) buildProfilePanel();
+    });
+  }
+}
+
+// ---------- pannello impostazioni ----------
+
+function openSettingsPanel(): void {
+  closeProfilePanel();
+  const panel = $('settingsPanel');
+  buildSettingsPanel();
+  panel.hidden = false;
+  placePanel(panel, $('gear'), false);
+  $('gear').setAttribute('aria-expanded', 'true');
+}
+
+function closeSettingsPanel(): void {
+  $('settingsPanel').hidden = true;
+  $('gear').setAttribute('aria-expanded', 'false');
+}
+
+function buildSettingsPanel(): void {
+  const panel = $('settingsPanel');
+  panel.replaceChildren(el('span', 'caps', 'IMPOSTAZIONI'));
+  const wrap = el('div', 'settings-toggle');
+  const lab = el('label', 'toggle');
+  const cb = el('input');
+  cb.type = 'checkbox';
+  cb.checked = st.autostart;
+  cb.addEventListener('change', () => void meq.setAutostart(cb.checked));
+  lab.append(cb, el('span', 'track'), document.createTextNode(st.platform === 'darwin' ? 'Avvia al login' : st.platform === 'linux' ? 'Avvia all\'accesso' : 'Avvia con Windows'));
+  wrap.appendChild(lab);
+  panel.append(wrap);
+  if (st.setup.supported) {
+    const b = el('button', 'opt', 'Configurazione audio…');
+    if (setupPending()) b.appendChild(el('span', 'check', '●'));
+    b.addEventListener('click', () => openSetup());
+    panel.appendChild(b);
+  }
+
+  // EQ per app: ogni profilo con app collegate suona con il suo EQ, tutti insieme
+  if (st.perApp.supported) {
+    panel.append(el('div', 'sep'), el('span', 'caps', 'EQ PER APP · SPERIMENTALE'));
+    const w2 = el('div', 'settings-toggle');
+    const l2 = el('label', 'toggle');
+    l2.title = 'Ogni app collegata a un profilo suona con il suo EQ, anche insieme alle altre';
+    const c2 = el('input');
+    c2.type = 'checkbox';
+    c2.checked = st.settings.PerApp;
+    c2.addEventListener('change', () => void meq.setPerApp(c2.checked));
+    l2.append(c2, el('span', 'track'), document.createTextNode('Un EQ diverso per ogni app'));
+    w2.appendChild(l2);
+    panel.appendChild(w2);
+    if (st.settings.PerApp) {
+      panel.appendChild(el('span', 'caps', 'USCITA DI PARCHEGGIO'));
+      const parks = st.perApp.devices.filter(d => !d.default);
+      for (const d of parks) {
+        const selected = d.id === st.settings.ParkDevice;
+        const b = el('button', 'opt' + (selected ? ' sel' : ''), d.name);
+        b.title = d.name;
+        if (selected) b.appendChild(el('span', 'check', '✓'));
+        b.addEventListener('click', () => void meq.setParkDevice(d.id));
+        panel.appendChild(b);
+      }
+      panel.appendChild(el('p', 'panel-note', parks.length === 0
+        ? 'Serve un\'uscita audio in più dove "parcheggiare" le app: VB-CABLE (gratuito), lo installo io.'
+        : 'Le app con un profilo vengono spostate qui (senza suono) e MinimalEQ le fa suonare sulle cuffie con il loro EQ. Consigliato: VB-CABLE.'));
+      if (!parks.some(d => /cable input/i.test(d.name)) && st.setup.supported) {
+        const b = el('button', 'opt', 'Installa VB-CABLE…');
+        b.addEventListener('click', () => openSetup());
+        panel.appendChild(b);
+      }
+    }
+  }
+  panel.append(el('div', 'sep'), el('span', 'caps', 'TEMA'));
+
+  const theme = themeOf(st.settings);
+  const wave = waveOf(st.settings);
+  for (const [id, label] of [['dark', 'Scuro'], ['light', 'Chiaro'], ['oled', 'OLED nero']] as Array<[ThemeName, string]>) {
+    const b = el('button', 'opt' + (theme === id ? ' sel' : ''), label);
+    if (theme === id) b.appendChild(el('span', 'check', '✓'));
+    b.addEventListener('click', () => void meq.setLook(id, wave));
+    panel.appendChild(b);
+  }
+  panel.append(el('div', 'sep'), el('span', 'caps', 'COLORE ONDE'));
+  const sw = el('div', 'swatches');
+  for (const w of WAVES) {
+    const b = el('button', 'swatch' + (w.name === wave ? ' sel' : ''));
+    b.title = w.name;
+    b.setAttribute('aria-label', w.name);
+    const dot = el('span');
+    dot.style.background = `rgb(${w.rgb.join(',')})`;
+    b.appendChild(dot);
+    b.addEventListener('click', () => void meq.setLook(theme, w.name));
+    sw.appendChild(b);
+  }
+  panel.appendChild(sw);
+}
+
+// ---------- eventi ----------
+
+function wire(): void {
+  $('profileBtn').addEventListener('click', () => ($('profilePanel').hidden ? openProfilePanel() : closeProfilePanel()));
+  $('gear').addEventListener('click', () => ($('settingsPanel').hidden ? openSettingsPanel() : closeSettingsPanel()));
+
+  // pannelli: si chiudono con clic fuori, Esc o ridimensionando la finestra
+  document.addEventListener('pointerdown', e => {
+    const t = e.target as Node;
+    if (!$('profilePanel').hidden && !$('profilePanel').contains(t) && !$('profileBtn').contains(t)) closeProfilePanel();
+    if (!$('settingsPanel').hidden && !$('settingsPanel').contains(t) && !$('gear').contains(t)) closeSettingsPanel();
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || renaming) return;
+    if (!$('setup').hidden) { closeSetup(); return; }
+    closeProfilePanel();
+    closeSettingsPanel();
+  });
+  window.addEventListener('resize', () => { closeProfilePanel(); closeSettingsPanel(); });
+
+  const nameBox = $<HTMLInputElement>('nameBox');
+  const commitName = async () => {
+    const to = nameBox.value.trim();
+    if (!to || to === sel.Name) { nameBox.value = sel.Name; return; }
+    const ok = await meq.rename(sel.Name, to);
+    if (!ok) nameBox.value = sel.Name;
+  };
+  nameBox.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); nameBox.blur(); }
+    else if (e.key === 'Escape') { nameBox.value = sel.Name; nameBox.blur(); }
+  });
+  nameBox.addEventListener('blur', () => void commitName());
+
+  $<HTMLInputElement>('tAuto').addEventListener('change', e => void meq.setAutoSwitch((e.target as HTMLInputElement).checked));
+  $<HTMLInputElement>('tBypass').addEventListener('change', e => void meq.setBypass((e.target as HTMLInputElement).checked));
+
+  // "Flat" si accende, azzera il profilo e torna da solo spento: si può premere ogni volta
+  const tFlat = $<HTMLInputElement>('tFlat');
+  tFlat.addEventListener('change', () => {
+    if (!tFlat.checked) return;
+    const bands: Band[] = sel.Bands.map(b => ({ ...b, Gain: 0, Q: DEFAULT_Q }));
+    sel.Bands = bands;
+    graph.setBands(bands);
+    updatePreamp();
+    void meq.edit(sel.Name, { bands }, true);
+    setTimeout(() => { tFlat.checked = false; }, 350);
+  });
+
+  $<HTMLInputElement>('tAutoPre').addEventListener('change', e => {
+    const on = (e.target as HTMLInputElement).checked;
+    // spegnendolo si parte dal valore che era già in uso
+    const patch = on ? { autoPreamp: true } : { autoPreamp: false, preamp: Math.round(effectivePreamp(sel) * 10) / 10 };
+    sel.AutoPreamp = on;
+    if (patch.preamp !== undefined) sel.Preamp = patch.preamp;
+    updatePreamp(true);
+    void meq.edit(sel.Name, patch, true);
+  });
+
+  const preNum = $<HTMLInputElement>('preNum');
+  const setPre = (v: number) => {
+    if (!Number.isFinite(v) || sel.AutoPreamp) return;
+    const clean = Math.round(Math.max(LIMITS.preampMin, Math.min(LIMITS.preampMax, v)) * 10) / 10;
+    sel.Preamp = clean;
+    preNum.value = fmtNum(clean);
+    updatePreamp();
+    void meq.edit(sel.Name, { preamp: clean }, true);
+  };
+  const parse = (s: string) => Number.parseFloat(s.replace(',', '.'));
+  preNum.addEventListener('change', () => setPre(parse(preNum.value)));
+  preNum.addEventListener('keydown', e => {
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); setPre(sel.Preamp + (e.key === 'ArrowUp' ? 0.5 : -0.5)); }
+    else if (e.key === 'Enter') preNum.blur();
+  });
+  $('preUp').addEventListener('click', () => setPre(sel.Preamp + 0.5));
+  $('preDown').addEventListener('click', () => setPre(sel.Preamp - 0.5));
+
+  $('addApp').addEventListener('click', () => void meq.addApps(sel.Name));
+  $('backendBtn').addEventListener('click', () => {
+    if (setupPending()) openSetup();
+    else if (st.backend.action) void meq.backendAction(st.backend.action.id);
+  });
+  $('setupClose').addEventListener('click', () => closeSetup());
+  $('vbLink').addEventListener('click', () => void meq.openLink('vb-cable'));
+  $('setup').addEventListener('pointerdown', e => { if (e.target === $('setup')) closeSetup(); });
+
+  window.matchMedia('(resolution: 1dppx)').addEventListener('change', () => graph.refreshColors());
+}
+
+async function init(): Promise<void> {
+  wire();
+  meq.onState(render);
+  render(await meq.getState());
+  $('graph').focus({ preventScroll: true });
+}
+
+void init();

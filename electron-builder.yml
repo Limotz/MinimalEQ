@@ -1,0 +1,66 @@
+appId: app.minimaleq.desktop
+productName: MinimalEQ
+copyright: MinimalEQ
+directories:
+  output: release
+  buildResources: resources
+
+# Solo il codice compilato entra nel pacchetto (niente sorgenti, niente node_modules di sviluppo)
+files:
+  - dist/**/*
+  - package.json
+  - "!**/*.map"
+asar: true
+
+extraResources:
+  - from: resources/icons
+    to: icons
+    filter: ["*.png", "*.ico"]
+
+# Fuse di Electron (guida Sicurezza, punto 19): disattivano funzioni che un malintenzionato
+# potrebbe sfruttare per eseguire codice arbitrario con l'eseguibile firmato dell'app.
+electronFuses:
+  runAsNode: false
+  enableCookieEncryption: true
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  grantFileProtocolExtraPrivileges: false
+
+win:
+  icon: resources/icon.ico
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: zip
+      arch: [x64]
+  extraResources:
+    - from: native/windows/bin/MinimalEQHelper.exe
+      to: native/MinimalEQHelper.exe
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  shortcutName: MinimalEQ
+  artifactName: MinimalEQ-Setup-${version}.${ext}
+
+linux:
+  icon: resources/icon.png
+  category: AudioVideo
+  synopsis: Equalizzatore a profili per PipeWire
+  target:
+    - AppImage
+    - deb
+  executableName: minimaleq
+deb:
+  depends: [pipewire, wireplumber, pipewire-pulse]
+
+mac:
+  icon: resources/icon.png
+  category: public.app-category.music
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+  hardenedRuntime: true

@@ -1,0 +1,395 @@
+// Motore di MinimalEQ: tiene le impostazioni, decide quale profilo è attivo (cambio automatico)
+// e lo applica all'audio tramite il backend del sistema operativo. Nessuna dipendenza da finestre.
+import { EventEmitter } from 'node:events';
+import {
+  cloneProfile, findProfile, flatProfile, uniqueName,
+  type Profile, type Settings,
+} from '../shared/model';
+import type { BackendStatus, EditPatch, PerAppState } from '../shared/api';
+import { effectivePreamp } from '../shared/dsp';
+import { EMPTY_SNAPSHOT, type AppSnapshot, type EngineConfig, type EngineStatus, type Platform } from './platform/types';
+import type { Store } from './store';
+
+export class Engine extends EventEmitter<{ change: []; applyError: [string] }> {
+  selected: string;
+  active = '';
+  backendStatus: BackendStatus = { kind: 'unsupported', message: '', action: null };
+  autostart = false;
+  // la finestra è in primo piano: l'editor non deve saltare al profilo attivo mentre ci lavori
+  windowFocused = false;
+
+  private lastAutoTarget: string | null = null;
+  private pickedProfile: string | null = null; // scelto dal menu dell'icona...
+  private pickedBase: string | null = null;    // ...e profilo automatico di quel momento
+  private snap: AppSnapshot = EMPTY_SNAPSHOT;
+  private applyTimer: NodeJS.Timeout | null = null;
+  private applying = Promise.resolve();
+  private engineTimer: NodeJS.Timeout | null = null;
+  private engineStatus: EngineStatus | null = null;
+  private engineKey = '';
+
+  constructor(readonly s: Settings, private readonly platform: Platform, private store: Store | null = null) {
+    super();
+    this.selected = (findProfile(s, s.ManualProfile) ?? findProfile(s, s.DefaultProfile) ?? s.Profiles[0]).Name;
+  }
+
+  attachStore(store: Store): void { this.store = store; }
+
+  start(): void {
+    this.platform.perApp?.onStatus(st => this.onEngineStatus(st));
+    this.platform.monitor.start(snap => { this.snap = snap; this.evaluate(false); });
+    this.watchApps();
+    this.evaluate(true);
+    this.pushEngine();
+    void this.refreshBackend();
+  }
+
+  // ---------- EQ per app ----------
+
+  get perApp(): PerAppState {
+    const st = this.engineStatus;
+    return {
+      supported: !!this.platform.perApp,
+      devices: st?.devices ?? [],
+      running: st?.running ?? false,
+      latencyMs: st?.latencyMs ?? null,
+      error: st?.error ?? null,
+      apps: (st?.apps ?? []).map(a => ({ app: a.app, channel: a.channel })),
+    };
+  }
+
+  private onEngineStatus(st: EngineStatus): void {
+    this.engineStatus = st;
+    // si aggiorna l'interfaccia solo se cambia qualcosa di visibile (i livelli cambiano sempre: esclusi)
+    const key = JSON.stringify(this.perApp);
+    if (key !== this.engineKey) { this.engineKey = key; this.changed(); }
+    // prima volta: se c'è VB-CABLE la si sceglie da sola come uscita di parcheggio
+    if (this.s.PerApp && !this.s.ParkDevice) {
+      const cable = st.devices.find(d => !d.default && /cable input/i.test(d.name));
+      if (cable) { this.s.ParkDevice = cable.id; this.save(); this.pushEngine(); }
+    }
+  }
+
+  // Ogni profilo (tranne il predefinito) con app collegate è un canale. Il suo audio passa anche da
+  // Equalizer APO, che applica il profilo predefinito a tutta l'uscita: il canale applica quindi
+  // il suo EQ più l'inverso di quello di APO (un filtro peaking con guadagno opposto lo annulla esattamente).
+  private engineConfig(): EngineConfig {
+    const s = this.s;
+    const on = s.PerApp && !!this.platform.perApp;
+    if (!on) return { on: false, park: s.ParkDevice, channels: [] };
+    const base = s.Bypass ? null : findProfile(s, this.active) ?? null;
+    const channels = s.Profiles
+      .filter(p => p.Apps.length > 0 && p.Name !== s.DefaultProfile)
+      .map(p => ({
+        name: p.Name,
+        apps: [...p.Apps],
+        gain: s.Bypass ? 0 : Math.round((effectivePreamp(p) - (base ? effectivePreamp(base) : 0)) * 100) / 100,
+        filters: s.Bypass ? [] : [
+          ...p.Bands.filter(b => Math.abs(b.Gain) >= 0.05).map(b => [b.Freq, b.Gain, b.Q] as [number, number, number]),
+          ...(base?.Bands ?? []).filter(b => Math.abs(b.Gain) >= 0.05).map(b => [b.Freq, -b.Gain, b.Q] as [number, number, number]),
+        ],
+      }));
+    return { on: true, park: s.ParkDevice, channels };
+  }
+
+  // raggruppa i cambi ravvicinati (es. trascinamento): al massimo un invio ogni 50 ms
+  private pushEngine(): void {
+    if (!this.platform.perApp || this.engineTimer) return;
+    this.engineTimer = setTimeout(() => {
+      this.engineTimer = null;
+      this.platform.perApp?.configure(this.engineConfig());
+    }, 50);
+  }
+
+  setPerApp(on: boolean): void {
+    this.s.PerApp = on && !!this.platform.perApp;
+    this.lastAutoTarget = null;
+    this.pickedProfile = this.pickedBase = null;
+    this.evaluate(true);
+    this.pushEngine();
+    this.save(true);
+    this.changed();
+  }
+
+  setParkDevice(id: string): void {
+    this.s.ParkDevice = id;
+    this.pushEngine();
+    this.save();
+    this.changed();
+  }
+
+  async refreshBackend(): Promise<void> {
+    const st = await this.platform.backend.status();
+    const changed = JSON.stringify(st) !== JSON.stringify(this.backendStatus);
+    this.backendStatus = st;
+    if (changed) this.emit('change');
+  }
+
+  // ---------- helper ----------
+
+  private save(now = false): void {
+    if (now) { this.store?.schedule(0); } else { this.store?.schedule(); }
+  }
+
+  private changed(): void { this.emit('change'); }
+
+  private watchApps(): void {
+    this.platform.monitor.watch(this.s.Profiles.flatMap(p => p.Apps));
+  }
+
+  get selectedProfile(): Profile { return findProfile(this.s, this.selected) ?? this.s.Profiles[0]; }
+
+  get statusText(): string {
+    if (this.s.Bypass) return 'Bypass attivo: EQ disattivato';
+    if (this.s.PerApp) {
+      const st = this.perApp;
+      if (st.error) return `EQ per app: ${st.error}`;
+      const apps = st.apps.map(a => `${a.channel} ← ${a.app}`);
+      return `EQ per app   ·   altre app: ${this.active}` + (apps.length ? `   ·   ${apps.join('   ·   ')}` : '')
+        + (st.latencyMs !== null && apps.length ? `   ·   ritardo ${st.latencyMs} ms` : '');
+    }
+    const mode = !this.s.AutoSwitch ? 'manuale'
+      : this.active === this.pickedProfile ? 'scelto a mano, poi cambio automatico' : 'cambio automatico';
+    return `Attivo ora:  ${this.active}   ·   ${mode}`;
+  }
+
+  // ---------- quale profilo è attivo ----------
+
+  private anyAppRunning(p: Profile): boolean { return p.Apps.some(a => this.snap.running.has(a)); }
+
+  private autoTarget(): string {
+    const s = this.s;
+    const exe = this.snap.foreground; // '' = desktop o MinimalEQ stesso: non è un'app da seguire
+    // 1) l'app collegata in primo piano (es. un gioco); 2) un'app collegata che sta suonando (es. Spotify);
+    // 3) il profilo dell'ultima app collegata usata, finché resta aperta (anche in pausa o dietro altre finestre);
+    // 4) se non ce n'è una recente (es. appena attivato il cambio automatico), un'app collegata già aperta
+    let match = exe ? s.Profiles.find(p => p.Apps.includes(exe)) : undefined;
+    if (!match) match = s.Profiles.find(p => p.Apps.some(a => this.snap.playing.has(a)));
+    if (!match) {
+      const last = findProfile(s, this.lastAutoTarget);
+      if (last && last.Name !== s.DefaultProfile && this.anyAppRunning(last)) match = last;
+    }
+    if (!match && (this.lastAutoTarget === null || this.lastAutoTarget === s.DefaultProfile))
+      match = s.Profiles.find(p => p.Name !== s.DefaultProfile && this.anyAppRunning(p));
+    this.lastAutoTarget = match ? match.Name : s.DefaultProfile;
+    return this.lastAutoTarget;
+  }
+
+  private computeTarget(): string {
+    const s = this.s;
+    // con l'EQ per app, Equalizer APO tiene sempre il profilo predefinito (per le app senza profilo)
+    if (s.PerApp && this.platform.perApp) return s.DefaultProfile;
+    if (!s.AutoSwitch) return findProfile(s, s.ManualProfile) ? (s.ManualProfile as string) : s.DefaultProfile;
+    const auto = this.autoTarget();
+    // profilo scelto dal menu dell'icona: resta finché il cambio automatico non vorrebbe passare ad altro
+    if (this.pickedProfile !== null) {
+      if (findProfile(s, this.pickedProfile) && auto === this.pickedBase) return this.pickedProfile;
+      this.pickedProfile = this.pickedBase = null;
+    }
+    return auto;
+  }
+
+  evaluate(force: boolean): void {
+    const target = findProfile(this.s, this.computeTarget()) ?? this.s.Profiles[0];
+    const changed = target.Name.toLowerCase() !== this.active.toLowerCase();
+    if (force || changed) {
+      this.active = target.Name;
+      this.applyNow();
+    }
+    // col cambio automatico l'editor segue il profilo attivo, se non ci stai lavorando
+    if (changed && this.s.AutoSwitch && !this.windowFocused) this.selected = this.active;
+    if (force || changed) this.changed();
+  }
+
+  // ---------- applicazione all'audio ----------
+
+  private applyNow(): void {
+    this.pushEngine();
+    if (this.applyTimer) { clearTimeout(this.applyTimer); this.applyTimer = null; }
+    const p = findProfile(this.s, this.active);
+    if (!p) return;
+    // una scrittura alla volta, nell'ordine: l'ultima vince sempre
+    const snapshot: Profile = { ...p, Bands: p.Bands.map(b => ({ ...b })) };
+    const bypass = this.s.Bypass;
+    this.applying = this.applying
+      .then(() => this.platform.backend.apply(snapshot, bypass))
+      .catch((e: unknown) => { this.emit('applyError', e instanceof Error ? e.message : String(e)); });
+  }
+
+  // durante il trascinamento: al massimo un'applicazione ogni 60 ms
+  private applySoon(): void {
+    if (this.applyTimer) return;
+    this.applyTimer = setTimeout(() => { this.applyTimer = null; this.applyNow(); }, 60);
+  }
+
+  // ---------- azioni ----------
+
+  select(name: string): void {
+    const p = findProfile(this.s, name);
+    if (!p) return;
+    this.selected = p.Name;
+    if (!this.s.AutoSwitch && this.s.ManualProfile !== p.Name) {
+      this.s.ManualProfile = p.Name;
+      this.evaluate(true);
+      this.save();
+    }
+    this.changed();
+  }
+
+  // scelta dal menu dell'icona nell'area di notifica
+  pickFromTray(name: string): void {
+    const p = findProfile(this.s, name);
+    if (!p) return;
+    if (this.s.AutoSwitch) {
+      // il cambio automatico resta acceso: la scelta vale fino al prossimo cambio automatico
+      this.pickedBase = this.autoTarget();
+      this.pickedProfile = p.Name === this.pickedBase ? null : p.Name;
+    } else {
+      this.s.ManualProfile = p.Name;
+      this.save();
+    }
+    this.selected = p.Name;
+    this.evaluate(true);
+  }
+
+  create(): string {
+    const p = flatProfile(uniqueName(this.s, 'Nuovo profilo'));
+    this.s.Profiles.push(p);
+    this.select(p.Name);
+    this.save();
+    return p.Name;
+  }
+
+  duplicate(name: string): void {
+    const p = findProfile(this.s, name);
+    if (!p) return;
+    const copy = cloneProfile(p, uniqueName(this.s, `${p.Name} copia`.slice(0, 64)));
+    this.s.Profiles.splice(this.s.Profiles.indexOf(p) + 1, 0, copy);
+    this.select(copy.Name);
+    this.save();
+  }
+
+  // 'exists' = c'è già un profilo con quel nome
+  rename(from: string, to: string): 'ok' | 'same' | 'exists' {
+    const p = findProfile(this.s, from);
+    if (!p || to === p.Name) return 'same';
+    const other = findProfile(this.s, to);
+    if (other && other !== p) return 'exists';
+    const old = p.Name;
+    p.Name = to;
+    const s = this.s;
+    if (s.DefaultProfile === old) s.DefaultProfile = to;
+    if (s.ManualProfile === old) s.ManualProfile = to;
+    if (this.lastAutoTarget === old) this.lastAutoTarget = to;
+    if (this.pickedProfile === old) this.pickedProfile = to;
+    if (this.pickedBase === old) this.pickedBase = to;
+    if (this.selected === old) this.selected = to;
+    if (this.active === old) { this.active = to; this.applyNow(); }
+    this.pushEngine();
+    this.save();
+    this.changed();
+    return 'ok';
+  }
+
+  canRemove(): boolean { return this.s.Profiles.length > 1; }
+
+  remove(name: string): void {
+    const p = findProfile(this.s, name);
+    if (!p || !this.canRemove()) return;
+    const s = this.s;
+    const wasSelected = p.Name === this.selected;
+    s.Profiles.splice(s.Profiles.indexOf(p), 1);
+    if (!findProfile(s, s.DefaultProfile)) s.DefaultProfile = s.Profiles[0].Name;
+    if (!findProfile(s, s.ManualProfile)) s.ManualProfile = s.DefaultProfile;
+    this.lastAutoTarget = null;
+    if (wasSelected) this.selected = s.DefaultProfile;
+    this.watchApps();
+    this.evaluate(true);
+    this.save();
+  }
+
+  setDefault(name: string): void {
+    const p = findProfile(this.s, name);
+    if (!p) return;
+    this.s.DefaultProfile = p.Name;
+    this.pushEngine();
+    this.evaluate(false);
+    this.save();
+    this.changed();
+  }
+
+  edit(name: string, patch: EditPatch, final: boolean): void {
+    const p = findProfile(this.s, name);
+    if (!p) return;
+    if (patch.bands) p.Bands = patch.bands;
+    if (patch.autoPreamp !== undefined) p.AutoPreamp = patch.autoPreamp;
+    if (patch.preamp !== undefined) p.Preamp = patch.preamp;
+    this.pushEngine();
+    if (p.Name === this.active) { if (final) this.applyNow(); else this.applySoon(); }
+    if (final) { this.save(); this.changed(); }
+  }
+
+  // Collega un'app a un profilo; restituisce il profilo da cui è stata spostata (se c'era)
+  addApp(name: string, exe: string): string | null {
+    const p = findProfile(this.s, name);
+    if (!p) return null;
+    let movedFrom: string | null = null;
+    for (const other of this.s.Profiles) {
+      if (other === p) continue;
+      const i = other.Apps.indexOf(exe);
+      if (i >= 0) { other.Apps.splice(i, 1); movedFrom = other.Name; }
+    }
+    if (!p.Apps.includes(exe)) p.Apps.push(exe);
+    this.afterAppsChanged();
+    return movedFrom;
+  }
+
+  removeApp(name: string, exe: string): void {
+    const p = findProfile(this.s, name);
+    if (!p) return;
+    p.Apps = p.Apps.filter(a => a !== exe);
+    this.afterAppsChanged();
+  }
+
+  private afterAppsChanged(): void {
+    this.pushEngine();
+    this.lastAutoTarget = null;
+    this.watchApps();
+    this.evaluate(false);
+    this.save();
+    this.changed();
+  }
+
+  setAutoSwitch(on: boolean): void {
+    this.s.AutoSwitch = on;
+    if (!on) this.s.ManualProfile = this.selectedProfile.Name ?? this.active;
+    this.lastAutoTarget = null;
+    this.pickedProfile = this.pickedBase = null;
+    this.evaluate(true);
+    if (on) this.selected = this.active; // mostra subito il profilo trovato
+    this.save(true);
+    this.changed();
+  }
+
+  setBypass(on: boolean): void {
+    this.s.Bypass = on;
+    this.evaluate(true);
+    this.save(true);
+  }
+
+  setLook(light: boolean, oled: boolean, wave: string): void {
+    this.s.Light = light;
+    this.s.Oled = oled;
+    this.s.Wave = wave;
+    this.save();
+    this.changed();
+  }
+
+  async dispose(): Promise<void> {
+    if (this.engineTimer) { clearTimeout(this.engineTimer); this.engineTimer = null; }
+    this.platform.monitor.dispose();
+    if (this.applyTimer) { clearTimeout(this.applyTimer); this.applyTimer = null; this.applyNow(); }
+    await this.applying;
+    await this.platform.backend.dispose();
+  }
+}

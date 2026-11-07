@@ -1,0 +1,189 @@
+// Dati di MinimalEQ. Il formato JSON è lo stesso della versione 1.x (chiavi in PascalCase),
+// così il file settings.json esistente viene letto senza conversioni.
+
+export interface Band {
+  Freq: number;
+  Gain: number;
+  Q: number;
+}
+
+export interface Profile {
+  Name: string;
+  Preamp: number;
+  AutoPreamp: boolean;
+  Bands: Band[];
+  Apps: string[];
+}
+
+export interface Settings {
+  Profiles: Profile[];
+  DefaultProfile: string;
+  ManualProfile: string | null;
+  AutoSwitch: boolean;
+  Bypass: boolean;
+  Light: boolean;
+  Oled: boolean;
+  Wave: string | null;
+  // EQ per app: ogni profilo con app collegate diventa un canale con il suo EQ, tutti attivi insieme
+  PerApp: boolean;
+  ParkDevice: string | null; // uscita "di parcheggio" (es. VB-CABLE) dove vengono spostate le app
+}
+
+export const DEFAULT_FREQS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000] as const;
+export const DEFAULT_Q = 1.41;
+
+export const LIMITS = {
+  gain: 12,        // il grafico va da -12 a +12 dB
+  preampMin: -24,
+  preampMax: 12,
+  qMin: 0.3,
+  qMax: 8,
+  freqMin: 10,
+  freqMax: 24000,
+  maxBands: 31,
+  maxProfiles: 200,
+  maxName: 64,
+  maxApps: 100,
+  maxApp: 260,
+} as const;
+
+export const WAVES: ReadonlyArray<{ name: string; rgb: [number, number, number] }> = [
+  { name: 'Arancione', rgb: [255, 106, 61] },
+  { name: 'Rosso', rgb: [235, 64, 80] },
+  { name: 'Rosa', rgb: [236, 72, 153] },
+  { name: 'Viola', rgb: [139, 92, 246] },
+  { name: 'Blu', rgb: [59, 130, 246] },
+  { name: 'Ciano', rgb: [20, 184, 206] },
+  { name: 'Verde', rgb: [34, 197, 94] },
+  { name: 'Giallo', rgb: [234, 179, 8] },
+];
+
+export type ThemeName = 'dark' | 'light' | 'oled';
+
+export function themeOf(s: Pick<Settings, 'Light' | 'Oled'>): ThemeName {
+  return s.Oled ? 'oled' : s.Light ? 'light' : 'dark';
+}
+
+export function waveOf(s: Pick<Settings, 'Wave'>): string {
+  return WAVES.some(w => w.name === s.Wave) ? (s.Wave as string) : WAVES[0].name;
+}
+
+export function flatProfile(name: string): Profile {
+  return {
+    Name: name,
+    Preamp: 0,
+    AutoPreamp: true,
+    Bands: DEFAULT_FREQS.map(f => ({ Freq: f, Gain: 0, Q: DEFAULT_Q })),
+    Apps: [],
+  };
+}
+
+// Le app non vengono copiate: un'app appartiene a un solo profilo
+export function cloneProfile(p: Profile, name: string): Profile {
+  return { Name: name, Preamp: p.Preamp, AutoPreamp: p.AutoPreamp, Bands: p.Bands.map(b => ({ ...b })), Apps: [] };
+}
+
+export function findProfile(s: Settings, name: string | null | undefined): Profile | undefined {
+  if (name == null) return undefined;
+  const n = name.toLowerCase();
+  return s.Profiles.find(p => p.Name.toLowerCase() === n);
+}
+
+export function uniqueName(s: Settings, base: string): string {
+  if (!findProfile(s, base)) return base;
+  for (let i = 2; ; i++) if (!findProfile(s, `${base} ${i}`)) return `${base} ${i}`;
+}
+
+// ---------- validazione ----------
+// Tutto ciò che arriva da disco o dall'interfaccia passa da qui: tipi controllati e valori nei limiti.
+
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+const num = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
+
+export function cleanName(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  // niente caratteri di controllo: il nome finisce in file di testo e menu
+  const n = v.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, LIMITS.maxName);
+  return n.length > 0 ? n : null;
+}
+
+export function cleanApp(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  const base = v.split(/[\\/]/).pop() ?? '';
+  const a = base.replace(/[\u0000-\u001f\u007f"]/g, '').trim().toLowerCase().slice(0, LIMITS.maxApp);
+  return a.length > 0 ? a : null;
+}
+
+export function cleanBand(v: unknown): Band | null {
+  if (typeof v !== 'object' || v === null) return null;
+  const b = v as Record<string, unknown>;
+  const freq = num(b.Freq, NaN);
+  if (!Number.isFinite(freq)) return null;
+  let q = num(b.Q, DEFAULT_Q);
+  if (q <= 0) q = DEFAULT_Q;
+  return {
+    Freq: clamp(freq, LIMITS.freqMin, LIMITS.freqMax),
+    Gain: Math.round(clamp(num(b.Gain, 0), -LIMITS.gain, LIMITS.gain) * 100) / 100,
+    Q: Math.round(clamp(q, LIMITS.qMin, LIMITS.qMax) * 100) / 100,
+  };
+}
+
+export function cleanBands(v: unknown): Band[] | null {
+  if (!Array.isArray(v) || v.length === 0 || v.length > LIMITS.maxBands) return null;
+  const out: Band[] = [];
+  for (const x of v) {
+    const b = cleanBand(x);
+    if (!b) return null;
+    out.push(b);
+  }
+  return out;
+}
+
+export function cleanPreamp(v: unknown): number | null {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return null;
+  return Math.round(clamp(v, LIMITS.preampMin, LIMITS.preampMax) * 10) / 10;
+}
+
+export function sanitizeSettings(raw: unknown): Settings {
+  const r = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
+  const s: Settings = {
+    Profiles: [],
+    DefaultProfile: '',
+    ManualProfile: typeof r.ManualProfile === 'string' ? r.ManualProfile : null,
+    AutoSwitch: typeof r.AutoSwitch === 'boolean' ? r.AutoSwitch : true,
+    Bypass: r.Bypass === true,
+    Light: r.Light === true,
+    Oled: r.Oled === true,
+    Wave: typeof r.Wave === 'string' ? r.Wave : null,
+    PerApp: r.PerApp === true,
+    ParkDevice: typeof r.ParkDevice === 'string' && r.ParkDevice.length < 300 ? r.ParkDevice : null,
+  };
+  const seenApps = new Set<string>();
+  const list = Array.isArray(r.Profiles) ? r.Profiles.slice(0, LIMITS.maxProfiles) : [];
+  for (const item of list) {
+    if (typeof item !== 'object' || item === null) continue;
+    const p = item as Record<string, unknown>;
+    const name = cleanName(p.Name);
+    if (!name || findProfile(s, name)) continue;
+    const apps: string[] = [];
+    if (Array.isArray(p.Apps)) {
+      for (const a of p.Apps.slice(0, LIMITS.maxApps)) {
+        const app = cleanApp(a);
+        if (app && !seenApps.has(app)) { seenApps.add(app); apps.push(app); }
+      }
+    }
+    s.Profiles.push({
+      Name: name,
+      Preamp: cleanPreamp(p.Preamp) ?? 0,
+      AutoPreamp: typeof p.AutoPreamp === 'boolean' ? p.AutoPreamp : true,
+      Bands: cleanBands(p.Bands) ?? flatProfile(name).Bands,
+      Apps: apps,
+    });
+  }
+  if (s.Profiles.length === 0) s.Profiles.push(flatProfile('Flat'));
+  const def = findProfile(s, typeof r.DefaultProfile === 'string' ? r.DefaultProfile : null);
+  s.DefaultProfile = def ? def.Name : s.Profiles[0].Name;
+  const man = findProfile(s, s.ManualProfile);
+  s.ManualProfile = man ? man.Name : null;
+  return s;
+}

@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="it" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MinimalEQ</title>
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header class="titlebar">
+    <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect x="1" y="1" width="30" height="30" rx="8" class="logo-bg"/><path class="logo-wave" d="M5 19 C7.5 15.5 8 12 10 12 S13 21 15 21 S19 9 21 9 S25 14 27 16"/></svg>
+    <span id="title">MinimalEQ</span>
+  </header>
+
+  <nav class="topbar">
+    <button id="gear" class="gear" title="Impostazioni" aria-label="Impostazioni" aria-haspopup="true" aria-expanded="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+    </button>
+    <div class="spacer"></div>
+    <button id="profileBtn" class="profile-btn" title="Scegli il profilo o creane uno nuovo" aria-haspopup="true" aria-expanded="false">
+      <span class="dot" id="profileDot"></span>
+      <span class="small">Profilo:</span>
+      <span class="pname" id="profileName"></span>
+      <svg class="chev" viewBox="0 0 12 8" aria-hidden="true"><path d="M1 1.5 6 6.5 11 1.5"/></svg>
+    </button>
+  </nav>
+
+  <main class="content">
+    <section class="head">
+      <input id="nameBox" class="name-box" spellcheck="false" maxlength="64" title="Clicca per rinominare il profilo" aria-label="Nome del profilo">
+      <div class="toggles">
+        <label class="toggle" title="Attiva da solo il profilo dell'app collegata che usi (es. Spotify) e lo tiene finché resta aperta"><input type="checkbox" id="tAuto"><span class="track"></span>Cambio automatico</label>
+        <label class="toggle" title="Disattiva l'EQ per confrontare con l'audio originale"><input type="checkbox" id="tBypass"><span class="track"></span>Bypass</label>
+        <label class="toggle" title="Riporta tutte le bande a 0"><input type="checkbox" id="tFlat"><span class="track"></span>Flat</label>
+      </div>
+    </section>
+    <p id="status" class="status"></p>
+
+    <div class="graph-card"><canvas id="graph" tabindex="0" aria-label="Curva dell'equalizzatore"></canvas></div>
+    <p class="hint">Trascina i punti per alzare/abbassare &nbsp;·&nbsp; Ctrl = passi fini &nbsp;·&nbsp; rotella = larghezza (Q) &nbsp;·&nbsp; doppio clic = azzera</p>
+
+    <section class="pre-row">
+      <span id="preLabel" class="pre-label"></span>
+      <label class="toggle" title="Abbassa il volume quanto basta per non distorcere quando alzi delle bande"><input type="checkbox" id="tAutoPre"><span class="track"></span>Preamp automatico</label>
+      <div class="num" id="preWrap">
+        <input id="preNum" inputmode="decimal" aria-label="Preamp in dB">
+        <div class="steps"><button id="preUp" tabindex="-1" aria-label="Aumenta">▴</button><button id="preDown" tabindex="-1" aria-label="Diminuisci">▾</button></div>
+      </div>
+    </section>
+
+    <section class="apps-row">
+      <span class="caps">APP COLLEGATE A QUESTO PROFILO</span>
+      <button id="addApp" class="btn">Aggiungi app</button>
+    </section>
+    <div id="chips" class="chips"></div>
+
+    <footer class="footer">
+      <span id="footer"></span>
+      <button id="backendBtn" class="btn" hidden></button>
+    </footer>
+  </main>
+
+  <div id="profilePanel" class="panel" hidden role="menu"></div>
+  <div id="settingsPanel" class="panel" hidden></div>
+
+  <div id="setup" class="setup" hidden>
+    <section class="setup-card" role="dialog" aria-modal="true" aria-labelledby="setupTitle">
+      <header class="setup-head">
+        <svg class="setup-logo" viewBox="0 0 32 32" aria-hidden="true"><rect x="1" y="1" width="30" height="30" rx="8" class="logo-bg"/><path class="logo-wave" d="M5 19 C7.5 15.5 8 12 10 12 S13 21 15 21 S19 9 21 9 S25 14 27 16"/></svg>
+        <div>
+          <h2 id="setupTitle">Configura l'audio</h2>
+          <p class="setup-sub">Una volta sola. Scarico, verifico e installo io quello che serve: tu premi solo i pulsanti.</p>
+        </div>
+      </header>
+      <ol id="setupSteps" class="setup-steps"></ol>
+      <p class="setup-credit">VB-CABLE è un software di VB-Audio Software, distribuito come donationware: ogni contributo è benvenuto. <button id="vbLink" class="linkbtn">vb-cable.com</button></p>
+      <footer class="setup-foot">
+        <span id="setupSummary" class="setup-summary"></span>
+        <button id="setupClose" class="btn primary">Più tardi</button>
+      </footer>
+    </section>
+  </div>
+</body>
+</html>

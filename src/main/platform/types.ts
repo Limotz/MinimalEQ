@@ -1,0 +1,89 @@
+// Interfacce che ogni sistema operativo implementa. Il resto dell'app (motore, interfaccia,
+// profili) è identico ovunque: per supportare un nuovo sistema basta una nuova cartella qui.
+import type { Profile } from '../../shared/model';
+import type { BackendStatus } from '../../shared/api';
+
+// Motore audio: applica il profilo attivo all'audio di sistema
+export interface AudioBackend {
+  status(): Promise<BackendStatus>;
+  apply(p: Profile, bypass: boolean): Promise<void>;
+  // collegamento iniziale (es. Equalizer APO); restituisce true se riuscito
+  link(): Promise<boolean>;
+  readonly downloadUrl: string | null;
+  dispose(): Promise<void>;
+}
+
+// Istantanea delle app: cosa è in primo piano, cosa suona, quali app collegate sono aperte
+export interface AppSnapshot {
+  // null = nessuna finestra; '' = desktop/interfaccia di sistema o MinimalEQ stesso (da ignorare)
+  foreground: string | null;
+  playing: ReadonlySet<string>;
+  running: ReadonlySet<string>;
+}
+
+export interface AppMonitor {
+  // onSnapshot viene chiamato circa una volta al secondo
+  start(onSnapshot: (s: AppSnapshot) => void): void;
+  // le app collegate ai profili: solo per queste serve sapere se sono aperte
+  watch(apps: readonly string[]): void;
+  dispose(): void;
+}
+
+export interface Autostart {
+  get(): Promise<boolean>;
+  set(on: boolean): Promise<void>;
+}
+
+// Motore "EQ per app": ogni canale ha le sue app, i suoi filtri e il suo guadagno
+export interface EngineChannel {
+  name: string;
+  apps: string[];
+  gain: number;                               // dB
+  filters: Array<[number, number, number]>;   // [frequenza, guadagno dB, Q]
+}
+
+export interface EngineConfig { on: boolean; park: string | null; channels: EngineChannel[] }
+
+export interface EngineStatus {
+  devices: Array<{ id: string; name: string; default: boolean }>;
+  running: boolean;
+  latencyMs: number | null;
+  error: string | null;
+  apps: Array<{ app: string; channel: string; level: number }>;
+}
+
+export interface PerAppEngine {
+  configure(cfg: EngineConfig): void;
+  onStatus(cb: (s: EngineStatus) => void): void;
+}
+
+// Cosa c'è sul PC (Windows): Equalizer APO, su quali uscite è attivo, VB-CABLE
+export interface SysInfo {
+  apo: { installed: boolean; version: string; linked: boolean; selector: boolean };
+  outputs: Array<{ id: string; name: string; default: boolean; apo: boolean; cable: boolean }>;
+  cable: boolean;
+}
+
+// esito di un'installazione: 'denied' = permessi negati, 'verify' = file non autentico
+export type SetupResult = 'ok' | 'denied' | 'verify' | 'network' | 'timeout' | 'error';
+
+export interface SetupProvider {
+  onSys(cb: (s: SysInfo) => void): void;
+  installApo(progress: (pct: number | null) => void): Promise<SetupResult>;
+  installCable(progress: (pct: number | null) => void): Promise<SetupResult>;
+  openDeviceSelector(): Promise<SetupResult>;
+  restartPc(): Promise<void>;
+}
+
+export interface Platform {
+  backend: AudioBackend;
+  monitor: AppMonitor;
+  perApp?: PerAppEngine;  // solo dove è disponibile (per ora Windows)
+  setup?: SetupProvider;  // configurazione guidata (per ora Windows)
+  autostart: Autostart;
+  // filtri per la finestra "Aggiungi app"
+  appFilters: Electron.FileFilter[];
+  appHint: string;
+}
+
+export const EMPTY_SNAPSHOT: AppSnapshot = { foreground: null, playing: new Set(), running: new Set() };

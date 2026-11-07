@@ -1,0 +1,302 @@
+// Windows: audio tramite Equalizer APO, app tramite il piccolo helper nativo MinimalEQHelper.exe
+// (sessioni audio di Windows, finestra in primo piano, processi aperti). L'helper parla con l'app
+// su stdin/stdout con righe di testo: nessuna porta di rete, nessun modulo nativo dentro Electron.
+import { app } from 'electron';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { createInterface } from 'node:readline';
+import { access, readFile, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import type { Profile } from '../../shared/model';
+import { effectivePreamp } from '../../shared/dsp';
+import type { BackendStatus } from '../../shared/api';
+import type {
+  AppMonitor, AppSnapshot, AudioBackend, EngineConfig, EngineStatus, PerAppEngine, Platform,
+  SetupProvider, SetupResult, SysInfo,
+} from './types';
+import { run } from './common';
+import { downloadFile, fetchText } from '../download';
+
+const ACTIVE_FILE = 'minimaleq-active.txt';
+const APO_DOWNLOAD = 'https://sourceforge.net/projects/equalizerapo/';
+
+function helperPath(): string {
+  return app.isPackaged
+    ? path.join(process.resourcesPath, 'native', 'MinimalEQHelper.exe')
+    : path.join(app.getAppPath(), 'native', 'windows', 'bin', 'MinimalEQHelper.exe');
+}
+
+const exists = (p: string) => access(p).then(() => true, () => false);
+
+// ---------- Equalizer APO ----------
+
+async function apoConfigDir(): Promise<string | null> {
+  for (const key of ['HKLM\\SOFTWARE\\EqualizerAPO', 'HKLM\\SOFTWARE\\EQAPO\\Child APO']) {
+    const r = await run('reg.exe', ['query', key, '/v', 'ConfigPath', '/reg:64'], 4000);
+    if (r.code !== 0) continue;
+    const m = /ConfigPath\s+REG_(?:EXPAND_)?SZ\s+(.+)/i.exec(r.stdout);
+    const dir = m?.[1]?.trim();
+    if (dir && await exists(dir)) return dir;
+  }
+  const fallback = 'C:\\Program Files\\EqualizerAPO\\config';
+  return (await exists(fallback)) ? fallback : null;
+}
+
+export function renderApo(p: Profile, bypass: boolean): string {
+  const lines = [`# MinimalEQ - ${bypass ? 'bypass' : 'profilo: ' + p.Name}`];
+  if (!bypass) {
+    lines.push(`Preamp: ${effectivePreamp(p).toFixed(1)} dB`);
+    let i = 1;
+    for (const b of p.Bands) {
+      if (Math.abs(b.Gain) < 0.05) continue;
+      lines.push(`Filter ${i++}: ON PK Fc ${Math.round(b.Freq)} Hz Gain ${b.Gain.toFixed(1)} dB Q ${b.Q.toFixed(2)}`);
+    }
+  }
+  return lines.join('\r\n') + '\r\n';
+}
+
+class EqualizerApo implements AudioBackend {
+  readonly downloadUrl = APO_DOWNLOAD;
+  private dir: string | null | undefined; // undefined = non ancora cercata
+
+  private async configDir(refresh = false): Promise<string | null> {
+    if (refresh || this.dir === undefined) this.dir = await apoConfigDir();
+    return this.dir;
+  }
+
+  private async linked(dir: string): Promise<boolean> {
+    try {
+      const txt = await readFile(path.join(dir, 'config.txt'), 'utf8');
+      return txt.toLowerCase().includes(('Include: ' + path.join(dir, ACTIVE_FILE)).toLowerCase());
+    } catch { return false; }
+  }
+
+  async status(): Promise<BackendStatus> {
+    const dir = await this.configDir(true);
+    if (!dir) return {
+      kind: 'missing',
+      message: '⚠  Equalizer APO non installato: i profili vengono salvati ma non applicati all\'audio.',
+      action: { id: 'download', label: 'Scarica Equalizer APO' },
+    };
+    if (!(await this.linked(dir))) return {
+      kind: 'needs-link',
+      message: 'Equalizer APO trovato, ma non ancora collegato a MinimalEQ.',
+      action: { id: 'link', label: 'Collega a Equalizer APO' },
+    };
+    return { kind: 'ready', message: '●  Equalizer APO collegato: i profili vengono applicati in tempo reale.', action: null };
+  }
+
+  async apply(p: Profile, bypass: boolean): Promise<void> {
+    const dir = await this.configDir();
+    if (!dir) return;
+    try {
+      await writeFile(path.join(dir, ACTIVE_FILE), renderApo(p, bypass), 'utf8');
+    } catch (e) {
+      // prima del collegamento la cartella di Equalizer APO di solito non è scrivibile: è previsto
+      if (await this.linked(dir)) throw e;
+    }
+  }
+
+  // Il collegamento lo fa l'helper: prova direttamente e, se servono, chiede i permessi di
+  // amministratore (finestra UAC di Windows). Così l'app Electron non gira mai come amministratore.
+  async link(): Promise<boolean> {
+    const dir = await this.configDir(true);
+    if (!dir) return false;
+    await run(helperPath(), ['link', dir], 5 * 60_000);
+    return this.linked(dir);
+  }
+
+  async dispose(): Promise<void> { /* il file resta: Equalizer APO continua ad applicare l'ultimo profilo */ }
+}
+
+// ---------- monitor delle app (helper nativo) ----------
+
+// Lo stesso helper fa da monitor delle app e da motore "EQ per app"
+class HelperMonitor implements AppMonitor, PerAppEngine {
+  private proc: ChildProcess | null = null;
+  private apps: readonly string[] = [];
+  private onSnap: ((s: AppSnapshot) => void) | null = null;
+  private onEngine: ((s: EngineStatus) => void) | null = null;
+  private onSysCb: ((s: SysInfo) => void) | null = null;
+  private engineCfg: string | null = null;
+  private restarts = 0;
+  private disposed = false;
+
+  start(onSnapshot: (s: AppSnapshot) => void): void {
+    this.onSnap = onSnapshot;
+    this.spawn();
+  }
+
+  private spawn(): void {
+    if (this.disposed) return;
+    const p = spawn(helperPath(), ['serve', String(process.pid)], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+    this.proc = p;
+    p.on('error', () => { /* helper mancante: il cambio automatico resta fermo, il resto funziona */ });
+    p.on('exit', () => {
+      if (this.proc === p) this.proc = null;
+      // se l'helper si chiude da solo lo si riavvia, con calma (max 5 volte)
+      if (!this.disposed && this.restarts++ < 5) setTimeout(() => this.spawn(), 2000);
+    });
+    createInterface({ input: p.stdout! }).on('line', line => this.onLine(line));
+    this.sendWatch();
+    if (this.engineCfg) this.write('engine\t' + this.engineCfg); // dopo un riavvio dell'helper
+  }
+
+  private write(line: string): void {
+    try { this.proc?.stdin?.write(line + '\n'); } catch { /* helper chiuso: riparte da solo */ }
+  }
+
+  configure(cfg: EngineConfig): void {
+    // JSON su una riga: nomi e app sono già ripuliti (niente a capo né tabulazioni)
+    this.engineCfg = JSON.stringify(cfg);
+    this.write('engine\t' + this.engineCfg);
+  }
+
+  onStatus(cb: (s: EngineStatus) => void): void { this.onEngine = cb; }
+
+  private parseEngine(v: unknown): EngineStatus | null {
+    if (typeof v !== 'object' || v === null) return null;
+    const e = v as Record<string, unknown>;
+    const arr = (x: unknown) => (Array.isArray(x) ? x : []) as Array<Record<string, unknown>>;
+    return {
+      devices: arr(e.devices).filter(d => typeof d.id === 'string')
+        .map(d => ({ id: d.id as string, name: typeof d.name === 'string' ? d.name : (d.id as string), default: d.default === true })),
+      running: e.running === true,
+      latencyMs: typeof e.latencyMs === 'number' ? e.latencyMs : null,
+      error: typeof e.error === 'string' ? e.error : null,
+      apps: arr(e.apps).filter(a => typeof a.app === 'string')
+        .map(a => ({ app: a.app as string, channel: String(a.channel ?? ''), level: typeof a.level === 'number' ? a.level : -120 })),
+    };
+  }
+
+  onSys(cb: (s: SysInfo) => void): void { this.onSysCb = cb; }
+
+  private parseSys(v: unknown): SysInfo | null {
+    if (typeof v !== 'object' || v === null) return null;
+    const s = v as Record<string, unknown>;
+    const apo = (typeof s.apo === 'object' && s.apo !== null ? s.apo : {}) as Record<string, unknown>;
+    const outs = Array.isArray(s.outputs) ? s.outputs as Array<Record<string, unknown>> : [];
+    return {
+      apo: { installed: apo.installed === true, version: typeof apo.version === 'string' ? apo.version : '', linked: apo.linked === true, selector: apo.selector === true },
+      outputs: outs.filter(o => typeof o.id === 'string').map(o => ({
+        id: o.id as string, name: typeof o.name === 'string' ? o.name : (o.id as string),
+        default: o.default === true, apo: o.apo === true, cable: o.cable === true,
+      })),
+      cable: s.cable === true,
+    };
+  }
+
+  private onLine(line: string): void {
+    let msg: unknown;
+    try { msg = JSON.parse(line); } catch { return; }
+    if (typeof msg !== 'object' || msg === null) return;
+    const m = msg as { fg?: unknown; playing?: unknown; running?: unknown; engine?: unknown; sys?: unknown };
+    const eng = this.parseEngine(m.engine);
+    if (eng) this.onEngine?.(eng);
+    const sys = this.parseSys(m.sys);
+    if (sys) this.onSysCb?.(sys);
+    const list = (v: unknown) => new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').map(x => x.toLowerCase()) : []);
+    this.restarts = 0;
+    this.onSnap?.({
+      foreground: typeof m.fg === 'string' ? m.fg.toLowerCase() : null,
+      playing: list(m.playing),
+      running: list(m.running),
+    });
+  }
+
+  watch(apps: readonly string[]): void {
+    this.apps = apps;
+    this.sendWatch();
+  }
+
+  private sendWatch(): void {
+    // nomi già ripuliti (niente a capo né tabulazioni) da cleanApp
+    this.write('watch\t' + this.apps.join('\t'));
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    try { this.proc?.stdin?.end('quit\n'); } catch { /* già chiuso */ }
+    this.proc?.kill();
+    this.proc = null;
+  }
+}
+
+// ---------- configurazione guidata ----------
+
+// Equalizer APO 1.4.2 (x64) dal progetto ufficiale su SourceForge; l'MD5 è quello pubblicato nel
+// feed dei file del progetto e viene ricontrollato dall'helper prima di eseguire l'installazione.
+const APO_URL = 'https://downloads.sourceforge.net/project/equalizerapo/1.4.2/EqualizerAPO-x64-1.4.2.exe';
+const APO_MD5 = '410aab9749ae4673b950bc29a4eb226f';
+// VB-CABLE (VB-Audio, donationware): si cerca l'ultimo pacchetto sulla pagina ufficiale; la firma
+// digitale di VB-Audio sul programma di installazione la controlla l'helper.
+const CABLE_PAGE = 'https://vb-audio.com/Cable/';
+const CABLE_FALLBACK = 'https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip';
+
+function resultOf(code: number): SetupResult {
+  return code === 0 ? 'ok' : code === 3 ? 'denied' : code === 4 ? 'verify' : code === 5 ? 'timeout' : 'error';
+}
+
+async function latestCableUrl(): Promise<string> {
+  try {
+    const html = await fetchText(CABLE_PAGE);
+    const found = [...html.matchAll(/https:\/\/download\.vb-audio\.com\/Download_CABLE\/VBCABLE_Driver_Pack(\d+)\.zip/g)];
+    found.sort((a, b) => Number(b[1]) - Number(a[1]));
+    if (found[0]) return found[0][0];
+  } catch { /* pagina non raggiungibile: si prova il pacchetto noto */ }
+  return CABLE_FALLBACK;
+}
+
+class WindowsSetup implements SetupProvider {
+  constructor(private readonly helper: HelperMonitor) {}
+
+  onSys(cb: (s: SysInfo) => void): void { this.helper.onSys(cb); }
+
+  private dir(): string { return path.join(app.getPath('temp'), 'MinimalEQ-setup'); }
+
+  async installApo(progress: (pct: number | null) => void): Promise<SetupResult> {
+    const file = path.join(this.dir(), 'EqualizerAPO-x64-1.4.2.exe');
+    try {
+      const md5 = await downloadFile(APO_URL, file, progress);
+      if (md5 !== APO_MD5) { await rm(file, { force: true }); return 'verify'; }
+    } catch { return 'network'; }
+    progress(null);
+    // l'installazione aspetta che l'utente chiuda la scelta dei dispositivi: tempo abbondante
+    const r = await run(helperPath(), ['setup-apo', file], 35 * 60_000);
+    await rm(file, { force: true });
+    return resultOf(r.code);
+  }
+
+  async installCable(progress: (pct: number | null) => void): Promise<SetupResult> {
+    const file = path.join(this.dir(), 'VBCABLE_Driver_Pack.zip');
+    try { await downloadFile(await latestCableUrl(), file, progress); } catch { return 'network'; }
+    progress(null);
+    const r = await run(helperPath(), ['setup-cable', file], 12 * 60_000);
+    await rm(file, { force: true });
+    return resultOf(r.code);
+  }
+
+  async openDeviceSelector(): Promise<SetupResult> {
+    return resultOf((await run(helperPath(), ['devsel'], 60_000)).code);
+  }
+
+  async restartPc(): Promise<void> {
+    // riavvio normale di Windows (le app possono ancora chiedere di salvare)
+    await run('shutdown.exe', ['/r', '/t', '5', '/d', 'p:4:2', '/c', 'MinimalEQ: riavvio per attivare Equalizer APO'], 8000);
+  }
+}
+
+export function createWindowsPlatform(): Platform {
+  const helper = new HelperMonitor();
+  return {
+    backend: new EqualizerApo(),
+    monitor: helper,
+    perApp: helper,
+    setup: new WindowsSetup(helper),
+    autostart: {
+      async get() { return app.getLoginItemSettings({ args: ['--hidden'] }).openAtLogin; },
+      async set(on) { app.setLoginItemSettings({ openAtLogin: on, args: ['--hidden'] }); },
+    },
+    appFilters: [{ name: 'Programmi', extensions: ['exe'] }],
+    appHint: 'file .exe',
+  };
+}
