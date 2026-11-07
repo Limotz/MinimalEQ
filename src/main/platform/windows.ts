@@ -8,10 +8,10 @@ import { access, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Profile } from '../../shared/model';
 import { effectivePreamp } from '../../shared/dsp';
-import type { BackendStatus } from '../../shared/api';
+import type { AnalysisMsg, BackendStatus } from '../../shared/api';
 import type {
-  AppMonitor, AppSnapshot, AudioBackend, EngineConfig, EngineStatus, PerAppEngine, Platform,
-  SetupProvider, SetupResult, SysInfo,
+  AnalysisSource, AppMonitor, AppSnapshot, AudioBackend, EngineConfig, EngineStatus, PerAppEngine, Platform,
+  SetupProvider, SetupResult, SpectrumSource, SysInfo,
 } from './types';
 import { run } from './common';
 import { downloadFile, fetchText } from '../download';
@@ -111,7 +111,7 @@ class EqualizerApo implements AudioBackend {
 // ---------- monitor delle app (helper nativo) ----------
 
 // Lo stesso helper fa da monitor delle app e da motore "EQ per app"
-class HelperMonitor implements AppMonitor, PerAppEngine {
+class HelperMonitor implements AppMonitor, PerAppEngine, SpectrumSource {
   private proc: ChildProcess | null = null;
   private apps: readonly string[] = [];
   private onSnap: ((s: AppSnapshot) => void) | null = null;
@@ -133,12 +133,15 @@ class HelperMonitor implements AppMonitor, PerAppEngine {
     p.on('error', () => { /* helper mancante: il cambio automatico resta fermo, il resto funziona */ });
     p.on('exit', () => {
       if (this.proc === p) this.proc = null;
+      // l'analisi in corso si perde con l'helper: lo si dice all'interfaccia
+      if (this.analyzing) { this.analyzing = false; this.onAn?.({ state: 'error', msg: 'il programma di supporto si è riavviato' }); }
       // se l'helper si chiude da solo lo si riavvia, con calma (max 5 volte)
       if (!this.disposed && this.restarts++ < 5) setTimeout(() => this.spawn(), 2000);
     });
     createInterface({ input: p.stdout! }).on('line', line => this.onLine(line));
     this.sendWatch();
     if (this.engineCfg) this.write('engine\t' + this.engineCfg); // dopo un riavvio dell'helper
+    if (this.spectrumOn) this.write('spectrum\ton');
   }
 
   private write(line: string): void {
@@ -185,7 +188,75 @@ class HelperMonitor implements AppMonitor, PerAppEngine {
     };
   }
 
+  // ---------- spettro ----------
+
+  private spectrumOn = false;
+  private onSpec: ((l: Uint8Array) => void) | null = null;
+
+  setActive(on: boolean): void {
+    if (on === this.spectrumOn) return;
+    this.spectrumOn = on;
+    this.write('spectrum\t' + (on ? 'on' : 'off'));
+  }
+
+  onData(cb: (levels: Uint8Array) => void): void { this.onSpec = cb; }
+
+  // ---------- analisi intelligente ----------
+
+  private onAn: ((m: AnalysisMsg) => void) | null = null;
+  private analyzing = false;
+
+  readonly analysis: AnalysisSource = {
+    // nome già ripulito da cleanApp (niente a capo né tabulazioni)
+    start: exe => { this.analyzing = true; this.write('analyze\tstart\t' + exe); },
+    finish: () => this.write('analyze\tfinish'),
+    stop: () => { this.analyzing = false; this.write('analyze\tstop'); },
+    onData: cb => { this.onAn = cb; },
+  };
+
+  private parseAnalysis(json: string): AnalysisMsg | null {
+    let v: unknown;
+    try { v = JSON.parse(json); } catch { return null; }
+    if (typeof v !== 'object' || v === null) return null;
+    const m = v as Record<string, unknown>;
+    const nums = (x: unknown, n: number) => Array.isArray(x) && x.length === n && x.every(y => typeof y === 'number' && Number.isFinite(y)) ? x as number[] : null;
+    const num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : 0);
+    if (m.state === 'error') return { state: 'error', msg: typeof m.msg === 'string' ? m.msg.slice(0, 200) : 'errore' };
+    if (m.state === 'listen') {
+      const live = nums(m.live, 10);
+      return live ? { state: 'listen', useful: num(m.useful), total: num(m.total), live, avg: nums(m.avg, 10) } : null;
+    }
+    if (m.state === 'result' && typeof m.results === 'object' && m.results !== null) {
+      const out: Extract<AnalysisMsg, { state: 'result' }>['results'] = {};
+      const goals = ['balanced', 'competitive', 'cinematic'] as const;
+      for (const id of ['smart', ...goals] as const) {
+        const r = (m.results as Record<string, unknown>)[id] as Record<string, unknown> | undefined;
+        const gains = nums(r?.gains, 10);
+        const goal = goals.find(g => g === r?.goal);
+        if (!r || !gains || !goal) continue;
+        out[id] = { gains, goal, recognized: typeof r.recognized === 'string' ? r.recognized.slice(0, 80) : null };
+      }
+      return { state: 'result', useful: num(m.useful), results: out };
+    }
+    return null;
+  }
+
   private onLine(line: string): void {
+    // righe dello spettro: "S\t<base64>" (tante al secondo: niente JSON)
+    if (line.startsWith('S\t')) {
+      if (!this.spectrumOn || !this.onSpec) return;
+      const b = Buffer.from(line.slice(2), 'base64');
+      if (b.length === 96) this.onSpec(new Uint8Array(b));
+      return;
+    }
+    if (line.startsWith('A\t')) {
+      if (!this.analyzing) return;
+      const m = this.parseAnalysis(line.slice(2));
+      if (!m) return;
+      if (m.state !== 'listen') this.analyzing = false;
+      this.onAn?.(m);
+      return;
+    }
     let msg: unknown;
     try { msg = JSON.parse(line); } catch { return; }
     if (typeof msg !== 'object' || msg === null) return;
@@ -292,6 +363,8 @@ export function createWindowsPlatform(): Platform {
     monitor: helper,
     perApp: helper,
     setup: new WindowsSetup(helper),
+    spectrum: helper,
+    analysis: helper.analysis,
     autostart: {
       async get() { return app.getLoginItemSettings({ args: ['--hidden'] }).openAtLogin; },
       async set(on) { app.setLoginItemSettings({ openAtLogin: on, args: ['--hidden'] }); },

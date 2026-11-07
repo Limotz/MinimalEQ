@@ -97,7 +97,17 @@ namespace MinimalEQHelper
     {
         static readonly TimeSpan Hold = TimeSpan.FromSeconds(8);
         readonly Dictionary<string, DateTime> lastHeard = new Dictionary<string, DateTime>();
+        readonly Dictionary<string, int> pids = new Dictionary<string, int>(); // processo che suona, per l'analisi
         readonly int ownPid;
+
+        // processo dell'ultima sessione audio udita di quell'app (0 = nessuno ancora vivo)
+        public int PidOf(string exe)
+        {
+            int pid;
+            lock (pids) if (!pids.TryGetValue(exe, out pid)) return 0;
+            try { using (var pr = Process.GetProcessById(pid)) return pr.HasExited ? 0 : pid; }
+            catch { return 0; }
+        }
         IMMDeviceEnumerator enumerator;
 
         public AudioMonitor(int ownPid) { this.ownPid = ownPid; }
@@ -153,7 +163,7 @@ namespace MinimalEQHelper
                         if (s.GetProcessId(out pid) != 0 || pid == 0 || pid == ownPid) continue;
                         if (((IAudioMeterInformation)s).GetPeakValue(out peak) != 0 || peak < 0.0001f) continue; // aperta ma muta
                         string exe = Program.ExeOf(pid);
-                        if (exe != null) lastHeard[exe] = now;
+                        if (exe != null) { lastHeard[exe] = now; lock (pids) pids[exe] = pid; }
                     }
                     finally { Marshal.ReleaseComObject(s); }
                 }
@@ -240,6 +250,19 @@ namespace MinimalEQHelper
             // senza console (winexe) si usano direttamente le pipe di stdin/stdout, in UTF-8
             var stdin = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
             var stdout = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false));
+            // più thread scrivono (stato ogni secondo, spettro 30 volte al secondo): una riga alla volta
+            var outGate = new object();
+            Func<string, bool> writeLine = s =>
+            {
+                lock (outGate)
+                {
+                    try { stdout.WriteLine(s); stdout.Flush(); return true; }
+                    catch { return false; } // pipe chiusa
+                }
+            };
+            var spectrum = new SpectrumCapture(s => writeLine(s));
+            var audio = new AudioMonitor(ownPid);
+            var analysis = new AnalysisSession(writeLine, audio.PidOf);
             var input = new Thread(() =>
             {
                 try
@@ -254,6 +277,15 @@ namespace MinimalEQHelper
                             var list = new List<string>();
                             for (int i = 1; i < parts.Length; i++) if (parts[i].Length > 0) list.Add(parts[i].ToLowerInvariant());
                             lock (Gate) watched = list.ToArray();
+                        }
+                        else if (line.StartsWith("spectrum\t"))
+                        {
+                            spectrum.SetActive(line.Substring(9) == "on");
+                        }
+                        else if (line.StartsWith("analyze\t"))
+                        {
+                            try { analysis.Command(line.Substring(8)); }
+                            catch { }
                         }
                         else if (line.StartsWith("engine\t"))
                         {
@@ -271,7 +303,6 @@ namespace MinimalEQHelper
             engine = new ChannelEngine();
             input.Start();
 
-            var audio = new AudioMonitor(ownPid);
             int tick = 0;
             while (true)
             {
@@ -293,8 +324,7 @@ namespace MinimalEQHelper
                     try { sb.Append(",\"sys\":").Append(Setup.Json()); } catch { }
                 }
                 sb.Append('}');
-                try { stdout.WriteLine(sb.ToString()); stdout.Flush(); }
-                catch { return 0; } // pipe chiusa
+                if (!writeLine(sb.ToString())) return 0; // pipe chiusa
                 Thread.Sleep(1000);
             }
         }

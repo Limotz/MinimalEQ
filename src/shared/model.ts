@@ -27,6 +27,7 @@ export interface Settings {
   // EQ per app: ogni profilo con app collegate diventa un canale con il suo EQ, tutti attivi insieme
   PerApp: boolean;
   ParkDevice: string | null; // uscita "di parcheggio" (es. VB-CABLE) dove vengono spostate le app
+  Spectrum: boolean;         // spettro audio dal vivo dietro la curva
 }
 
 export const DEFAULT_FREQS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000] as const;
@@ -157,6 +158,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     Wave: typeof r.Wave === 'string' ? r.Wave : null,
     PerApp: r.PerApp === true,
     ParkDevice: typeof r.ParkDevice === 'string' && r.ParkDevice.length < 300 ? r.ParkDevice : null,
+    Spectrum: r.Spectrum === true, // spento di serie: lo accendi tu (MinimalEQ è pensato anche per giocare: zero lavoro inutile)
   };
   const seenApps = new Set<string>();
   const list = Array.isArray(r.Profiles) ? r.Profiles.slice(0, LIMITS.maxProfiles) : [];

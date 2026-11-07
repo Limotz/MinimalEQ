@@ -110,6 +110,10 @@ export function registerIpc(d: Deps): void {
     if (a) engine.removeApp(str(name), a);
   });
 
+  handle(CH.saveProfile, (name: unknown) => engine.saveProfile(str(name)));
+  handle(CH.revertProfile, (name: unknown) => engine.revertProfile(str(name)));
+  handle(CH.setSpectrum, (on: unknown) => engine.setSpectrum(bool(on)));
+
   handle(CH.setAutoSwitch, (on: unknown) => engine.setAutoSwitch(bool(on)));
   handle(CH.setBypass, (on: unknown) => engine.setBypass(bool(on)));
 
@@ -145,6 +149,25 @@ export function registerIpc(d: Deps): void {
     const v = str(id);
     if (v === 'vb-cable') openExternalSafe('https://vb-audio.com/Cable/');
     else if (v === 'apo') openExternalSafe('https://sourceforge.net/projects/equalizerapo/');
+  });
+
+  // ---------- analisi intelligente ----------
+  // si può ascoltare solo un'app che sta suonando adesso (nessun processo a scelta della pagina)
+  const an = d.platform.analysis;
+  handle(CH.analysisApps, () => (an ? engine.playingApps : []));
+  handle(CH.analysisStart, (exe: unknown) => {
+    const a = cleanApp(exe);
+    if (!an || !a || !engine.playingApps.includes(a)) throw new BadInput('app non valida');
+    an.start(a);
+  });
+  handle(CH.analysisFinish, () => an?.finish());
+  handle(CH.analysisStop, () => an?.stop());
+  handle(CH.analysisCreate, (name: unknown, bands: unknown, exe: unknown) => {
+    const n = cleanName(name);
+    const b = cleanBands(bands);
+    const a = cleanApp(exe);
+    if (!n || !b || !a) throw new BadInput('profilo non valido');
+    return engine.createFromAnalysis(n, b, a);
   });
 
   handle(CH.setParkDevice, (id: unknown) => {

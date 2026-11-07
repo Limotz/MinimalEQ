@@ -19,6 +19,15 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
     </button>
     <div class="spacer"></div>
+    <div class="edit-actions">
+      <span id="unsaved" class="unsaved" hidden>Non salvato</span>
+      <button id="revertBtn" class="icon-btn" title="Annulla le modifiche: torna all'ultimo salvataggio (Ctrl+Z)" aria-label="Annulla le modifiche">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+      </button>
+      <button id="saveBtn" class="icon-btn save" title="Salva il profilo (Ctrl+S)" aria-label="Salva il profilo">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h11l4 4v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8V3"/><path d="M7 21v-7h10v7"/></svg>
+      </button>
+    </div>
     <button id="profileBtn" class="profile-btn" title="Scegli il profilo o creane uno nuovo" aria-haspopup="true" aria-expanded="false">
       <span class="dot" id="profileDot"></span>
       <span class="small">Profilo:</span>
@@ -38,7 +47,12 @@
     </section>
     <p id="status" class="status"></p>
 
-    <div class="graph-card"><canvas id="graph" tabindex="0" aria-label="Curva dell'equalizzatore"></canvas></div>
+    <div class="graph-card">
+      <canvas id="graph" tabindex="0" aria-label="Curva dell'equalizzatore"></canvas>
+      <button id="specBtn" class="spec-btn" title="Spettro audio dal vivo: spento (clic per accendere)" aria-label="Spettro audio dal vivo" aria-pressed="false" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20v-5M8 20V9M12 20V4M16 20v-8M20 20v-4"/></svg>
+      </button>
+    </div>
     <p class="hint">Trascina i punti per alzare/abbassare &nbsp;·&nbsp; Ctrl = passi fini &nbsp;·&nbsp; rotella = larghezza (Q) &nbsp;·&nbsp; doppio clic = azzera</p>
 
     <section class="pre-row">
@@ -64,6 +78,40 @@
 
   <div id="profilePanel" class="panel" hidden role="menu"></div>
   <div id="settingsPanel" class="panel" hidden></div>
+
+  <div id="analysis" class="setup" hidden>
+    <section class="setup-card an-card" role="dialog" aria-modal="true" aria-labelledby="anTitle">
+      <header class="setup-head">
+        <span class="an-logo" aria-hidden="true">✦</span>
+        <div>
+          <h2 id="anTitle">Analisi intelligente</h2>
+          <p id="anSub" class="setup-sub"></p>
+        </div>
+      </header>
+      <div id="anChoose" class="an-block">
+        <span class="caps">APP DA ASCOLTARE</span>
+        <div id="anApps" class="an-list"></div>
+      </div>
+      <div class="an-block">
+        <span class="caps">OBIETTIVO</span>
+        <div id="anGoals" class="an-list"></div>
+      </div>
+      <div id="anListen" class="an-block" hidden>
+        <canvas id="anBars" class="an-bars" aria-label="Livelli dell'audio per banda"></canvas>
+      </div>
+      <div id="anResult" class="an-block" hidden>
+        <p id="anRecognized" class="an-recognized"></p>
+        <div class="graph-card an-graph"><canvas id="anGraph" tabindex="0" aria-label="Curva proposta"></canvas></div>
+        <span class="caps">NOME DEL PROFILO</span>
+        <input id="anName" class="an-name" maxlength="64" spellcheck="false" aria-label="Nome del profilo">
+      </div>
+      <p id="anStatus" class="an-status"></p>
+      <footer class="setup-foot an-foot">
+        <button id="anSecond" class="btn"></button>
+        <button id="anMain" class="btn primary"></button>
+      </footer>
+    </section>
+  </div>
 
   <div id="setup" class="setup" hidden>
     <section class="setup-card" role="dialog" aria-modal="true" aria-labelledby="setupTitle">

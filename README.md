@@ -132,6 +132,23 @@ The helper then works on its own copy, running as administrator:
    - VB-CABLE: the Authenticode signature, which must be valid and issued to the VB-Audio certificate (`CN=BUREL VINCENT`, registration number 423 734 177).
 3. Only then does it run the installer.
 
+## Saving and reverting profiles
+
+Moving the points is heard immediately, but the changes are only "on trial" until you press **Save** (Ctrl+S). **Revert** (Ctrl+Z) goes back to the last saved version.
+
+- On disk, only the saved versions are written: `Engine.persistable()`.
+- When MinimalEQ closes, Equalizer APO is left with the saved version of the active profile.
+
+## Live spectrum (Windows)
+
+The spectrum is **off by default**. You switch it on with the icon at the bottom left of the graph, or in Settings.
+
+- **Capture:** the helper (`Spectrum.cs`) captures the default output in loopback (so already with the EQ applied).
+- **Analysis:** it computes an FFT of 4096 samples and sends 96 logarithmic bands 30 times per second.
+- **Cost:** about 0.5% of one core in the helper, measured.
+- **Drawing:** the interface draws the spectrum on its own canvas, under the curve. Grid, labels and curve are not redrawn every frame.
+- **When it runs:** capture only works while the window is visible. In the tray or minimised it does nothing.
+
 ## Not ported yet
 
 - Smart analysis (`AnalisiAudio.cs`). The plan is to add it to the Windows helper as an `analyze <pid>` command.

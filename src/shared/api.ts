@@ -22,8 +22,33 @@ export const CH = {
   setPerApp: 'meq:set-per-app',
   setParkDevice: 'meq:set-park-device',
   setupAction: 'meq:setup-action',
+  saveProfile: 'meq:save-profile',
+  revertProfile: 'meq:revert-profile',
+  spectrum: 'meq:spectrum',      // main -> interfaccia, ~30 volte al secondo
+  setSpectrum: 'meq:set-spectrum',
   openLink: 'meq:open-link',
+  analysis: 'meq:analysis',      // main -> interfaccia, durante l'analisi intelligente
+  analysisApps: 'meq:analysis-apps',
+  analysisStart: 'meq:analysis-start',
+  analysisFinish: 'meq:analysis-finish',
+  analysisStop: 'meq:analysis-stop',
+  analysisCreate: 'meq:analysis-create',
 } as const;
+
+// ---------- analisi intelligente ----------
+
+export type AnalysisGoal = 'smart' | 'balanced' | 'competitive' | 'cinematic';
+
+export interface AnalysisProposal {
+  gains: number[];              // 10 bande standard (31 Hz - 16 kHz)
+  goal: Exclude<AnalysisGoal, 'smart'>;
+  recognized: string | null;    // solo per "smart": cosa ha riconosciuto
+}
+
+export type AnalysisMsg =
+  | { state: 'listen'; useful: number; total: number; live: number[]; avg: number[] | null }
+  | { state: 'error'; msg: string }
+  | { state: 'result'; useful: number; results: Partial<Record<AnalysisGoal, AnalysisProposal>> };
 
 // ---------- configurazione guidata ----------
 
@@ -80,6 +105,8 @@ export interface AppState {
   appHint: string;      // "file .exe" su Windows, "programma" su Linux/Mac
   perApp: PerAppState;
   setup: SetupState;
+  dirty: string[];      // profili con modifiche non ancora salvate
+  analysis: boolean;    // analisi intelligente disponibile
 }
 
 export interface EditPatch {
@@ -109,5 +136,18 @@ export interface MeqApi {
   setPerApp(on: boolean): Promise<void>;
   setParkDevice(id: string): Promise<void>;
   setupAction(id: SetupActionId): Promise<void>;
+  saveProfile(name: string): Promise<void>;
+  revertProfile(name: string): Promise<void>;
+  // spettro: livelli 0-255 (= -90..0 dB) su bande logaritmiche da 20 Hz a 20 kHz
+  onSpectrum(cb: (levels: Uint8Array) => void): () => void;
+  setSpectrum(on: boolean): Promise<void>;
   openLink(id: 'vb-cable' | 'apo'): Promise<void>;
+  // analisi intelligente
+  analysisApps(): Promise<string[]>;               // app che stanno suonando adesso
+  analysisStart(exe: string): Promise<void>;
+  analysisFinish(): Promise<void>;
+  analysisStop(): Promise<void>;
+  // crea il profilo, lo collega all'app e lo seleziona; restituisce il nome usato
+  analysisCreate(name: string, bands: Band[], exe: string): Promise<string | null>;
+  onAnalysis(cb: (m: AnalysisMsg) => void): () => void;
 }

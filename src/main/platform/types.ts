@@ -1,7 +1,7 @@
 // Interfacce che ogni sistema operativo implementa. Il resto dell'app (motore, interfaccia,
 // profili) è identico ovunque: per supportare un nuovo sistema basta una nuova cartella qui.
 import type { Profile } from '../../shared/model';
-import type { BackendStatus } from '../../shared/api';
+import type { AnalysisMsg, BackendStatus } from '../../shared/api';
 
 // Motore audio: applica il profilo attivo all'audio di sistema
 export interface AudioBackend {
@@ -75,11 +75,27 @@ export interface SetupProvider {
   restartPc(): Promise<void>;
 }
 
+// Spettro: livelli 0-255 (= -96..0 dB) su 96 bande logaritmiche 20 Hz - 20 kHz, ~30 volte al secondo
+export interface SpectrumSource {
+  setActive(on: boolean): void;   // acceso solo quando la finestra è visibile
+  onData(cb: (levels: Uint8Array) => void): void;
+}
+
+// Analisi intelligente: ascolta una sola app e propone un profilo (per ora Windows)
+export interface AnalysisSource {
+  start(exe: string): void;
+  finish(): void;   // ferma l'ascolto e calcola
+  stop(): void;     // annulla
+  onData(cb: (m: AnalysisMsg) => void): void;
+}
+
 export interface Platform {
+  analysis?: AnalysisSource;
   backend: AudioBackend;
   monitor: AppMonitor;
   perApp?: PerAppEngine;  // solo dove è disponibile (per ora Windows)
   setup?: SetupProvider;  // configurazione guidata (per ora Windows)
+  spectrum?: SpectrumSource; // spettro audio dal vivo (per ora Windows)
   autostart: Autostart;
   // filtri per la finestra "Aggiungi app"
   appFilters: Electron.FileFilter[];

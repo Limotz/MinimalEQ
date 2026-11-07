@@ -3,6 +3,7 @@ import type { AppState, MeqApi } from '../shared/api';
 import { DEFAULT_Q, LIMITS, themeOf, waveOf, WAVES, type Band, type Profile, type ThemeName } from '../shared/model';
 import { effectivePreamp, fmtGain } from '../shared/dsp';
 import { EqGraph } from './graph';
+import { AnalysisDialog } from './analysis';
 
 declare global { interface Window { meq: MeqApi } }
 const meq = window.meq;
@@ -42,6 +43,13 @@ const graph = new EqGraph($<HTMLCanvasElement>('graph'), {
     if (final && pendingState) { const s = pendingState; pendingState = null; render(s); }
   },
 });
+const analysis = new AnalysisDialog(meq, () => st);
+
+function openAnalysis(): void {
+  closeProfilePanel();
+  closeSettingsPanel();
+  analysis.show();
+}
 
 // ---------- tema ----------
 
@@ -51,6 +59,7 @@ function applyLook(): void {
   const rgb = WAVES.find(w => w.name === waveOf(st.settings))!.rgb;
   root.style.setProperty('--wave', '#' + rgb.map(v => v.toString(16).padStart(2, '0')).join(''));
   graph.refreshColors();
+  if (analysis.open) analysis.refreshColors();
 }
 
 // ---------- stato -> interfaccia ----------
@@ -86,6 +95,15 @@ function render(s: AppState): void {
     : 'Attiva da solo il profilo dell\'app collegata che usi (es. Spotify) e lo tiene finché resta aperta';
   $<HTMLInputElement>('tBypass').checked = s.settings.Bypass;
   $('status').textContent = s.statusText;
+  const dirty = s.dirty.includes(sel.Name);
+  $('unsaved').hidden = !dirty;
+  $<HTMLButtonElement>('saveBtn').disabled = !dirty;
+  $<HTMLButtonElement>('revertBtn').disabled = !dirty;
+  if (!s.settings.Spectrum) graph.clearSpectrum();
+  const specBtn = $<HTMLButtonElement>('specBtn');
+  specBtn.hidden = s.platform !== 'win32';
+  specBtn.setAttribute('aria-pressed', String(s.settings.Spectrum));
+  specBtn.title = s.settings.Spectrum ? 'Spettro audio dal vivo: acceso (clic per spegnere)' : 'Spettro audio dal vivo: spento (clic per accendere)';
   graph.setBands(sel.Bands);
   $<HTMLInputElement>('tAutoPre').checked = sel.AutoPreamp;
   updatePreamp(true);
@@ -94,6 +112,7 @@ function render(s: AppState): void {
   renderSetup();
   if (!$('profilePanel').hidden && !renaming) buildProfilePanel();
   if (!$('settingsPanel').hidden) buildSettingsPanel();
+  analysis.onState();
 }
 
 function updatePreamp(force = false): void {
@@ -252,7 +271,8 @@ function buildProfilePanel(renameAfter?: string): void {
     const dot = el('span', 'dot' + (isOn(p.Name) ? ' on' : ''));
     const label = el('span', 'label', p.Name);
     const isDef = p.Name === st.settings.DefaultProfile;
-    const tag = el('span', 'tag', isDef ? 'predefinito' : p.Apps.length > 0 ? `${p.Apps.length} app` : '');
+    const tag = el('span', 'tag', st.dirty.includes(p.Name) ? 'non salvato'
+      : isDef ? 'predefinito' : p.Apps.length > 0 ? `${p.Apps.length} app` : '');
     const icons = el('span', 'icons');
     const mk = (d: string, title: string, fn: () => void, on = false) => {
       const b = el('button', 'icon' + (on ? ' on' : ''));
@@ -280,6 +300,13 @@ function buildProfilePanel(renameAfter?: string): void {
     setTimeout(() => buildProfilePanel(name), 40);
   });
   panel.appendChild(add);
+  if (st.analysis) {
+    const smart = el('button', 'add-row smart-row');
+    smart.append(el('span', 'spark', '✦'), document.createTextNode('Analisi intelligente…'));
+    smart.title = 'Ascolta un\'app mentre la usi e crea un profilo su misura per lei';
+    smart.addEventListener('click', () => openAnalysis());
+    panel.appendChild(smart);
+  }
 }
 
 function startPanelRename(row: HTMLElement, name: string): void {
@@ -344,6 +371,18 @@ function buildSettingsPanel(): void {
   lab.append(cb, el('span', 'track'), document.createTextNode(st.platform === 'darwin' ? 'Avvia al login' : st.platform === 'linux' ? 'Avvia all\'accesso' : 'Avvia con Windows'));
   wrap.appendChild(lab);
   panel.append(wrap);
+  if (st.platform === 'win32') {
+    const w3 = el('div', 'settings-toggle');
+    const l3 = el('label', 'toggle');
+    l3.title = 'Mostra dietro la curva le frequenze di quello che stai ascoltando, già con l\'EQ';
+    const c3 = el('input');
+    c3.type = 'checkbox';
+    c3.checked = st.settings.Spectrum;
+    c3.addEventListener('change', () => void meq.setSpectrum(c3.checked));
+    l3.append(c3, el('span', 'track'), document.createTextNode('Spettro audio dal vivo'));
+    w3.appendChild(l3);
+    panel.appendChild(w3);
+  }
   if (st.setup.supported) {
     const b = el('button', 'opt', 'Configurazione audio…');
     if (setupPending()) b.appendChild(el('span', 'check', '●'));
@@ -364,25 +403,13 @@ function buildSettingsPanel(): void {
     l2.append(c2, el('span', 'track'), document.createTextNode('Un EQ diverso per ogni app'));
     w2.appendChild(l2);
     panel.appendChild(w2);
-    if (st.settings.PerApp) {
-      panel.appendChild(el('span', 'caps', 'USCITA DI PARCHEGGIO'));
-      const parks = st.perApp.devices.filter(d => !d.default);
-      for (const d of parks) {
-        const selected = d.id === st.settings.ParkDevice;
-        const b = el('button', 'opt' + (selected ? ' sel' : ''), d.name);
-        b.title = d.name;
-        if (selected) b.appendChild(el('span', 'check', '✓'));
-        b.addEventListener('click', () => void meq.setParkDevice(d.id));
-        panel.appendChild(b);
-      }
-      panel.appendChild(el('p', 'panel-note', parks.length === 0
-        ? 'Serve un\'uscita audio in più dove "parcheggiare" le app: VB-CABLE (gratuito), lo installo io.'
-        : 'Le app con un profilo vengono spostate qui (senza suono) e MinimalEQ le fa suonare sulle cuffie con il loro EQ. Consigliato: VB-CABLE.'));
-      if (!parks.some(d => /cable input/i.test(d.name)) && st.setup.supported) {
-        const b = el('button', 'opt', 'Installa VB-CABLE…');
-        b.addEventListener('click', () => openSetup());
-        panel.appendChild(b);
-      }
+    // l'uscita di parcheggio la sceglie MinimalEQ (VB-CABLE): si mostra solo se manca
+    const hasCable = st.perApp.devices.some(d => /cable input/i.test(d.name));
+    if (st.settings.PerApp && !hasCable && st.setup.supported) {
+      panel.appendChild(el('p', 'panel-note', 'Per un EQ diverso per ogni app serve VB-CABLE (gratuito): lo installo io.'));
+      const b = el('button', 'opt', 'Installa VB-CABLE…');
+      b.addEventListener('click', () => openSetup());
+      panel.appendChild(b);
     }
   }
   panel.append(el('div', 'sep'), el('span', 'caps', 'TEMA'));
@@ -424,6 +451,7 @@ function wire(): void {
   });
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape' || renaming) return;
+    if (analysis.open) { analysis.close(); return; }
     if (!$('setup').hidden) { closeSetup(); return; }
     closeProfilePanel();
     closeSettingsPanel();
@@ -487,6 +515,21 @@ function wire(): void {
   $('preDown').addEventListener('click', () => setPre(sel.Preamp - 0.5));
 
   $('addApp').addEventListener('click', () => void meq.addApps(sel.Name));
+
+  // salva / annulla: anche con Ctrl+S e Ctrl+Z (se non stai scrivendo in un campo)
+  const save = () => { if (st.dirty.includes(sel.Name)) void meq.saveProfile(sel.Name); };
+  const revert = () => { if (st.dirty.includes(sel.Name)) void meq.revertProfile(sel.Name); };
+  $('saveBtn').addEventListener('click', save);
+  $('revertBtn').addEventListener('click', revert);
+  document.addEventListener('keydown', e => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || !$('setup').hidden || analysis.open) return;
+    const k = e.key.toLowerCase();
+    if (k === 's') { e.preventDefault(); save(); }
+    else if (k === 'z' && !(document.activeElement instanceof HTMLInputElement)) { e.preventDefault(); revert(); }
+  });
+
+  $('specBtn').addEventListener('click', () => void meq.setSpectrum(!st.settings.Spectrum));
+  meq.onSpectrum(levels => { if (st?.settings.Spectrum) graph.setSpectrum(levels); });
   $('backendBtn').addEventListener('click', () => {
     if (setupPending()) openSetup();
     else if (st.backend.action) void meq.backendAction(st.backend.action.id);

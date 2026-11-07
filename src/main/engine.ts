@@ -63,10 +63,10 @@ export class Engine extends EventEmitter<{ change: []; applyError: [string] }> {
     // si aggiorna l'interfaccia solo se cambia qualcosa di visibile (i livelli cambiano sempre: esclusi)
     const key = JSON.stringify(this.perApp);
     if (key !== this.engineKey) { this.engineKey = key; this.changed(); }
-    // prima volta: se c'è VB-CABLE la si sceglie da sola come uscita di parcheggio
-    if (this.s.PerApp && !this.s.ParkDevice) {
+    // l'uscita di parcheggio la sceglie MinimalEQ: VB-CABLE quando c'è (l'utente non deve pensarci)
+    if (this.s.PerApp) {
       const cable = st.devices.find(d => !d.default && /cable input/i.test(d.name));
-      if (cable) { this.s.ParkDevice = cable.id; this.save(); this.pushEngine(); }
+      if (cable && cable.id !== this.s.ParkDevice) { this.s.ParkDevice = cable.id; this.save(); this.pushEngine(); }
     }
   }
 
@@ -277,6 +277,8 @@ export class Engine extends EventEmitter<{ change: []; applyError: [string] }> {
     if (other && other !== p) return 'exists';
     const old = p.Name;
     p.Name = to;
+    const orig = this.saved.get(old);
+    if (orig) { this.saved.delete(old); orig.Name = to; this.saved.set(to, orig); }
     const s = this.s;
     if (s.DefaultProfile === old) s.DefaultProfile = to;
     if (s.ManualProfile === old) s.ManualProfile = to;
@@ -299,6 +301,7 @@ export class Engine extends EventEmitter<{ change: []; applyError: [string] }> {
     const s = this.s;
     const wasSelected = p.Name === this.selected;
     s.Profiles.splice(s.Profiles.indexOf(p), 1);
+    this.saved.delete(p.Name);
     if (!findProfile(s, s.DefaultProfile)) s.DefaultProfile = s.Profiles[0].Name;
     if (!findProfile(s, s.ManualProfile)) s.ManualProfile = s.DefaultProfile;
     this.lastAutoTarget = null;
@@ -318,15 +321,73 @@ export class Engine extends EventEmitter<{ change: []; applyError: [string] }> {
     this.changed();
   }
 
+  // ---------- modifiche, salvataggio e ripristino ----------
+
+  // Le modifiche all'EQ si sentono subito ma restano "in prova" finché non premi Salva:
+  // qui c'è la copia salvata di ogni profilo modificato (chiave = nome del profilo).
+  private saved = new Map<string, Profile>();
+
+  get dirty(): string[] { return [...this.saved.keys()]; }
+
+  // quello che finisce su disco: i profili in prova vengono scritti nella versione salvata
+  persistable(): Settings {
+    if (this.saved.size === 0) return this.s;
+    return { ...this.s, Profiles: this.s.Profiles.map(p => this.saved.get(p.Name) ?? p) };
+  }
+
+  private sameEq(a: Profile, b: Profile): boolean {
+    return a.AutoPreamp === b.AutoPreamp && a.Preamp === b.Preamp && JSON.stringify(a.Bands) === JSON.stringify(b.Bands);
+  }
+
   edit(name: string, patch: EditPatch, final: boolean): void {
     const p = findProfile(this.s, name);
     if (!p) return;
+    const wasDirty = this.saved.has(p.Name);
+    if (!wasDirty) this.saved.set(p.Name, cloneProfile(p, p.Name));
     if (patch.bands) p.Bands = patch.bands;
     if (patch.autoPreamp !== undefined) p.AutoPreamp = patch.autoPreamp;
     if (patch.preamp !== undefined) p.Preamp = patch.preamp;
+    // tornato esattamente com'era salvato: non c'è più niente da salvare
+    if (this.sameEq(p, this.saved.get(p.Name)!)) this.saved.delete(p.Name);
     this.pushEngine();
     if (p.Name === this.active) { if (final) this.applyNow(); else this.applySoon(); }
-    if (final) { this.save(); this.changed(); }
+    if (final || wasDirty !== this.saved.has(p.Name)) this.changed();
+  }
+
+  saveProfile(name: string): void {
+    const p = findProfile(this.s, name);
+    if (!p || !this.saved.delete(p.Name)) return;
+    this.save(true);
+    this.changed();
+  }
+
+  revertProfile(name: string): void {
+    const p = findProfile(this.s, name);
+    const orig = p && this.saved.get(p.Name);
+    if (!p || !orig) return;
+    p.Bands = orig.Bands.map(b => ({ ...b }));
+    p.Preamp = orig.Preamp;
+    p.AutoPreamp = orig.AutoPreamp;
+    this.saved.delete(p.Name);
+    this.pushEngine();
+    if (p.Name === this.active) this.applyNow();
+    this.changed();
+  }
+
+  // app che stanno suonando adesso (per l'analisi intelligente), MinimalEQ escluso
+  get playingApps(): string[] {
+    return [...this.snap.playing].filter(a => !/^(minimaleq|minimaleqhelper|electron)\.exe$/.test(a)).sort();
+  }
+
+  // Profilo proposto dall'analisi: nuovo, già salvato, collegato all'app ascoltata e mostrato nell'editor
+  createFromAnalysis(name: string, bands: Profile['Bands'], exe: string): string {
+    const p = flatProfile(uniqueName(this.s, name));
+    p.Bands = bands.map(b => ({ ...b }));
+    this.s.Profiles.push(p);
+    this.addApp(p.Name, exe);
+    this.select(p.Name);
+    this.save(true);
+    return p.Name;
   }
 
   // Collega un'app a un profilo; restituisce il profilo da cui è stata spostata (se c'era)
@@ -377,6 +438,12 @@ export class Engine extends EventEmitter<{ change: []; applyError: [string] }> {
     this.save(true);
   }
 
+  setSpectrum(on: boolean): void {
+    this.s.Spectrum = on;
+    this.save();
+    this.changed();
+  }
+
   setLook(light: boolean, oled: boolean, wave: string): void {
     this.s.Light = light;
     this.s.Oled = oled;
@@ -388,6 +455,8 @@ export class Engine extends EventEmitter<{ change: []; applyError: [string] }> {
   async dispose(): Promise<void> {
     if (this.engineTimer) { clearTimeout(this.engineTimer); this.engineTimer = null; }
     this.platform.monitor.dispose();
+    // uscendo, Equalizer APO resta con la versione salvata del profilo attivo, non con quella in prova
+    if (this.saved.has(this.active)) this.revertProfile(this.active);
     if (this.applyTimer) { clearTimeout(this.applyTimer); this.applyTimer = null; this.applyNow(); }
     await this.applying;
     await this.platform.backend.dispose();

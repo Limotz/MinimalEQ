@@ -9,6 +9,7 @@ import { Engine } from './engine';
 import { loadPlatform } from './platform';
 import { registerIpc } from './ipc';
 import { SetupManager, setupFile } from './setup';
+import type { AnalysisSource, SpectrumSource } from './platform/types';
 
 // Prestazioni: niente menu dell'applicazione (si evita di costruirlo all'avvio)
 Menu.setApplicationMenu(null);
@@ -24,6 +25,14 @@ let tray: Tray | null = null;
 let engine: Engine | null = null;
 let store: Store | null = null;
 let setup: SetupManager | null = null;
+let spectrum: SpectrumSource | null = null;
+let analysis: AnalysisSource | null = null;
+
+// lo spettro gira solo con la finestra aperta e visibile (in area di notifica o ridotta a icona: fermo)
+function updateSpectrum(): void {
+  const on = !!engine?.s.Spectrum && !!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized();
+  spectrum?.setActive(on);
+}
 let quitting = false;
 let balloonShown = false;
 
@@ -53,6 +62,8 @@ function state(): AppState {
     appHint: platformHint,
     perApp: e.perApp,
     setup: setup!.state,
+    dirty: e.dirty,
+    analysis: !!analysis,
   };
 }
 let platformHint = '';
@@ -66,11 +77,20 @@ async function start(): Promise<void> {
   const [settings, platform] = await Promise.all([Store.load(settingsFile), loadPlatform()]);
   platformHint = platform.appHint;
   engine = new Engine(settings, platform);
-  store = new Store(settingsFile, () => engine!.s);
+  // su disco vanno solo i profili salvati: le modifiche "in prova" restano in memoria finché non premi Salva
+  store = new Store(settingsFile, () => engine!.persistable());
   engine.attachStore(store);
 
   let pushTimer: NodeJS.Timeout | null = null;
+  // spettro: arriva ~30 volte al secondo e va dritto all'interfaccia (non passa dallo stato)
+  spectrum = platform.spectrum ?? null;
+  spectrum?.onData(levels => { if (win && !win.isDestroyed() && win.isVisible()) win.webContents.send(CH.spectrum, levels); });
+  // analisi intelligente: lo stato va alla finestra anche se è ridotta a icona (intanto giochi)
+  analysis = platform.analysis ?? null;
+  analysis?.onData(m => { if (win && !win.isDestroyed()) win.webContents.send(CH.analysis, m); });
+
   engine.on('change', () => {
+    updateSpectrum();
     updateTray();
     // piÃ¹ cambi ravvicinati = un solo aggiornamento dell'interfaccia
     if (pushTimer) return;
@@ -140,6 +160,7 @@ function createWindow(): void {
   win.once('ready-to-show', () => { if (!startHidden) win?.show(); });
   win.on('focus', () => { engine!.windowFocused = true; void engine!.refreshBackend(); });
   win.on('blur', () => { engine!.windowFocused = false; });
+  for (const ev of ['show', 'hide', 'minimize', 'restore'] as const) win.on(ev as 'show', () => updateSpectrum());
   win.on('close', e => {
     if (quitting) return;
     // chiudendo la finestra MinimalEQ resta nell'area di notifica
@@ -151,7 +172,9 @@ function createWindow(): void {
       tray?.displayBalloon({ title: 'MinimalEQ', content: 'Continuo a funzionare qui. Clic sull\'icona per riaprire, clic destro per i profili.', iconType: 'info' });
     }
   });
-  win.on('closed', () => { win = null; });
+  win.on('closed', () => { win = null; updateSpectrum(); analysis?.stop(); });
+  // ricaricando la pagina l'analisi in corso resterebbe senza nessuno che la guarda
+  win.webContents.on('did-start-navigation', (_e, _url, inPlace, isMainFrame) => { if (isMainFrame && !inPlace) analysis?.stop(); });
   void win.loadURL(START_URL);
 }
 

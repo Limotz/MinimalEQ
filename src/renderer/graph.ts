@@ -1,8 +1,10 @@
 // Grafico dell'EQ su canvas: griglia, curva di risposta e punti trascinabili (uno per banda).
 import { DEFAULT_Q, LIMITS, type Band } from '../shared/model';
-import { fmtFreq, fmtGain, responseDb } from '../shared/dsp';
+import { fmtFreq, fmtGain, peakDb, responseDb } from '../shared/dsp';
 
 const MIN_F = 20, MAX_F = 20000, RANGE = 12;
+// livelli dello spettro mostrati dal fondo (in basso) alla cima del grafico
+const SPEC_MIN_DB = -80, SPEC_MAX_DB = -10;
 
 export interface GraphEvents {
   // final = modifica conclusa; false = trascinamento in corso
@@ -34,6 +36,92 @@ export class EqGraph {
 
   get dragging(): boolean { return this.drag >= 0; }
 
+  // ---------- spettro dal vivo ----------
+
+  // Lo spettro ha un suo canvas sotto quello della curva: a ogni dato (30 al secondo) si ridisegna
+  // solo lui, una forma sola. Griglia, testi, curva e punti restano fermi: costo minimo.
+  private spec = new Float32Array(0);        // dB mostrati (già ammorbiditi)
+  private specRaf = 0;
+  private specCanvas: HTMLCanvasElement | null = null;
+  private specCtx: CanvasRenderingContext2D | null = null;
+
+  private ensureSpecCanvas(): CanvasRenderingContext2D {
+    if (!this.specCanvas) {
+      const s = document.createElement('canvas');
+      s.className = 'spec-layer';
+      s.setAttribute('aria-hidden', 'true');
+      this.canvas.parentElement!.insertBefore(s, this.canvas);
+      this.specCanvas = s;
+      this.specCtx = s.getContext('2d', { alpha: true })!;
+      this.sizeSpecCanvas();
+    }
+    return this.specCtx!;
+  }
+
+  private sizeSpecCanvas(): void {
+    const s = this.specCanvas;
+    if (!s) return;
+    const dpr = window.devicePixelRatio || 1;
+    s.width = Math.round(this.w * dpr);
+    s.height = Math.round(this.h * dpr);
+    this.specCtx!.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  // livelli 0-255 = -96..0 dB, bande logaritmiche 20 Hz - 20 kHz.
+  // Sale svelto e scende piano (come un analizzatore vero), calcolato a ogni dato: niente animazioni extra.
+  setSpectrum(levels: Uint8Array): void {
+    if (this.spec.length !== levels.length) this.spec = new Float32Array(levels.length).fill(-96);
+    for (let i = 0; i < levels.length; i++) {
+      const t = (levels[i] / 255) * 96 - 96, v = this.spec[i];
+      this.spec[i] = t > v ? v + (t - v) * 0.7 : v + (t - v) * 0.22;
+    }
+    if (!this.specRaf) this.specRaf = requestAnimationFrame(() => { this.specRaf = 0; this.paintSpectrum(); });
+  }
+
+  clearSpectrum(): void {
+    if (this.spec.length === 0) return;
+    this.spec = new Float32Array(0);
+    if (this.specCanvas) { this.specCanvas.remove(); this.specCanvas = null; this.specCtx = null; }
+  }
+
+  private paintSpectrum(): void {
+    const n = this.spec.length;
+    if (n === 0 || !this.colors.wave) return;
+    const g = this.ensureSpecCanvas(), c = this.colors, r = this.plot;
+    g.clearRect(0, 0, this.w, this.h);
+    const bottom = r.t + r.h;
+    const y = (db: number) => bottom - r.h * Math.max(0, Math.min(1, (db - SPEC_MIN_DB) / (SPEC_MAX_DB - SPEC_MIN_DB)));
+    const pts: Array<[number, number]> = [];
+    for (let i = 0; i < n; i++) {
+      // leggera media con le bande vicine: forma più morbida, senza perdere i picchi
+      const v = (this.spec[Math.max(0, i - 1)] + 2 * this.spec[i] + this.spec[Math.min(n - 1, i + 1)]) / 4;
+      pts.push([this.x(MIN_F * Math.pow(MAX_F / MIN_F, (i + 0.5) / n)), y(v)]);
+    }
+    if (pts.some(p => p[1] < bottom - 0.5)) {
+      g.save();
+      g.beginPath(); g.rect(r.l, r.t, r.w, r.h); g.clip();
+      const path = new Path2D();
+      path.moveTo(r.l, pts[0][1]);
+      path.lineTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < n; i++) {
+        const [x0, y0] = pts[i - 1], [x1, y1] = pts[i];
+        path.quadraticCurveTo(x0, y0, (x0 + x1) / 2, (y0 + y1) / 2);
+      }
+      path.lineTo(r.l + r.w, pts[n - 1][1]);
+      const area = new Path2D(path);
+      area.lineTo(r.l + r.w, bottom); area.lineTo(r.l, bottom); area.closePath();
+      const grad = g.createLinearGradient(0, r.t, 0, bottom);
+      grad.addColorStop(0, withAlpha(c.wave, 0.34));
+      grad.addColorStop(1, withAlpha(c.wave, 0.02));
+      g.fillStyle = grad;
+      g.fill(area);
+      g.strokeStyle = withAlpha(c.wave, 0.5);
+      g.lineWidth = 1.2;
+      g.stroke(path);
+      g.restore();
+    }
+  }
+
   setBands(bands: Band[]): void {
     this.bands = bands.map(b => ({ ...b }));
     if (this.hover >= this.bands.length) this.hover = -1;
@@ -54,9 +142,23 @@ export class EqGraph {
   private y(db: number) { const r = this.plot; return r.t + (r.h * (RANGE - db)) / (2 * RANGE); }
   private fromY(py: number) { const r = this.plot; return RANGE - ((py - r.t) / r.h) * 2 * RANGE; }
 
+  // Il pallino sta sulla curva: la risposta totale alla frequenza della banda (la sua banda più
+  // quello che aggiungono le vicine), non il solo guadagno della banda.
+  private dotDb(i: number): number {
+    return Math.max(-RANGE - 2, Math.min(RANGE + 2, responseDb(this.bands, this.bands[i].Freq)));
+  }
+
+  // quanto aggiungono le altre bande alla frequenza della banda i (i dB dei filtri in serie si sommano)
+  private othersDb(i: number): number {
+    const f = this.bands[i].Freq;
+    let s = 0;
+    this.bands.forEach((b, j) => { if (j !== i) s += peakDb(f, b.Freq, b.Gain, b.Q); });
+    return s;
+  }
+
   private hit(px: number, py: number): number {
     for (let i = 0; i < this.bands.length; i++) {
-      const dx = px - this.x(this.bands[i].Freq), dy = py - this.y(this.bands[i].Gain);
+      const dx = px - this.x(this.bands[i].Freq), dy = py - this.y(this.dotDb(i));
       if (dx * dx + dy * dy <= 13 * 13) return i;
     }
     return -1;
@@ -76,7 +178,9 @@ export class EqGraph {
     this.canvas.width = Math.round(r.width * dpr);
     this.canvas.height = Math.round(r.height * dpr);
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.sizeSpecCanvas();
     this.paint();
+    this.paintSpectrum();
   }
 
   // ridisegna al prossimo fotogramma (più eventi ravvicinati = un solo disegno)
@@ -136,7 +240,7 @@ export class EqGraph {
     // punti ed etichette
     g.textAlign = 'center'; g.textBaseline = 'top';
     this.bands.forEach((b, i) => {
-      const x = this.x(b.Freq), y = this.y(b.Gain);
+      const x = this.x(b.Freq), y = this.y(this.dotDb(i));
       const hot = i === this.hover || i === this.drag;
       const rad = hot ? 7 : 5;
       g.beginPath(); g.arc(x, y, rad, 0, Math.PI * 2);
@@ -150,13 +254,25 @@ export class EqGraph {
       g.fillText(fmtGain(b.Gain), x, r.t + r.h + 24);
     });
 
+    // valore del punto attivo in un fumetto sopra il punto (sotto, se in cima non c'è spazio)
     const idx = this.drag >= 0 ? this.drag : this.hover;
     if (idx >= 0) {
       const b = this.bands[idx];
+      const q = b.Q.toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const txt = `${fmtFreq(b.Freq)} Hz   ${fmtGain(b.Gain)} dB   Q ${q}`;
       g.font = '600 11.5px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif';
-      g.textAlign = 'right'; g.textBaseline = 'top';
+      const x = this.x(b.Freq), y = this.y(this.dotDb(idx));
+      const bw =Math.ceil(g.measureText(txt).width) + 18, bh = 24;
+      const bx = Math.max(2, Math.min(this.w - bw - 2, x - bw / 2));
+      let by = y - bh - 14;
+      if (by < 2) by = y + 14;
+      g.beginPath();
+      g.roundRect(bx, by, bw, bh, 7);
       g.fillStyle = c.wave;
-      g.fillText(`${fmtFreq(b.Freq)} Hz   ${fmtGain(b.Gain)} dB   Q ${b.Q.toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, r.l + r.w - 4, r.t + 6);
+      g.fill();
+      g.fillStyle = '#ffffff';
+      g.textAlign = 'left'; g.textBaseline = 'middle';
+      g.fillText(txt, bx + 9, by + bh / 2 + 0.5);
     }
   }
 
@@ -178,7 +294,10 @@ export class EqGraph {
     if (this.drag >= 0) {
       const b = this.bands[this.drag];
       const step = e.ctrlKey || e.metaKey ? 0.1 : 0.5;
-      const v = Math.round((Math.round(Math.max(-RANGE, Math.min(RANGE, this.fromY(py))) / step) * step) * 10) / 10;
+      // la curva deve passare dal mouse: guadagno della banda = punto voluto - contributo delle altre
+      const target = Math.max(-RANGE, Math.min(RANGE, this.fromY(py)));
+      const want = Math.max(-RANGE, Math.min(RANGE, target - this.othersDb(this.drag)));
+      const v = Math.round((Math.round(want / step) * step) * 10) / 10;
       if (Math.abs(v - b.Gain) > 1e-9) { b.Gain = v; this.emit(false); }
       this.draw();
       return;
