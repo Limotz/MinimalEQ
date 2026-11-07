@@ -101,6 +101,8 @@ function render(s: AppState): void {
     ? 'Con "EQ per app" attivo ogni app usa già il suo profilo'
     : 'Attiva da solo il profilo dell\'app collegata che usi (es. Spotify) e lo tiene finché resta aperta';
   $<HTMLInputElement>('tBypass').checked = s.settings.Bypass;
+  $<HTMLInputElement>('tPerApp').checked = s.settings.PerApp;
+  $('perAppToggle').hidden = !s.perApp.supported;
   $('status').textContent = s.statusText;
   const dirty = s.dirty.includes(sel.Name);
   $('unsaved').hidden = !dirty;
@@ -400,22 +402,11 @@ function buildSettingsPanel(): void {
     panel.appendChild(b);
   }
 
-  // EQ per app: ogni profilo con app collegate suona con il suo EQ, tutti insieme
+  // EQ per app (l'interruttore è nella finestra principale): qui solo VB-CABLE, se manca
   if (st.perApp.supported) {
-    panel.append(el('div', 'sep'), el('span', 'caps', 'EQ PER APP · SPERIMENTALE'));
-    const w2 = el('div', 'settings-toggle');
-    const l2 = el('label', 'toggle');
-    l2.title = 'Ogni app collegata a un profilo suona con il suo EQ, anche insieme alle altre';
-    const c2 = el('input');
-    c2.type = 'checkbox';
-    c2.checked = st.settings.PerApp;
-    c2.addEventListener('change', () => void meq.setPerApp(c2.checked));
-    l2.append(c2, el('span', 'track'), document.createTextNode('Un EQ diverso per ogni app'));
-    w2.appendChild(l2);
-    panel.appendChild(w2);
-    // l'uscita di parcheggio la sceglie MinimalEQ (VB-CABLE): si mostra solo se manca
     const hasCable = st.perApp.devices.some(d => /cable input/i.test(d.name));
     if (st.settings.PerApp && !hasCable && st.setup.supported) {
+      panel.append(el('div', 'sep'), el('span', 'caps', 'EQ PER APP'));
       panel.appendChild(el('p', 'panel-note', 'Per un EQ diverso per ogni app serve VB-CABLE (gratuito): lo installo io.'));
       const b = el('button', 'opt', 'Installa VB-CABLE…');
       b.addEventListener('click', () => openSetup());
@@ -483,6 +474,7 @@ function wire(): void {
   nameBox.addEventListener('blur', () => void commitName());
 
   $<HTMLInputElement>('tAuto').addEventListener('change', e => void meq.setAutoSwitch((e.target as HTMLInputElement).checked));
+  $<HTMLInputElement>('tPerApp').addEventListener('change', e => void meq.setPerApp((e.target as HTMLInputElement).checked));
   $<HTMLInputElement>('tBypass').addEventListener('change', e => void meq.setBypass((e.target as HTMLInputElement).checked));
 
   // "Flat" si accende, azzera il profilo e torna da solo spento: si può premere ogni volta
