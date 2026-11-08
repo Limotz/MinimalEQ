@@ -13,6 +13,7 @@ export interface Profile {
   AutoPreamp: boolean;
   Bands: Band[];
   Apps: string[];
+  Off?: boolean;   // profilo spento (interruttore ON/OFF): le sue app sentono l'audio originale
 }
 
 export interface Settings {
@@ -28,6 +29,9 @@ export interface Settings {
   PerApp: boolean;
   ParkDevice: string | null; // uscita "di parcheggio" (es. VB-CABLE) dove vengono spostate le app
   Spectrum: boolean;         // spettro audio dal vivo dietro la curva
+  // EQ per app con il motore nuovo (in prova): uscita vera in modalità esclusiva, niente audio doppio
+  // nelle dirette e condivisioni dello schermo (docs/motore-esclusivo.md)
+  NewEngine: boolean;
 }
 
 export const DEFAULT_FREQS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000] as const;
@@ -40,6 +44,12 @@ export const CALL_APPS: ReadonlySet<string> = new Set([
   'skype.exe', 'slack.exe', 'whatsapp.exe', 'telegram.exe', 'signal.exe', 'webex.exe', 'ciscocollabhost.exe',
   'mumble.exe', 'teamspeak.exe', 'ts3client_win64.exe', 'element.exe',
 ]);
+
+// App che si possono ascoltare/collegare dall'elenco "sta suonando" (Analisi intelligente e selettore):
+// niente MinimalEQ stesso e niente app di chiamata
+export function isListenableApp(exe: string): boolean {
+  return !/^(minimaleq|minimaleqhelper|electron)\.exe$/.test(exe) && !CALL_APPS.has(exe);
+}
 
 export const LIMITS = {
   gain: 12,        // il grafico va da -12 a +12 dB
@@ -76,6 +86,8 @@ export function themeOf(s: Pick<Settings, 'Light' | 'Oled'>): ThemeName {
 export function waveOf(s: Pick<Settings, 'Wave'>): string {
   return WAVES.some(w => w.name === s.Wave) ? (s.Wave as string) : WAVES[0].name;
 }
+
+export const DEFAULT_PROFILE_NAME = 'Predefinito';
 
 export function flatProfile(name: string): Profile {
   return {
@@ -167,6 +179,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     PerApp: r.PerApp === true,
     ParkDevice: typeof r.ParkDevice === 'string' && r.ParkDevice.length < 300 ? r.ParkDevice : null,
     Spectrum: r.Spectrum === true, // spento di serie: lo accendi tu (MinimalEQ è pensato anche per giocare: zero lavoro inutile)
+    NewEngine: r.NewEngine === true,
   };
   const seenApps = new Set<string>();
   const list = Array.isArray(r.Profiles) ? r.Profiles.slice(0, LIMITS.maxProfiles) : [];
@@ -188,11 +201,17 @@ export function sanitizeSettings(raw: unknown): Settings {
       AutoPreamp: typeof p.AutoPreamp === 'boolean' ? p.AutoPreamp : true,
       Bands: cleanBands(p.Bands) ?? flatProfile(name).Bands,
       Apps: apps,
+      ...(p.Off === true ? { Off: true } : {}),
     });
   }
-  if (s.Profiles.length === 0) s.Profiles.push(flatProfile('Flat'));
-  const def = findProfile(s, typeof r.DefaultProfile === 'string' ? r.DefaultProfile : null);
-  s.DefaultProfile = def ? def.Name : s.Profiles[0].Name;
+  if (s.Profiles.length === 0) s.Profiles.push(flatProfile(DEFAULT_PROFILE_NAME));
+  const def = findProfile(s, typeof r.DefaultProfile === 'string' ? r.DefaultProfile : null) ?? s.Profiles[0];
+  // Le versioni precedenti chiamavano il profilo di base "Flat": diventa "Predefinito"
+  if (def.Name.toLowerCase() === 'flat' && !findProfile(s, DEFAULT_PROFILE_NAME)) {
+    if (s.ManualProfile?.toLowerCase() === 'flat') s.ManualProfile = DEFAULT_PROFILE_NAME;
+    def.Name = DEFAULT_PROFILE_NAME;
+  }
+  s.DefaultProfile = def.Name;
   const man = findProfile(s, s.ManualProfile);
   s.ManualProfile = man ? man.Name : null;
   return s;

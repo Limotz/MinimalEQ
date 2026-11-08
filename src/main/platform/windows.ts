@@ -188,6 +188,11 @@ class HelperMonitor implements AppMonitor, PerAppEngine, SpectrumSource {
         .map(a => ({ app: a.app as string, channel: String(a.channel ?? ''), level: typeof a.level === 'number' ? a.level : -120 })),
       skipped: arr(e.skipped).filter(a => typeof a.app === 'string' && (a.why === 'call' || a.why === 'mic' || a.why === 'split'))
         .map(a => ({ app: a.app as string, why: a.why as 'call' | 'mic' | 'split' })),
+      mode: e.mode === 'exclusive' ? 'exclusive' : 'shared',
+      output: typeof e.output === 'string' ? e.output.slice(0, 120) : '',
+      format: typeof e.format === 'string' ? e.format.slice(0, 60) : '',
+      fallback: typeof e.fallback === 'string' ? e.fallback.slice(0, 300) : null,
+      pinned: (Array.isArray(e.pinned) ? e.pinned : []).filter((x): x is string => typeof x === 'string').slice(0, 20),
     };
   }
 

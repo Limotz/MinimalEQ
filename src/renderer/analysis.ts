@@ -4,6 +4,7 @@ import type { AnalysisGoal, AnalysisMsg, AnalysisProposal, AppState, MeqApi } fr
 import { DEFAULT_FREQS, DEFAULT_Q, type Band } from '../shared/model';
 import { fmtFreq } from '../shared/dsp';
 import { EqGraph } from './graph';
+import { appIconEl, type AppInfo } from './appinfo';
 
 const MIN_SECONDS = 30;
 
@@ -26,11 +27,6 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
   return e;
 };
 
-// "spotify.exe" -> "Spotify"
-const niceName = (exe: string) => {
-  const n = exe.replace(/\.exe$/i, '');
-  return n.length ? n[0].toUpperCase() + n.slice(1) : exe;
-};
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 export class AnalysisDialog {
@@ -45,7 +41,7 @@ export class AnalysisDialog {
   private error = '';
   private readonly graph: EqGraph;
 
-  constructor(private readonly meq: MeqApi, private readonly state: () => AppState) {
+  constructor(private readonly meq: MeqApi, private readonly state: () => AppState, private readonly info: AppInfo) {
     this.graph = new EqGraph($<HTMLCanvasElement>('anGraph'), { changed: b => { this.bands = b; } });
     meq.onAnalysis(m => this.onMsg(m));
     $('anMain').addEventListener('click', () => void this.onMain());
@@ -78,6 +74,12 @@ export class AnalysisDialog {
     this.graph.refreshColors();
     this.drawBars();
   }
+
+  // "Spotify" (dal catalogo delle app) al posto di "spotify.exe"
+  private niceName(exe: string): string { return this.info.look(exe).name; }
+
+  // sono arrivati nomi e icone nuovi dal catalogo
+  onAppInfo(): void { if (this.open && this.phase === 'choose') { this.renderApps(); this.renderStatus(); } }
 
   // il profilo a cui l'app è già collegata può cambiare mentre la finestra è aperta
   onState(): void { if (this.open && this.phase === 'result') this.renderStatus(); }
@@ -112,7 +114,7 @@ export class AnalysisDialog {
       $<HTMLButtonElement>('anMain').disabled = true;
       void this.meq.analysisFinish();
     } else if (this.app) {
-      const name = $<HTMLInputElement>('anName').value.trim() || niceName(this.app);
+      const name = $<HTMLInputElement>('anName').value.trim() || this.niceName(this.app);
       await this.meq.analysisCreate(name, this.bands, this.app);
       this.close();
     }
@@ -138,6 +140,7 @@ export class AnalysisDialog {
     if (this.app && !list.includes(this.app)) this.app = null;
     if (!this.app && list.length) this.app = list[0];
     if (!same || !$('anApps').childElementCount) this.renderApps();
+    void this.info.refresh(false, list);
     this.renderStatus();
   }
 
@@ -149,10 +152,20 @@ export class AnalysisDialog {
       return;
     }
     for (const exe of this.apps.slice(0, 6)) {
-      const b = this.option(niceName(exe), exe, exe === this.app);
+      const b = this.appOption(exe, exe === this.app);
       b.addEventListener('click', () => { this.app = exe; this.error = ''; this.renderApps(); this.renderStatus(); });
       box.appendChild(b);
     }
+  }
+
+  // riga di un'app: icona e nome come nel selettore delle app, senza il nome del file
+  private appOption(exe: string, selected: boolean): HTMLButtonElement {
+    const look = this.info.look(exe);
+    const b = el('button', 'an-opt an-app' + (selected ? ' sel' : ''));
+    b.setAttribute('aria-pressed', String(selected));
+    b.title = look.name;
+    b.append(el('span', 'radio'), appIconEl(look, 'an-app-icon', 24), el('span', 'an-opt-title', look.name));
+    return b;
   }
 
   private option(title: string, detail: string, selected: boolean): HTMLButtonElement {
@@ -200,7 +213,7 @@ export class AnalysisDialog {
     }
     this.results = m.results;
     if (!this.results[this.goal]) { this.error = 'Audio insufficiente per l\'analisi: riprova.'; this.setPhase('choose'); return; }
-    $<HTMLInputElement>('anName').value = `${niceName(this.app ?? '')} · analisi`.slice(0, 64);
+    $<HTMLInputElement>('anName').value = `${this.niceName(this.app ?? '')} · analisi`.slice(0, 64);
     this.setPhase('result');
     this.applyResult();
   }
@@ -221,11 +234,11 @@ export class AnalysisDialog {
     const main = $<HTMLButtonElement>('anMain');
     s.classList.toggle('err', !!this.error && this.phase === 'choose');
     if (this.phase === 'choose') {
-      s.textContent = this.error || (this.app ? `Pronto ad ascoltare ${niceName(this.app)}. Servono almeno ${MIN_SECONDS} secondi di audio.` : '');
+      s.textContent = this.error || (this.app ? `Pronto ad ascoltare ${this.niceName(this.app)}. Servono almeno ${MIN_SECONDS} secondi di audio.` : '');
       main.disabled = !this.app;
     } else if (this.phase === 'listen') {
       const useful = this.listen?.useful ?? 0, total = this.listen?.total ?? 0;
-      s.textContent = `In ascolto: ${niceName(this.app ?? '')}   ·   audio utile ${clock(useful)} su ${clock(total)}\n`
+      s.textContent = `In ascolto: ${this.niceName(this.app ?? '')}   ·   audio utile ${clock(useful)} su ${clock(total)}\n`
         + (useful < MIN_SECONDS ? `Ancora ${Math.ceil(MIN_SECONDS - useful)} s di audio prima di poter calcolare.`
           : 'Puoi fermare quando vuoi (si ferma da solo dopo 10 minuti).');
       main.disabled = useful < MIN_SECONDS;

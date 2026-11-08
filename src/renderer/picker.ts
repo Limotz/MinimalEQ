@@ -3,6 +3,8 @@
 // e "Spotify", non "C:\Program Files\...\cs2.exe". Chi ha un programma portable o fuori dal menu
 // Start usa comunque il pulsante "Scegli un file .exe".
 import type { AppCatalog, AppCatalogEntry, AppState, MeqApi } from '../shared/api';
+import { isListenableApp } from '../shared/model';
+import { prettyExe } from './appinfo';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string) => {
@@ -21,6 +23,7 @@ export class AppPicker {
   private loading = false;
   private rows: HTMLElement[] = [];
   private cursor = -1;
+  private playingKey = '';
 
   // onCatalog: il catalogo letto serve anche a mostrare nome e icona delle app già collegate
   constructor(private readonly meq: MeqApi, private readonly state: () => AppState, private readonly onCatalog: (c: AppCatalog) => void = () => {}) {
@@ -36,6 +39,14 @@ export class AppPicker {
   }
 
   get open(): boolean { return !$('picker').hidden; }
+
+  // nuovo stato: se è cambiato chi sta suonando, l'elenco si aggiorna da solo
+  onState(): void {
+    if (this.open && this.playingNow().join('|') !== this.playingKey) this.renderList();
+  }
+
+  // app che suonano adesso: stessa fonte e stesse regole dell'Analisi intelligente
+  private playingNow(): string[] { return this.state().playing.filter(isListenableApp); }
 
   show(profile: string): void {
     this.profile = profile;
@@ -133,10 +144,20 @@ export class AppPicker {
 
     const q = fold($<HTMLInputElement>('pickSearch').value.trim());
     const match = (a: AppCatalogEntry) => !q || fold(a.name).includes(q) || fold(a.exe).includes(q);
-    const apps = c.apps.filter(match);
-    // chi sta suonando prima di chi è solo aperto, il resto in ordine alfabetico
-    const live = apps.filter(a => a.open).sort((x, y) => Number(y.playing) - Number(x.playing));
-    const rest = apps.filter(a => !a.open);
+    // chi suona lo dice lo stato (aggiornato di continuo), non il catalogo letto all'apertura.
+    // Un'app che suona ma non è nel catalogo (es. senza finestra) compare lo stesso.
+    const now = this.playingNow();
+    this.playingKey = now.join('|');
+    const playing = new Set(now);
+    const all: AppCatalogEntry[] = c.apps.map(a => ({ ...a, playing: playing.has(a.exe) }));
+    for (const exe of now) {
+      if (!all.some(a => a.exe === exe)) all.push({ exe, name: prettyExe(exe), open: true, playing: true, icon: null });
+    }
+    const apps = all.filter(match);
+    // prima chi sta suonando, poi chi è solo aperto, il resto in ordine alfabetico
+    const sounding = apps.filter(a => a.playing).sort((x, y) => x.name.localeCompare(y.name));
+    const live = apps.filter(a => a.open && !a.playing);
+    const rest = apps.filter(a => !a.open && !a.playing);
 
     if (apps.length === 0) {
       list.appendChild(el('p', 'pick-note', q
@@ -154,8 +175,9 @@ export class AppPicker {
         if (!(r as HTMLButtonElement).disabled) this.rows.push(r);
       }
     };
+    section('IN RIPRODUZIONE', sounding);
     section('APERTE ADESSO', live);
-    section(live.length ? 'TUTTE LE APP' : 'APP INSTALLATE', rest);
+    section(live.length || sounding.length ? 'TUTTE LE APP' : 'APP INSTALLATE', rest);
   }
 
   private onKey(e: KeyboardEvent): void {

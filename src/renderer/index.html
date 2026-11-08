@@ -47,13 +47,19 @@
       <div class="toggles">
         <label class="toggle" id="perAppToggle" title="Ogni app collegata a un profilo suona con il suo EQ, anche insieme alle altre"><input type="checkbox" id="tPerApp"><span class="track"></span>EQ per app</label>
         <label class="toggle" title="Attiva da solo il profilo dell'app collegata che usi (es. Spotify) e lo tiene finché resta aperta"><input type="checkbox" id="tAuto"><span class="track"></span>Cambio automatico</label>
-        <label class="toggle power" title="Accende o spegne l'EQ (spento = audio originale, per confrontare)"><input type="checkbox" id="tPower"><span class="track"></span><span id="powerLabel">ON</span></label>
+        <label class="toggle power" title="Accende o spegne questo profilo (spento = audio originale per le sue app, gli altri profili non cambiano)"><input type="checkbox" id="tPower"><span class="track"></span><span id="powerLabel">ON</span></label>
       </div>
     </section>
     <p id="status" class="status"></p>
+    <!-- motore nuovo: app impostate direttamente sull'uscita vera, o motore nuovo non disponibile -->
+    <p id="engineNote" class="engine-note" hidden></p>
 
     <div class="graph-card">
       <canvas id="graph" tabindex="0" aria-label="Curva dell'equalizzatore"></canvas>
+      <!-- spettro di un profilo con app collegate: se nessuna sta suonando tutto diventa grigio -->
+      <div id="specIdle" class="spec-idle" hidden>
+        <span class="spec-idle-msg"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path d="m22 9-6 6M16 9l6 6"/></svg><span id="specIdleText"></span></span>
+      </div>
       <button id="specBtn" class="spec-btn" title="Spettro audio dal vivo: spento (clic per accendere)" aria-label="Spettro audio dal vivo" aria-pressed="false" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20v-5M8 20V9M12 20V4M16 20v-8M20 20v-4"/></svg>
       </button>

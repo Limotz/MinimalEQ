@@ -67,6 +67,7 @@ function state(): AppState {
     dirty: e.dirty,
     analysis: !!analysis,
     spectrum: !!spectrum,
+    playing: e.playing,
     edition: EDITION,
   };
 }
@@ -122,6 +123,10 @@ async function start(): Promise<void> {
     if (!sysTimer) sysTimer = setTimeout(() => { sysTimer = null; void engine!.refreshBackend(); }, 500);
   });
   setup.on('installed', () => engine!.evaluate(true));
+  setup.setRealOutput(() => {
+    const e = engine!;
+    return e.perAppOn && e.s.NewEngine && !e.perApp.fallback ? e.perApp.output : null;
+  });
   // la prima configurazione la fa SetupManager da solo: gli serve anche il collegamento a APO
   await setup.start(() => platform.backend.link());
 

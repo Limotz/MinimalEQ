@@ -2,7 +2,7 @@
 // e lo applica all'audio tramite il backend del sistema operativo. Nessuna dipendenza da finestre.
 import { EventEmitter } from 'node:events';
 import {
-  CALL_APPS, cloneProfile, findProfile, flatProfile, uniqueName,
+  isListenableApp, cloneProfile, findProfile, flatProfile, uniqueName,
   type Profile, type Settings,
 } from '../shared/model';
 import type { BackendStatus, EditPatch, PerAppState } from '../shared/api';
@@ -22,6 +22,7 @@ export class Engine extends EventEmitter<{ change: []; applyError: [string] }> {
   private pickedProfile: string | null = null; // scelto dal menu dell'icona...
   private pickedBase: string | null = null;    // ...e profilo automatico di quel momento
   private snap: AppSnapshot = EMPTY_SNAPSHOT;
+  private playingKey = '';
   private applyTimer: NodeJS.Timeout | null = null;
   private applying = Promise.resolve();
   private engineTimer: NodeJS.Timeout | null = null;
@@ -37,7 +38,13 @@ export class Engine extends EventEmitter<{ change: []; applyError: [string] }> {
 
   start(): void {
     this.platform.perApp?.onStatus(st => this.onEngineStatus(st));
-    this.platform.monitor.start(snap => { this.snap = snap; this.evaluate(false); });
+    this.platform.monitor.start(snap => {
+      this.snap = snap;
+      // chi sta suonando serve all'interfaccia (spettro del profilo): si avvisa solo quando cambia
+      const key = this.playing.join('|');
+      if (key !== this.playingKey) { this.playingKey = key; this.changed(); }
+      this.evaluate(false);
+    });
     this.watchApps();
     this.evaluate(true);
     this.pushEngine();
@@ -56,6 +63,11 @@ export class Engine extends EventEmitter<{ change: []; applyError: [string] }> {
       error: st?.error ?? null,
       apps: (st?.apps ?? []).map(a => ({ app: a.app, channel: a.channel })),
       skipped: st?.skipped ?? [],
+      mode: st?.mode ?? 'shared',
+      output: st?.output ?? '',
+      format: st?.format ?? '',
+      fallback: st?.fallback ?? null,
+      pinned: (st?.pinned ?? []).filter(a => a !== 'minimaleq.exe'),
     };
   }
 
@@ -77,20 +89,28 @@ export class Engine extends EventEmitter<{ change: []; applyError: [string] }> {
   private engineConfig(): EngineConfig {
     const s = this.s;
     const on = this.perAppOn;
-    if (!on) return { on: false, park: s.ParkDevice, channels: [] };
-    const base = s.Bypass ? null : findProfile(s, this.active) ?? null;
+    const exclusive = s.NewEngine;
+    if (!on) return { on: false, park: s.ParkDevice, channels: [], exclusive, base: null };
+    // un profilo spento vale come piatto: il canale annulla solo l'EQ di APO (audio originale)
+    const activeP = findProfile(s, this.active);
+    const base = s.Bypass || !activeP || activeP.Off ? null : activeP;
     const channels = s.Profiles
       .filter(p => p.Apps.length > 0 && p.Name !== s.DefaultProfile)
       .map(p => ({
         name: p.Name,
         apps: [...p.Apps],
-        gain: s.Bypass ? 0 : Math.round((effectivePreamp(p) - (base ? effectivePreamp(base) : 0)) * 100) / 100,
+        gain: s.Bypass ? 0 : Math.round(((p.Off ? 0 : effectivePreamp(p)) - (base ? effectivePreamp(base) : 0)) * 100) / 100,
         filters: s.Bypass ? [] : [
-          ...p.Bands.filter(b => Math.abs(b.Gain) >= 0.05).map(b => [b.Freq, b.Gain, b.Q] as [number, number, number]),
+          ...(p.Off ? [] : p.Bands).filter(b => Math.abs(b.Gain) >= 0.05).map(b => [b.Freq, b.Gain, b.Q] as [number, number, number]),
           ...(base?.Bands ?? []).filter(b => Math.abs(b.Gain) >= 0.05).map(b => [b.Freq, -b.Gain, b.Q] as [number, number, number]),
         ],
       }));
-    return { on: true, park: s.ParkDevice, channels };
+    // motore nuovo: tutto passa dal motore, che applica anche il profilo di base (prima delle uscite)
+    const baseCfg = base && !s.Bypass ? {
+      gain: Math.round(effectivePreamp(base) * 100) / 100,
+      filters: base.Bands.filter(b => Math.abs(b.Gain) >= 0.05).map(b => [b.Freq, b.Gain, b.Q] as [number, number, number]),
+    } : null;
+    return { on: true, park: s.ParkDevice, channels, exclusive, base: baseCfg };
   }
 
   // raggruppa i cambi ravvicinati (es. trascinamento): al massimo un invio ogni 50 ms
@@ -107,6 +127,13 @@ export class Engine extends EventEmitter<{ change: []; applyError: [string] }> {
     this.lastAutoTarget = null;
     this.pickedProfile = this.pickedBase = null;
     this.evaluate(true);
+    this.pushEngine();
+    this.save(true);
+    this.changed();
+  }
+
+  setNewEngine(on: boolean): void {
+    this.s.NewEngine = on;
     this.pushEngine();
     this.save(true);
     this.changed();
@@ -145,11 +172,13 @@ export class Engine extends EventEmitter<{ change: []; applyError: [string] }> {
 
   get statusText(): string {
     if (this.s.Bypass) return 'EQ spento: audio originale';
+    if (!this.perAppOn && findProfile(this.s, this.active)?.Off) return `Attivo ora:  ${this.active} (spento: audio originale)`;
     if (this.perAppOn) {
       const st = this.perApp;
       if (st.error) return `EQ per app: ${st.error}`;
       const apps = st.apps.map(a => `${a.channel} ← ${a.app}`);
-      return `EQ per app   ·   altre app: ${this.active}` + (apps.length ? `   ·   ${apps.join('   ·   ')}` : '');
+      const out = st.mode === 'exclusive' && st.output ? `   ·   uscita: ${st.output}` : '';
+      return `EQ per app${out}   ·   altre app: ${this.active}` + (apps.length ? `   ·   ${apps.join('   ·   ')}` : '');
     }
     const mode = !this.s.AutoSwitch ? 'manuale'
       : this.active === this.pickedProfile ? 'scelto a mano, poi cambio automatico' : 'cambio automatico';
@@ -213,7 +242,7 @@ export class Engine extends EventEmitter<{ change: []; applyError: [string] }> {
     if (!p) return;
     // una scrittura alla volta, nell'ordine: l'ultima vince sempre
     const snapshot: Profile = { ...p, Bands: p.Bands.map(b => ({ ...b })) };
-    const bypass = this.s.Bypass;
+    const bypass = this.s.Bypass || p.Off === true;
     this.applying = this.applying
       .then(() => this.platform.backend.apply(snapshot, bypass))
       .catch((e: unknown) => { this.emit('applyError', e instanceof Error ? e.message : String(e)); });
@@ -341,7 +370,11 @@ export class Engine extends EventEmitter<{ change: []; applyError: [string] }> {
   // quello che finisce su disco: i profili in prova vengono scritti nella versione salvata
   persistable(): Settings {
     if (this.saved.size === 0) return this.s;
-    return { ...this.s, Profiles: this.s.Profiles.map(p => this.saved.get(p.Name) ?? p) };
+    // dalla copia salvata solo l'EQ: app collegate e ON/OFF restano quelli di adesso
+    return { ...this.s, Profiles: this.s.Profiles.map(p => {
+      const o = this.saved.get(p.Name);
+      return o ? { ...p, Preamp: o.Preamp, AutoPreamp: o.AutoPreamp, Bands: o.Bands } : p;
+    }) };
   }
 
   private sameEq(a: Profile, b: Profile): boolean {
@@ -384,8 +417,11 @@ export class Engine extends EventEmitter<{ change: []; applyError: [string] }> {
   }
 
   // app che stanno suonando adesso (per l'analisi intelligente): esclusi MinimalEQ e le app di chiamata
+  // tutte le app che stanno suonando adesso (nomi dei file, in ordine)
+  get playing(): string[] { return [...this.snap.playing].sort(); }
+
   get playingApps(): string[] {
-    return [...this.snap.playing].filter(a => !/^(minimaleq|minimaleqhelper|electron)\.exe$/.test(a) && !CALL_APPS.has(a)).sort();
+    return this.playing.filter(isListenableApp);
   }
 
   // Profilo proposto dall'analisi: nuovo, già salvato, collegato all'app ascoltata e mostrato nell'editor
@@ -437,6 +473,16 @@ export class Engine extends EventEmitter<{ change: []; applyError: [string] }> {
     this.pickedProfile = this.pickedBase = null;
     this.evaluate(true);
     if (on) this.selected = this.active; // mostra subito il profilo trovato
+    this.save(true);
+    this.changed();
+  }
+
+  // ON/OFF di un solo profilo (gli altri non cambiano); si salva subito
+  setProfileOn(name: string, on: boolean): void {
+    const p = findProfile(this.s, name);
+    if (!p || !p.Off === on) return;
+    if (on) delete p.Off; else p.Off = true;
+    this.applyNow();
     this.save(true);
     this.changed();
   }

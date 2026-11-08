@@ -15,6 +15,24 @@ export function prettyExe(exe: string): string {
   return base ? base.charAt(0).toUpperCase() + base.slice(1) : exe;
 }
 
+// icona dell'app (o la sua iniziale se non ce l'ha), nello stile del selettore
+export function appIconEl(look: AppLook, cls: string, size: number): HTMLSpanElement {
+  const box = document.createElement("span");
+  box.className = cls;
+  if (look.icon) {
+    const img = document.createElement("img");
+    img.src = `data:image/png;base64,${look.icon}`;
+    img.alt = "";
+    img.width = size;
+    img.height = size;
+    box.appendChild(img);
+  } else {
+    box.textContent = look.name.slice(0, 1).toUpperCase();
+    box.classList.add("letter");
+  }
+  return box;
+}
+
 export class AppInfo {
   private map = new Map<string, AppLook>();
   private busy = false;
@@ -49,10 +67,11 @@ export class AppInfo {
     this.onChange();
   }
 
-  // legge il catalogo; con force=false solo se c'è un'app collegata sconosciuta e non l'ha letto da poco
-  async refresh(force = false): Promise<void> {
+  // legge il catalogo; con force=false solo se c'è un'app sconosciuta (collegata o tra le "extra",
+  // es. quelle che suonano nell'Analisi intelligente) e non l'ha letto da poco
+  async refresh(force = false, extra: readonly string[] = []): Promise<void> {
     if (this.busy) return;
-    if (!force && (Date.now() - this.last < STALE_MS || this.linked().every(e => this.known(e)))) return;
+    if (!force && (Date.now() - this.last < STALE_MS || [...this.linked(), ...extra].every(e => this.known(e)))) return;
     this.busy = true;
     this.last = Date.now();
     try {

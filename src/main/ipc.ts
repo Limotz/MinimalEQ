@@ -76,6 +76,7 @@ export function registerIpc(d: Deps): void {
   handle(CH.create, () => engine.create());
   handle(CH.duplicate, (name: unknown) => engine.duplicate(str(name)));
   handle(CH.setDefault, (name: unknown) => engine.setDefault(str(name)));
+  handle(CH.setProfileOn, (name: unknown, on: unknown) => engine.setProfileOn(str(name), bool(on)));
 
   handle(CH.rename, async (from: unknown, to: unknown) => {
     const n = cleanName(to);
@@ -152,6 +153,7 @@ export function registerIpc(d: Deps): void {
   handle(CH.saveProfile, (name: unknown) => engine.saveProfile(str(name)));
   handle(CH.revertProfile, (name: unknown) => engine.revertProfile(str(name)));
   handle(CH.setSpectrum, (on: unknown) => engine.setSpectrum(bool(on)));
+  handle(CH.setNewEngine, (on: unknown) => engine.setNewEngine(bool(on)));
 
   handle(CH.setAutoSwitch, (on: unknown) => engine.setAutoSwitch(bool(on)));
   handle(CH.setBypass, (on: unknown) => engine.setBypass(bool(on)));

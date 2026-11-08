@@ -48,9 +48,9 @@ const graph = new EqGraph($<HTMLCanvasElement>('graph'), {
 });
 // il grafico scrive con Quicksand: appena il font è caricato si ridisegna (prima userebbe quello di sistema)
 void Promise.all([document.fonts.load('500 11px Quicksand'), document.fonts.load('600 11.5px Quicksand')]).then(() => graph.draw(), () => {});
-const analysis = new AnalysisDialog(meq, () => st);
-// nome e icona delle app collegate (tutti i profili): si ridisegnano i chip quando arrivano
-const appInfo = new AppInfo(meq, () => st ? st.settings.Profiles.flatMap(p => p.Apps) : [], () => { if (st) renderChips(); });
+// nome e icona delle app (collegate e nell'Analisi intelligente): si ridisegnano quando arrivano
+const appInfo = new AppInfo(meq, () => st ? st.settings.Profiles.flatMap(p => p.Apps) : [], () => { if (st) { renderChips(); updateSpecIdle(); } analysis.onAppInfo(); });
+const analysis = new AnalysisDialog(meq, () => st, appInfo);
 const picker = new AppPicker(meq, () => st, c => appInfo.absorb(c));
 const dialogs = new MessageDialogs(meq);
 
@@ -75,7 +75,7 @@ function applyLook(): void {
 
 // profilo che sta suonando adesso: quello attivo, o (con l'EQ per app) un canale con un'app che passa dal motore
 function isOn(name: string): boolean {
-  if (st.settings.Bypass) return false;
+  if (st.settings.Bypass || st.settings.Profiles.find(p => p.Name === name)?.Off) return false;
   return name === st.active || (st.settings.PerApp && st.perApp.apps.some(a => a.channel === name));
 }
 
@@ -92,7 +92,7 @@ function render(s: AppState): void {
 
   const nameBox = $<HTMLInputElement>('nameBox');
   if (document.activeElement !== nameBox || prevSelected !== s.selected) nameBox.value = sel.Name;
-  // il profilo predefinito (Flat) non si rinomina
+  // il profilo predefinito non si rinomina
   const isDef = sel.Name === s.settings.DefaultProfile;
   nameBox.readOnly = isDef;
   nameBox.title = isDef ? 'Il profilo di base non si rinomina' : 'Clicca per rinominare il profilo';
@@ -106,19 +106,21 @@ function render(s: AppState): void {
   tAuto.parentElement!.title = s.settings.PerApp
     ? 'Con "EQ per app" attivo ogni app usa già il suo profilo'
     : 'Attiva da solo il profilo dell\'app collegata che usi (es. Spotify) e lo tiene finché resta aperta';
-  // interruttore ON/OFF dell'EQ (dentro è sempre il "bypass", al contrario)
-  $<HTMLInputElement>('tPower').checked = !s.settings.Bypass;
-  $('powerLabel').textContent = s.settings.Bypass ? 'OFF' : 'ON';
+  // interruttore ON/OFF del profilo mostrato (solo lui: l'EQ generale si spegne dal menu dell'icona)
+  $<HTMLInputElement>('tPower').checked = !sel.Off;
+  $('powerLabel').textContent = sel.Off ? 'OFF' : 'ON';
+  $('graph').closest('.graph-card')!.classList.toggle('off', !!sel.Off);
   $<HTMLInputElement>('tPerApp').checked = s.settings.PerApp;
   $('perAppToggle').hidden = !s.perApp.supported;
   $('status').textContent = s.statusText;
+  renderEngineNote();
   const dirty = s.dirty.includes(sel.Name);
   $('unsaved').hidden = !dirty;
   $<HTMLButtonElement>('saveBtn').disabled = !dirty;
   $<HTMLButtonElement>('revertBtn').disabled = !dirty;
   updateReset();
   $('smartBtn').hidden = !s.analysis; // solo Pro
-  if (!s.settings.Spectrum) graph.clearSpectrum();
+  updateSpecIdle();
   const specBtn = $<HTMLButtonElement>('specBtn');
   specBtn.hidden = !s.spectrum;
   specBtn.setAttribute('aria-pressed', String(s.settings.Spectrum));
@@ -132,6 +134,7 @@ function render(s: AppState): void {
   if (!$('profilePanel').hidden && !renaming) buildProfilePanel();
   if (!$('settingsPanel').hidden) buildSettingsPanel();
   analysis.onState();
+  picker.onState();
 }
 
 function updatePreamp(force = false): void {
@@ -151,6 +154,42 @@ const fmtNum = (v: number) => v.toLocaleString('it-IT', { minimumFractionDigits:
 // Reset spento quando le bande sono già tutte a 0 (come annulla e salva quando non servono)
 function updateReset(): void {
   $<HTMLButtonElement>('resetBtn').disabled = sel.Bands.every(b => b.Gain === 0 && b.Q === DEFAULT_Q);
+}
+
+// Spettro di un profilo con app collegate: si muove solo mentre una di quelle app suona.
+// Il predefinito (senza app) mostra sempre l'audio in uscita.
+function specLive(): boolean {
+  return sel.Apps.length === 0 || sel.Apps.some(a => st.playing.includes(a));
+}
+
+function updateSpecIdle(): void {
+  const on = st.spectrum && st.settings.Spectrum;
+  const idle = on && !specLive();
+  if (!on || idle) graph.clearSpectrum();
+  $('specIdle').hidden = !idle;
+  if (idle) {
+    $('specIdleText').textContent = sel.Apps.length === 1
+      ? `${appInfo.look(sel.Apps[0]).name} non sta riproducendo alcun suono`
+      : 'Nessuna app di questo profilo sta riproducendo suoni';
+  }
+}
+
+// Motore nuovo: cosa deve sapere chi lo usa (app che non si sentirebbero, motore non disponibile)
+function renderEngineNote(): void {
+  const box = $('engineNote');
+  const pa = st.perApp;
+  let msg = '';
+  if (st.settings.PerApp && st.settings.NewEngine) {
+    if (pa.fallback) {
+      msg = `Motore nuovo non disponibile: ${pa.fallback}. Uso il motore di sempre (nelle dirette l'audio delle app con un profilo può sentirsi doppio).`;
+    } else if (pa.mode === 'exclusive' && pa.pinned.length) {
+      const names = pa.pinned.map(a => appInfo.look(a).name);
+      const list = names.length === 1 ? names[0] : names.slice(0, -1).join(', ') + ' e ' + names[names.length - 1];
+      msg = `${list} ${names.length === 1 ? 'suona' : 'suonano'} direttamente su «${pa.output || 'l\'uscita'}» e così non si ${names.length === 1 ? 'sente' : 'sentono'}: nelle ${names.length === 1 ? 'sue impostazioni audio' : 'loro impostazioni audio'} scegli come uscita «Predefinito».`;
+    }
+  }
+  box.textContent = msg;
+  box.hidden = !msg;
 }
 
 function renderChips(): void {
@@ -319,7 +358,7 @@ function buildProfilePanel(renameAfter?: string): void {
   const panel = $('profilePanel');
   panel.replaceChildren(el('span', 'caps', 'PROFILI'));
   renaming = null;
-  // Il predefinito ("Flat", l'audio di base) sta sempre in cima e non si elimina
+  // Il predefinito (l'audio di base) sta sempre in cima e non si elimina
   const def = st.settings.DefaultProfile;
   const list = [...st.settings.Profiles.filter(p => p.Name === def), ...st.settings.Profiles.filter(p => p.Name !== def)];
   for (const p of list) {
@@ -438,11 +477,32 @@ function buildSettingsPanel(): void {
     panel.appendChild(b);
   }
 
-  // EQ per app (l'interruttore è nella finestra principale): qui solo VB-CABLE, se manca
+  // EQ per app (l'interruttore è nella finestra principale): motore nuovo e VB-CABLE, se manca
   if (st.perApp.supported) {
-    const hasCable = st.perApp.devices.some(d => /cable input/i.test(d.name));
+    const pa = st.perApp;
+    const hasCable = pa.devices.some(d => /cable input/i.test(d.name));
+    panel.append(el('div', 'sep'), el('span', 'caps', 'EQ PER APP'));
+    const w = el('div', 'settings-toggle');
+    const l = el('label', 'toggle');
+    l.title = 'Chi guarda le tue dirette o condivisioni dello schermo (es. Discord) sente l\'audio una volta sola. '
+      + 'MinimalEQ suona in esclusiva sull\'uscita scelta in Windows: tutto l\'audio del PC passa da lui.';
+    const c = el('input');
+    c.type = 'checkbox';
+    c.checked = st.settings.NewEngine;
+    c.addEventListener('change', () => void meq.setNewEngine(c.checked));
+    l.append(c, el('span', 'track'), document.createTextNode('Motore nuovo (prova)'));
+    w.appendChild(l);
+    panel.appendChild(w);
+    if (st.settings.NewEngine && st.settings.PerApp) {
+      const info = pa.fallback ? `Non disponibile su questa uscita: ${pa.fallback}.`
+        : pa.mode === 'exclusive' && pa.output
+          ? `Suona su «${pa.output}»${pa.format ? ' · ' + pa.format : ''}${pa.latencyMs ? ' · ritardo ~' + pa.latencyMs + ' ms' : ''}. Per cambiare uscita usa il menu del volume di Windows.`
+          : 'Avvio…';
+      panel.appendChild(el('p', 'panel-note', info));
+    } else if (st.settings.NewEngine) {
+      panel.appendChild(el('p', 'panel-note', 'Si attiva con «EQ per app».'));
+    }
     if (st.settings.PerApp && !hasCable && st.setup.supported) {
-      panel.append(el('div', 'sep'), el('span', 'caps', 'EQ PER APP'));
       panel.appendChild(el('p', 'panel-note', 'Per un EQ diverso per ogni app serve VB-CABLE (gratuito): lo installo io.'));
       const b = el('button', 'opt', 'Installa VB-CABLE…');
       b.addEventListener('click', () => openSetup());
@@ -511,7 +571,7 @@ function wire(): void {
 
   $<HTMLInputElement>('tAuto').addEventListener('change', e => void meq.setAutoSwitch((e.target as HTMLInputElement).checked));
   $<HTMLInputElement>('tPerApp').addEventListener('change', e => void meq.setPerApp((e.target as HTMLInputElement).checked));
-  $<HTMLInputElement>('tPower').addEventListener('change', e => void meq.setBypass(!(e.target as HTMLInputElement).checked));
+  $<HTMLInputElement>('tPower').addEventListener('change', e => void meq.setProfileOn(sel.Name, (e.target as HTMLInputElement).checked));
 
   // "Reset" azzera tutte le bande del profilo mostrato (resta da salvare: si può annullare)
   $('smartBtn').addEventListener('click', () => openAnalysis());
@@ -572,7 +632,7 @@ function wire(): void {
   });
 
   $('specBtn').addEventListener('click', () => void meq.setSpectrum(!st.settings.Spectrum));
-  meq.onSpectrum(levels => { if (st?.settings.Spectrum) graph.setSpectrum(levels); });
+  meq.onSpectrum(levels => { if (st?.settings.Spectrum && specLive()) graph.setSpectrum(levels); });
   $('backendBtn').addEventListener('click', () => {
     if (setupPending()) openSetup();
     else if (st.backend.action) void meq.backendAction(st.backend.action.id);

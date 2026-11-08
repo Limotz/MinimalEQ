@@ -51,6 +51,7 @@ namespace MinimalEQHelper
         [PreserveSig] int Activate(ref Guid iid, int clsCtx, IntPtr activationParams, [MarshalAs(UnmanagedType.IUnknown)] out object itf);
         [PreserveSig] int OpenPropertyStore(int access, out IPropertyStore store);
         [PreserveSig] int GetId([MarshalAs(UnmanagedType.LPWStr)] out string id);
+        [PreserveSig] int GetState(out int state);
     }
 
     [ComImport, Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -192,7 +193,7 @@ namespace MinimalEQHelper
 
         static readonly object Gate = new object();
         static string[] watched = new string[0];
-        static ChannelEngine engine;
+        static EngineRouter engine;
 
         [MTAThread]
         static int Main(string[] args)
@@ -261,6 +262,7 @@ namespace MinimalEQHelper
             using (var single = new Mutex(true, @"Local\MinimalEQHelperRestore", out created))
             {
                 if (!created) return 0; // ce n'è già uno
+                ExclEngine.RestoreDefaults(); // uscita predefinita rimasta su CABLE (motore nuovo)
                 var eng = new ChannelEngine();
                 while (true)
                 {
@@ -308,6 +310,7 @@ namespace MinimalEQHelper
                 }
             };
             var spectrum = new SpectrumCapture(s => writeLine(s));
+            SpectrumCapture.Current = spectrum; // il motore nuovo gli passa direttamente il suono finale
             var audio = new AudioMonitor(ownPid);
             var analysis = new AnalysisSession(writeLine, audio.PidOf);
             var input = new Thread(() =>
@@ -362,7 +365,7 @@ namespace MinimalEQHelper
                 Environment.Exit(0);
             });
             input.IsBackground = true;
-            engine = new ChannelEngine();
+            engine = new EngineRouter();
             input.Start();
 
             int tick = 0;

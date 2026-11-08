@@ -19,6 +19,45 @@ namespace MinimalEQHelper
 
         readonly Action<string> emit;
         volatile bool active;
+
+        // Motore nuovo (esclusiva): l'uscita predefinita è CABLE, che non ha l'EQ. Il motore passa qui il
+        // suono finale (quello che senti davvero) e lo spettro usa quello invece della cattura.
+        public static volatile SpectrumCapture Current;
+        int feedTick = int.MinValue / 2, feedRate = 48000;
+        bool Fed { get { return active && Environment.TickCount - feedTick < 300; } }
+
+        public void Feed(float[] stereo, int frames, int rate)
+        {
+            if (!active) return;
+            lock (ring)
+            {
+                for (int f = 0; f < frames; f++) { ring[ringPos] = (stereo[f * 2] + stereo[f * 2 + 1]) * 0.5f; ringPos = (ringPos + 1) % N; }
+            }
+            feedRate = rate; feedTick = Environment.TickCount;
+        }
+
+        void RunFed()
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            int rate = feedRate; var edges = Edges(rate);
+            var outBytes = new byte[Bands]; var power = new double[N / 2];
+            long lastFrame = 0;
+            while (Fed)
+            {
+                Thread.Sleep(5);
+                long now = clock.ElapsedMilliseconds;
+                if (now - lastFrame < FrameMs) continue;
+                lastFrame = now - lastFrame > 100 ? now : lastFrame + FrameMs;
+                if (feedRate != rate) { rate = feedRate; edges = Edges(rate); }
+                lock (ring) Analyze(power);
+                for (int b = 0; b < Bands; b++)
+                {
+                    double v = (BandDb(power, edges[b], edges[b + 1], rate) - FloorDb) / -FloorDb * 255;
+                    outBytes[b] = (byte)Math.Max(0, Math.Min(255, Math.Round(v)));
+                }
+                emit("S\t" + Convert.ToBase64String(outBytes));
+            }
+        }
         Thread thread;
 
         readonly float[] ring = new float[N];
@@ -63,6 +102,7 @@ namespace MinimalEQHelper
             {
                 while (active)
                 {
+                    if (Fed) { RunFed(); continue; }
                     string id = DefaultId(en);
                     if (id == null) { Thread.Sleep(500); continue; }
                     try { Capture(en, id); }
@@ -118,13 +158,14 @@ namespace MinimalEQHelper
                         if (n > buf.Length) buf = new float[n];
                         if ((flags & 2) != 0) Array.Clear(buf, 0, n); else Marshal.Copy(data, buf, 0, n);
                         cap.ReleaseBuffer(frames);
-                        for (int f = 0; f < frames; f++)
-                        {
-                            float m = 0;
-                            for (int c = 0; c < channels; c++) m += buf[f * channels + c];
-                            ring[ringPos] = m / channels;
-                            ringPos = (ringPos + 1) % N;
-                        }
+                        lock (ring)
+                            for (int f = 0; f < frames; f++)
+                            {
+                                float m = 0;
+                                for (int c = 0; c < channels; c++) m += buf[f * channels + c];
+                                ring[ringPos] = m / channels;
+                                ringPos = (ringPos + 1) % N;
+                            }
                         got = true;
                     }
                     // nessun suono: Windows non manda pacchetti, si fa scendere lo spettro con silenzio
@@ -132,7 +173,7 @@ namespace MinimalEQHelper
                     else if (now - lastData > 60 && now > lastSilence)
                     {
                         int zeros = (int)Math.Min(N, (now - lastSilence) * rate / 1000);
-                        for (int i = 0; i < zeros; i++) { ring[ringPos] = 0; ringPos = (ringPos + 1) % N; }
+                        lock (ring) for (int i = 0; i < zeros; i++) { ring[ringPos] = 0; ringPos = (ringPos + 1) % N; }
                         lastSilence = now;
                     }
 
@@ -140,7 +181,7 @@ namespace MinimalEQHelper
                     {
                         // passo fisso (non "now"): con i tick da ~15 ms la media resta 30 al secondo
                         lastFrame = now - lastFrame > 100 ? now : lastFrame + FrameMs;
-                        Analyze(power);
+                        lock (ring) Analyze(power);
                         for (int b = 0; b < Bands; b++)
                         {
                             double db = BandDb(power, bandEdges[b], bandEdges[b + 1], rate);
@@ -151,6 +192,7 @@ namespace MinimalEQHelper
                     }
                     // ogni mezzo secondo: l'uscita predefinita è cambiata? si riapre su quella nuova
                     if (now - lastCheck >= 500) { lastCheck = now; if (DefaultId(en) != id) break; }
+                    if (Fed) break; // il motore nuovo ha cominciato a passare il suono finale
                 }
                 client.Stop();
             }

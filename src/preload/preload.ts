@@ -19,6 +19,7 @@ const api: MeqApi = {
   rename: (from, to) => call(CH.rename, from, to),
   remove: name => call(CH.remove, name),
   setDefault: name => call(CH.setDefault, name),
+  setProfileOn: (name, on) => call(CH.setProfileOn, name, on),
   edit: (name, patch, final) => call(CH.edit, name, patch, final),
   addApps: name => call(CH.addApps, name),
   addApp: (name, exe) => call(CH.addApp, name, exe),
@@ -40,6 +41,7 @@ const api: MeqApi = {
     return () => { ipcRenderer.removeListener(CH.spectrum, listener); };
   },
   setSpectrum: on => call(CH.setSpectrum, on),
+  setNewEngine: on => call(CH.setNewEngine, on),
   openLink: id => call(CH.openLink, id),
   analysisApps: () => call(CH.analysisApps),
   analysisStart: exe => call(CH.analysisStart, exe),

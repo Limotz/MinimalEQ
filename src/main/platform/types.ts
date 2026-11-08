@@ -42,7 +42,14 @@ export interface EngineChannel {
   filters: Array<[number, number, number]>;   // [frequenza, guadagno dB, Q]
 }
 
-export interface EngineConfig { on: boolean; park: string | null; channels: EngineChannel[] }
+export interface EngineConfig {
+  on: boolean;
+  park: string | null;
+  channels: EngineChannel[];
+  // motore nuovo: il profilo di base lo applica il motore (in esclusiva Equalizer APO non agisce)
+  exclusive: boolean;
+  base: { gain: number; filters: Array<[number, number, number]> } | null;
+}
 
 export interface EngineStatus {
   devices: Array<{ id: string; name: string; default: boolean }>;
@@ -53,6 +60,11 @@ export interface EngineStatus {
   // app collegate che l'EQ per app lascia stare: 'call' = app di chiamate, 'mic' = usa il microfono,
   // 'split' = suona anche fuori dal parcheggio (si sentirebbe doppia)
   skipped: Array<{ app: string; why: SkipReason }>;
+  mode: 'shared' | 'exclusive';
+  output: string;
+  format: string;
+  fallback: string | null;
+  pinned: string[];
 }
 
 export type SkipReason = 'call' | 'mic' | 'split';

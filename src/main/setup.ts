@@ -32,6 +32,20 @@ export class SetupManager extends EventEmitter<{ change: []; installed: []; cabl
   // prima configurazione automatica: 'idle' = da fare, 'running' = in corso, 'done' = già tentata
   private auto: 'idle' | 'running' | 'done' = 'idle';
   private linker: (() => Promise<boolean>) | null = null;
+  // Motore nuovo (EQ per app in esclusiva): l'uscita predefinita di Windows è VB-CABLE e quella che
+  // senti è un'altra. Restituisce il suo nome, '' se non si sa ancora, null se il motore nuovo è spento.
+  private realOutput: (() => string | null) | null = null;
+
+  setRealOutput(fn: () => string | null): void { this.realOutput = fn; }
+
+  // uscita che stai usando davvero; skip = motore nuovo appena partito, non si sa ancora quale
+  private usedOutput(s: SysInfo): { def: SysInfo['outputs'][number] | null; skip: boolean } {
+    const def = s.outputs.find(o => o.default) ?? null;
+    const real = this.realOutput?.() ?? null;
+    if (!def?.cable || real === null) return { def, skip: false };
+    const out = s.outputs.find(o => o.name === real) ?? null;
+    return { def: out, skip: out === null };
+  }
 
   constructor(private readonly provider: SetupProvider | undefined, private readonly file: string) {
     super();
@@ -93,7 +107,7 @@ export class SetupManager extends EventEmitter<{ change: []; installed: []; cabl
   private onSys(s: SysInfo): void {
     const first = this.sys === null;
     this.failure = null;   // l'helper risponde: l'eventuale errore precedente non vale più
-    const def = s.outputs.find(o => o.default) ?? null;
+    const { def, skip } = this.usedOutput(s);
     // Equalizer APO appena attivato su un'uscita (dalla sua finestra): Windows lo carica dopo il riavvio
     const nowApo = new Set(s.outputs.filter(o => o.apo).map(o => o.id));
     if (!first && [...nowApo].some(id => !this.apoDevices.has(id))) void this.markRestart();
@@ -102,8 +116,8 @@ export class SetupManager extends EventEmitter<{ change: []; installed: []; cabl
 
     // si apre la configurazione: al primo controllo se manca qualcosa, e quando passi a un'uscita senza EQ
     if (first && !this.state.ready) this.openSeq++;
-    else if (!first && def && def.id !== this.lastDefault && s.apo.installed && !def.apo) this.openSeq++;
-    this.lastDefault = def?.id ?? null;
+    else if (!first && !skip && def && def.id !== this.lastDefault && s.apo.installed && !def.apo) this.openSeq++;
+    if (!skip) this.lastDefault = def?.id ?? null;
 
     const k = JSON.stringify(this.state);
     if (k !== this.key) { this.key = k; this.emit('change'); }
@@ -179,9 +193,10 @@ export class SetupManager extends EventEmitter<{ change: []; installed: []; cabl
       step({ id: 'apo', state: 'done', title: 'Equalizer APO', detail: `Installato e collegato · versione ${short(s.apo.version)}`, action: null });
     }
 
-    // 2) Equalizer APO attivo sull'uscita che usi
-    const def = s.outputs.find(o => o.default);
-    if (!def) {
+    // 2) Equalizer APO attivo sull'uscita che usi (con il motore nuovo: quella dove suona MinimalEQ)
+    const { def, skip } = this.usedOutput(s);
+    if (skip) { /* motore nuovo appena partito: l'uscita vera arriva tra un attimo */ }
+    else if (!def) {
       step({ id: 'device', state: 'error', title: 'Uscita audio', detail: 'Nessuna uscita audio attiva: collega cuffie, casse o DAC.', action: null });
     } else if (!s.apo.installed) {
       step({ id: 'device', state: 'waiting', title: `EQ su «${def.name}»`, detail: 'Dopo l\'installazione scegli su quale uscita usare l\'EQ.', action: null });

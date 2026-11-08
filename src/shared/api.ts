@@ -11,6 +11,7 @@ export const CH = {
   rename: 'meq:rename',
   remove: 'meq:remove',
   setDefault: 'meq:set-default',
+  setProfileOn: 'meq:set-profile-on',
   edit: 'meq:edit',
   addApps: 'meq:add-apps',
   addApp: 'meq:add-app',
@@ -28,6 +29,7 @@ export const CH = {
   revertProfile: 'meq:revert-profile',
   spectrum: 'meq:spectrum',      // main -> interfaccia, ~30 volte al secondo
   setSpectrum: 'meq:set-spectrum',
+  setNewEngine: 'meq:set-new-engine',
   openLink: 'meq:open-link',
   analysis: 'meq:analysis',      // main -> interfaccia, durante l'analisi intelligente
   analysisApps: 'meq:analysis-apps',
@@ -114,6 +116,12 @@ export interface PerAppState {
   error: string | null;
   apps: Array<{ app: string; channel: string }>; // app che passano dal motore adesso
   skipped: Array<{ app: string; why: 'call' | 'mic' | 'split' }>; // collegate ma lasciate sull'audio normale
+  // motore nuovo (esclusiva)
+  mode: 'shared' | 'exclusive';
+  output: string;              // uscita vera (es. "Cuffie"), vuoto se non sta suonando
+  format: string;              // es. "24 bit · 48 kHz"
+  fallback: string | null;     // il motore nuovo non può funzionare qui: si usa quello di oggi (motivo)
+  pinned: string[];            // app impostate direttamente sull'uscita vera: in esclusiva restano mute
 }
 
 export type BackendKind = 'ready' | 'needs-link' | 'missing' | 'unsupported' | 'error';
@@ -140,6 +148,7 @@ export interface AppState {
   dirty: string[];      // profili con modifiche non ancora salvate
   analysis: boolean;    // analisi intelligente disponibile
   spectrum: boolean;    // spettro dal vivo disponibile
+  playing: string[];    // app che stanno suonando adesso
   edition: 'pro' | 'lite';
 }
 
@@ -158,6 +167,8 @@ export interface MeqApi {
   rename(from: string, to: string): Promise<boolean>;
   remove(name: string): Promise<void>;
   setDefault(name: string): Promise<void>;
+  // ON/OFF di un solo profilo
+  setProfileOn(name: string, on: boolean): Promise<void>;
   // final = modifica conclusa (si salva); false = trascinamento in corso (si applica soltanto)
   edit(name: string, patch: EditPatch, final: boolean): Promise<void>;
   addApps(name: string): Promise<void>;
@@ -179,6 +190,7 @@ export interface MeqApi {
   // spettro: livelli 0-255 (= -90..0 dB) su bande logaritmiche da 20 Hz a 20 kHz
   onSpectrum(cb: (levels: Uint8Array) => void): () => void;
   setSpectrum(on: boolean): Promise<void>;
+  setNewEngine(on: boolean): Promise<void>;
   openLink(id: 'vb-cable' | 'apo'): Promise<void>;
   // analisi intelligente
   analysisApps(): Promise<string[]>;               // app che stanno suonando adesso

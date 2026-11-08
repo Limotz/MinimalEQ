@@ -92,7 +92,9 @@ namespace MinimalEQHelper
         public const int Rate = 48000;
 
         // float a 32 bit, stereo, 48 kHz: Windows converte da/verso il formato del dispositivo o dell'app
-        public static IntPtr Format()
+        public static IntPtr Format() { return Format(Rate); }
+
+        public static IntPtr Format(int Rate)
         {
             IntPtr fmt = Marshal.AllocHGlobal(18);
             var wf = new byte[18];
@@ -119,7 +121,12 @@ namespace MinimalEQHelper
         public readonly int Stages;
         public readonly float Gain;
 
-        public FilterSet(List<double[]> filters, double gainDb)
+        public FilterSet(List<double[]> filters, double gainDb) : this(filters, gainDb, Wave.Rate) { }
+
+        // nessun filtro e guadagno 0 dB: non cambia niente
+        public bool Identity { get { return Stages == 0 && Math.Abs(Gain - 1) < 1e-6; } }
+
+        public FilterSet(List<double[]> filters, double gainDb, int rate)
         {
             var list = filters.Where(f => Math.Abs(f[1]) >= 0.05).ToList();
             Stages = list.Count;
@@ -127,7 +134,8 @@ namespace MinimalEQHelper
             for (int i = 0; i < Stages; i++)
             {
                 double f0 = list[i][0], gain = list[i][1], q = Math.Max(0.1, list[i][2]);
-                double A = Math.Pow(10, gain / 40), w0 = 2 * Math.PI * f0 / Wave.Rate;
+                if (f0 >= rate * 0.49) f0 = rate * 0.49; // oltre metà della frequenza di campionamento il filtro non esiste
+                double A = Math.Pow(10, gain / 40), w0 = 2 * Math.PI * f0 / rate;
                 double alpha = Math.Sin(w0) / (2 * q), cw = Math.Cos(w0);
                 double a0 = 1 + alpha / A;
                 C[i * 5] = (1 + alpha * A) / a0;
@@ -446,11 +454,40 @@ namespace MinimalEQHelper
 
     // ---------- il motore ----------
 
+    // Voce RunOnce "ripristino audio al prossimo accesso": serve finché ci sono app spostate (motore di
+    // oggi) o l'uscita predefinita è su CABLE (motore nuovo). Si toglie quando non serve più a nessuno dei due.
+    static class LogonRestore
+    {
+        const string RunOnceKey = @"Software\Microsoft\Windows\CurrentVersion\RunOnce";
+        const string RunOnceName = "MinimalEQ - ripristino audio";
+        static bool apps, output;
+        static readonly object gate = new object();
+
+        public static void Set(bool forOutput, bool on)
+        {
+            lock (gate)
+            {
+                if (forOutput) output = on; else apps = on;
+                try
+                {
+                    using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RunOnceKey))
+                    {
+                        if (apps || output) k.SetValue(RunOnceName, "\"" + Process.GetCurrentProcess().MainModule.FileName + "\" restore");
+                        else if (k.GetValue(RunOnceName) != null) k.DeleteValue(RunOnceName, false);
+                    }
+                }
+                catch { }
+            }
+        }
+    }
+
     class Channel
     {
         public string Name;
         public HashSet<string> Apps;
         public volatile FilterSet Filters;
+        public List<double[]> Raw = new List<double[]>(); // [frequenza, guadagno, Q]: per rifare i filtri a un'altra frequenza di campionamento
+        public double GainDb;
     }
 
     class SessionInfo { public int Pid; public string Exe; public string Device; public int State; }
@@ -570,20 +607,7 @@ namespace MinimalEQHelper
         // Finché ce ne sono, una voce RunOnce fa partire "MinimalEQHelper restore" al prossimo accesso;
         // a chiusura normale (nessuna app spostata) la voce viene tolta. Windows la cancella da solo
         // quando la esegue.
-        const string RunOnceKey = @"Software\Microsoft\Windows\CurrentVersion\RunOnce";
-        const string RunOnceName = "MinimalEQ - ripristino audio";
-        static void SetLogonRestore(bool on)
-        {
-            try
-            {
-                using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RunOnceKey))
-                {
-                    if (on) k.SetValue(RunOnceName, "\"" + Process.GetCurrentProcess().MainModule.FileName + "\" restore");
-                    else if (k.GetValue(RunOnceName) != null) k.DeleteValue(RunOnceName, false);
-                }
-            }
-            catch { }
-        }
+        static void SetLogonRestore(bool on) { LogonRestore.Set(false, on); }
 
         // Un passo del ripristino all'accesso (EQ per app spento): riporta indietro le app rimaste
         // sul parcheggio appena suonano. true = non resta più niente da riportare.
@@ -624,10 +648,11 @@ namespace MinimalEQHelper
         }
 
         // {"on":true,"park":"{id}","channels":[{"name":"x","apps":["a.exe"],"gain":-3,"filters":[[f,g,q],...]}]}
-        public void Configure(string json)
+        // allowOn = false: il motore nuovo è attivo, questo resta spento (riporta solo indietro le app spostate)
+        public void Configure(string json, bool allowOn = true)
         {
             var cfg = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json);
-            bool newOn = cfg.ContainsKey("on") && cfg["on"] is bool && (bool)cfg["on"];
+            bool newOn = allowOn && cfg.ContainsKey("on") && cfg["on"] is bool && (bool)cfg["on"];
             string newPark = cfg.ContainsKey("park") ? cfg["park"] as string : null;
             var list = new List<Channel>();
             if (cfg.ContainsKey("channels") && cfg["channels"] is System.Collections.ArrayList)
@@ -639,7 +664,7 @@ namespace MinimalEQHelper
                     var filters = new List<double[]>();
                     foreach (System.Collections.ArrayList f in (System.Collections.ArrayList)d["filters"])
                         filters.Add(new[] { Convert.ToDouble(f[0]), Convert.ToDouble(f[1]), Convert.ToDouble(f[2]) });
-                    list.Add(new Channel { Name = Convert.ToString(d["name"]), Apps = apps, Filters = new FilterSet(filters, Convert.ToDouble(d["gain"])) });
+                    list.Add(new Channel { Name = Convert.ToString(d["name"]), Apps = apps, Filters = new FilterSet(filters, Convert.ToDouble(d["gain"])), Raw = filters, GainDb = Convert.ToDouble(d["gain"]) });
                 }
             lock (gate)
             {
@@ -647,7 +672,7 @@ namespace MinimalEQHelper
                 foreach (var ch in list)
                 {
                     var old = channels.FirstOrDefault(c => c.Name == ch.Name);
-                    if (old != null) { old.Apps = ch.Apps; old.Filters = ch.Filters; }
+                    if (old != null) { old.Apps = ch.Apps; old.Raw = ch.Raw; old.GainDb = ch.GainDb; old.Filters = ch.Filters; }
                 }
                 channels = list.Select(ch => channels.FirstOrDefault(c => c.Name == ch.Name) ?? ch).ToList();
                 foreach (var c in captures.Values) c.Channel = ChannelOf(c.Exe) ?? c.Channel;
