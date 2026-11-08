@@ -178,6 +178,7 @@ class HelperMonitor implements AppMonitor, PerAppEngine, SpectrumSource {
     this.sendWatch();
     if (this.engineCfg) this.write('engine\t' + this.engineCfg); // dopo un riavvio dell'helper
     if (this.spectrumOn) this.write('spectrum\ton');
+    if (this.specChannel) this.write('specchannel\t' + this.specChannel);
   }
 
   private write(line: string): void {
@@ -256,6 +257,14 @@ class HelperMonitor implements AppMonitor, PerAppEngine, SpectrumSource {
   }
 
   onData(cb: (levels: Uint8Array) => void): void { this.onSpec = cb; }
+
+  private specChannel = '';
+  setChannel(name: string | null): void {
+    const v = (name ?? '').replace(/[\t\r\n]/g, ' ');
+    if (v === this.specChannel) return;
+    this.specChannel = v;
+    this.write('specchannel\t' + v);
+  }
 
   // ---------- analisi intelligente ----------
 

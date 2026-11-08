@@ -33,6 +33,12 @@ let analysis: AnalysisSource | null = null;
 function updateSpectrum(): void {
   const on = !!engine?.s.Spectrum && !!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized();
   spectrum?.setActive(on);
+  // motore nuovo attivo: un profilo con app mostra lo spettro delle sole sue app
+  const e = engine;
+  const p = e?.selectedProfile;
+  const own = !!e && !!p && e.perAppOn && e.s.NewEngine && e.perApp.mode === 'exclusive' && !e.perApp.fallback
+    && p.Apps.length > 0 && p.Name !== e.s.DefaultProfile;
+  spectrum?.setChannel?.(own ? p!.Name : null);
 }
 let quitting = false;
 let balloonShown = false;

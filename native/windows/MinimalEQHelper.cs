@@ -332,6 +332,12 @@ namespace MinimalEQHelper
                         {
                             spectrum.SetActive(line.Substring(9) == "on");
                         }
+                        else if (line.StartsWith("specchannel\t"))
+                        {
+                            // profilo con app mostrato nella finestra: lo spettro fa vedere solo le sue app ("" = tutto)
+                            var name = line.Substring(12);
+                            SpectrumCapture.Channel = name.Length > 0 ? name : null;
+                        }
                         else if (line.StartsWith("analyze\t"))
                         {
                             try { analysis.Command(line.Substring(8)); }

@@ -26,7 +26,7 @@ export class SetupManager extends EventEmitter<{ change: []; installed: []; cabl
   private restartAfter = 0;          // ms: momento dell'ultima configurazione che richiede un riavvio
   private openSeq = 0;
   private lastDefault: string | null = null;
-  private apoDevices = new Set<string>();
+  private apoSeen = new Map<string, boolean>(); // uscite viste da quando è aperta: id -> EQ attivo
   private key = '';
   private failure: string | null = null;   // il programma di supporto non risponde
   // prima configurazione automatica: 'idle' = da fare, 'running' = in corso, 'done' = già tentata
@@ -109,9 +109,10 @@ export class SetupManager extends EventEmitter<{ change: []; installed: []; cabl
     this.failure = null;   // l'helper risponde: l'eventuale errore precedente non vale più
     const { def, skip } = this.usedOutput(s);
     // Equalizer APO appena attivato su un'uscita (dalla sua finestra): Windows lo carica dopo il riavvio
-    const nowApo = new Set(s.outputs.filter(o => o.apo).map(o => o.id));
-    if (!first && [...nowApo].some(id => !this.apoDevices.has(id))) void this.markRestart();
-    this.apoDevices = nowApo;
+    // Solo un'uscita già vista SENZA EQ che ora lo ha: un DAC ricollegato o cuffie riconnesse
+    // ricompaiono con l'EQ già attivo, e non serve riavviare.
+    if (!first && s.outputs.some(o => o.apo && this.apoSeen.get(o.id) === false)) void this.markRestart();
+    for (const o of s.outputs) this.apoSeen.set(o.id, o.apo);
     this.sys = s;
 
     // si apre la configurazione: al primo controllo se manca qualcosa, e quando passi a un'uscita senza EQ

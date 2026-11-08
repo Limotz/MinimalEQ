@@ -102,6 +102,8 @@ export interface SetupProvider {
 // Spettro: livelli 0-255 (= -96..0 dB) su 96 bande logaritmiche 20 Hz - 20 kHz, ~30 volte al secondo
 export interface SpectrumSource {
   setActive(on: boolean): void;   // acceso solo quando la finestra è visibile
+  // motore nuovo: mostra solo le app di questo profilo (canale), null = tutto l'audio
+  setChannel?(name: string | null): void;
   onData(cb: (levels: Uint8Array) => void): void;
 }
 

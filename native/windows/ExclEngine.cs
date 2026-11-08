@@ -54,6 +54,30 @@ namespace MinimalEQHelper
         public static void Join(string task) { try { int i = 0; AvSetMmThreadCharacteristics(task, ref i); } catch { } }
     }
 
+    // Registro degli eventi del motore (%APPDATA%\MinimalEQ\engine.log): scatti, app che si sganciano o
+    // si riallineano, volume, riavvii dell'uscita. Serve a capire un disturbo sapendo solo l'ora.
+    // I thread audio mettono in coda (niente file nel thread in tempo reale); scrive Tick, ogni secondo.
+    static class EngineLog
+    {
+        static readonly string FilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MinimalEQ", "engine.log");
+        static readonly System.Collections.Concurrent.ConcurrentQueue<string> queue = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        public static void Add(string msg) { if (queue.Count < 500) queue.Enqueue(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture) + "  " + msg); }
+        public static void Flush()
+        {
+            if (queue.IsEmpty) return;
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
+                var fi = new FileInfo(FilePath);
+                if (fi.Exists && fi.Length > 512 * 1024) { File.Copy(FilePath, FilePath + ".old", true); File.Delete(FilePath); } // tiene ~1 MB in tutto
+                var sb = new StringBuilder(); string m;
+                while (queue.TryDequeue(out m)) sb.Append(m).Append("\r\n");
+                File.AppendAllText(FilePath, sb.ToString());
+            }
+            catch { }
+        }
+    }
+
     // Catena di filtri con il suo stato (uno per ogni flusso che filtra)
     class Eq
     {
@@ -136,7 +160,7 @@ namespace MinimalEQHelper
                 for (int f = 0; f < frames; f++)
                 {
                     long i = idx + f - o;
-                    if (Head < 0 || i >= Head || i < Head - Size + 1) { dst[f * 2] = 0; dst[f * 2 + 1] = 0; continue; }
+                    if (Head < 0 || i < 0 || i >= Head || i < Head - Size + 1) { dst[f * 2] = 0; dst[f * 2 + 1] = 0; continue; }
                     int p = (int)(i % Size); dst[f * 2] = Buf[p * 2]; dst[f * 2 + 1] = Buf[p * 2 + 1];
                 }
             }
@@ -209,7 +233,26 @@ namespace MinimalEQHelper
         void Write(float[] tmp, int fr, int fl, long qpc)
         {
             long idx;
-            if (IndexOf == null) { lock (this) idx = Head < 0 ? 0 : Head; }
+            if (IndexOf == null)
+            {
+                // TUTTO: di seguito, ma se Windows perde un pacchetto (l'orario salta senza avvisare) si
+                // lascia il suo posto vuoto. Senza, tutto scorrerebbe indietro di 10 ms rispetto alle app,
+                // che controllano l'orario: la sottrazione sarebbe sfasata (sbalzo e distorsione).
+                long expect = LastQpc + fr * 10000000L / Rate;
+                long gap = qpc - expect;
+                lock (this) idx = Head < 0 ? 0 : Head;
+                // si perdono pacchetti interi: il buco vale un numero intero di pacchetti. All'avvio (primo
+                // mezzo secondo) Windows consegna a scatti e gli orari non dicono niente: non si conta.
+                long pkt = fr * 10000000L / Rate;
+                long lost = pkt > 0 ? (gap + pkt / 2) / pkt : 0;
+                if (Head >= Rate / 2 && lost >= 1 && gap < 10000000)
+                {
+                    long add = lost * fr;
+                    idx += add; Gaps++;
+                    EngineLog.Add("tutto: persi " + (add * 1000 / Rate) + " ms di cattura, posto lasciato vuoto");
+                }
+                LastQpc = qpc;
+            }
             else
             {
                 // si riaggancia solo con un buco vero: segnalato da Windows o orario fuori di oltre 5 ms
@@ -220,7 +263,7 @@ namespace MinimalEQHelper
                 {
                     long want = IndexOf(qpc);
                     if (want < 0) return;
-                    if (Head >= 0 && want != Head) Gaps++;
+                    if (Head >= 0 && want != Head) { Gaps++; EngineLog.Add(Exe + ": buco nella cattura, riaggancio (" + ((want - Head) * 1000 / Rate) + " ms)"); }
                     if (Head < 0 || want != Head) Trusted = false;
                     idx = want;
                 }
@@ -496,6 +539,7 @@ namespace MinimalEQHelper
                 if (shut) return "{\"on\":false}";
                 try { return TickCore(); }
                 catch (Exception ex) { en = null; return Status("audio di Windows non disponibile: " + ex.Message); }
+                finally { EngineLog.Flush(); }
             }
         }
 
@@ -553,12 +597,21 @@ namespace MinimalEQHelper
                 SaveState();
                 StopPipeline();
             }
+            else if (outId != savedDefaults[0] && real(savedDefaults[0]))
+            {
+                // l'uscita scelta è tornata (DAC ricollegato, cuffie Bluetooth riconnesse): si torna lì,
+                // come fa Windows. Il ripiego era solo temporaneo: la scelta resta savedDefaults[0].
+                StopPipeline();
+                outId = savedDefaults[0];
+                EngineLog.Add("uscita scelta di nuovo disponibile: " + names[outId]);
+            }
             else if (!real(outId))
             {
-                // uscita staccata: si passa alla prima disponibile
+                // uscita staccata: si passa alla prima disponibile, finché quella scelta non torna
                 StopPipeline();
                 outId = outs.FirstOrDefault(real);
                 if (outId == null) return Status("nessuna uscita audio a cui mandare il suono");
+                EngineLog.Add("uscita scelta scollegata: ripiego su " + names[outId]);
             }
             // tutte le app sull'uscita predefinita = CABLE
             if (def[0] != cableId) SetDefault(cableId, 0);
@@ -579,6 +632,7 @@ namespace MinimalEQHelper
                 IMMDevice dev;
                 if (en.GetDevice(outId, out dev) != 0) return Status("uscita non trovata");
                 try { StartPipeline(dev, outId); } finally { Marshal.ReleaseComObject(dev); }
+                EngineLog.Add(Failed != null ? "motore non avviato: " + Failed : "uscita avviata: " + outName + " (" + format + ")");
                 if (Failed != null) { StopAll(); return Status(null); }
             }
 
@@ -707,13 +761,16 @@ namespace MinimalEQHelper
                 {
                     // appena agganciata: si prende subito lo spostamento migliore e da qui si corregge
                     if (better) { lock (c) c.Offset = bestOff; c.LastCancel = 10 * Math.Log10(energy / Math.Max(bestRes, 1e-12)); }
+                    EngineLog.Add(c.Exe + ": allineata" + (better ? " (spostata di " + ((bestOff - keep) * 1000 / rate) + " ms)" : "") + ", annullamento " + Math.Round(c.LastCancel) + " dB");
                     c.PendingOff = long.MinValue;
                     c.Trusted = true;
                 }
                 else if (better)
                 {
-                    if (c.PendingOff == bestOff) { lock (c) c.Offset = bestOff; c.PendingOff = long.MinValue; }
-                    else c.PendingOff = bestOff;
+                    // sembra sfasata: da subito non si corregge più (suona com'è, senza il suo EQ) invece di
+                    // sottrarre sfasato; al prossimo controllo si prende lo spostamento giusto
+                    c.Trusted = false; c.PendingOff = long.MinValue;
+                    EngineLog.Add(c.Exe + ": sfasata di " + ((bestOff - keep) * 1000 / rate) + " ms (annullamento " + Math.Round(c.LastCancel) + " dB): senza EQ finché non si riallinea");
                 }
                 else c.PendingOff = long.MinValue;
             }
@@ -738,8 +795,8 @@ namespace MinimalEQHelper
             bool muteFromDac = last == null ? dacFirst : dm != lm && cm == lm;
             if (Math.Abs(cv - dv) > 0.001f)
             {
-                if (volFromDac) { cab.SetMasterVolumeLevelScalar(dv, IntPtr.Zero); cv = dv; }
-                else { dac.SetMasterVolumeLevelScalar(cv, IntPtr.Zero); dv = cv; }
+                if (volFromDac) { EngineLog.Add("volume: CABLE " + Math.Round(cv * 100) + "% -> " + Math.Round(dv * 100) + "% (dall'uscita)"); cab.SetMasterVolumeLevelScalar(dv, IntPtr.Zero); cv = dv; }
+                else { EngineLog.Add("volume: uscita " + Math.Round(dv * 100) + "% -> " + Math.Round(cv * 100) + "% (da Windows)"); dac.SetMasterVolumeLevelScalar(cv, IntPtr.Zero); dv = cv; }
             }
             if (cm != dm)
             {
@@ -815,6 +872,7 @@ namespace MinimalEQHelper
                 var outF = f.Float ? new float[frames * chs] : null;
                 int cap = frames + 16;
                 var mix = new float[cap * 2]; var x = new float[cap * 2];  // sorgente appena mescolata
+                var chMix = new float[cap * 2]; var specEq = new Eq(); string specCh = null; // spettro di un solo profilo
                 var fifo = new float[cap * 4]; int fifoLen = 0;            // sorgente pronta, non ancora suonata
                 var outb = new float[frames * 2];                           // blocco che va all'uscita
                 // Deriva tra gli orologi (CABLE/TUTTO e uscita vera): invece di saltare o ripetere un campione
@@ -859,7 +917,8 @@ namespace MinimalEQHelper
                         double ahead = head - src + fifoLen - frac;
                         if (ahead < frames || ahead > Max)
                         {
-                            if (ahead < frames) { Interlocked.Increment(ref underruns); Lead = Math.Min(LeadMax, Lead + rate * 5 / 1000); lastLead = Lead; }
+                            if (ahead < frames) { Interlocked.Increment(ref underruns); Lead = Math.Min(LeadMax, Lead + rate * 5 / 1000); lastLead = Lead; EngineLog.Add("scatto: l'audio catturato è arrivato tardi, anticipo ora " + (Lead * 1000 / rate) + " ms"); }
+                            else EngineLog.Add("riallineo l'uscita: troppo avanti (" + Math.Round(ahead * 1000.0 / rate) + " ms)");
                             calmSince = Environment.TickCount;
                             src = head - Lead; fifoLen = 0; frac = 0; avg = Lead; silent = true;
                         }
@@ -886,17 +945,34 @@ namespace MinimalEQHelper
                         {
                             master.Read(src, mix, take);
                             List<LoopCap> list; lock (gate) list = apps.Values.ToList();
+                            var wantCh = SpectrumCapture.Channel;
+                            if (wantCh != specCh) { specCh = wantCh; specEq.Reset(); }
+                            if (specCh != null) Array.Clear(chMix, 0, take * 2);
                             foreach (var c in list)
                             {
                                 FilterSet cf; var ch = c.Channel;
                                 if (ch == null || c.Head < 0 || !p.Corr.TryGetValue(ch.Name, out cf)) continue;
-                                if (cf.Identity || !c.Trusted) { c.Corr.Reset(); continue; } // togliere e rimettere lo stesso audio: niente da fare
+                                bool spec = specCh != null && ch.Name == specCh;
+                                if (cf.Identity || !c.Trusted)
+                                {
+                                    c.Corr.Reset(); // togliere e rimettere lo stesso audio: niente da fare
+                                    if (spec) { c.Read(src, x, take); for (int i = 0; i < take * 2; i++) chMix[i] += x[i]; }
+                                    continue;
+                                }
                                 c.Read(src, x, take);
                                 for (int i = 0; i < take * 2; i++) mix[i] -= x[i];   // via l'originale...
                                 c.Corr.Run(cf, x, take);
                                 for (int i = 0; i < take * 2; i++) mix[i] += x[i];   // ...dentro la versione col suo EQ
+                                if (spec) for (int i = 0; i < take * 2; i++) chMix[i] += x[i];
                             }
                             baseEq.Run(p.Base, mix, take);
+                            if (specCh != null)
+                            {
+                                // le app del profilo come le senti: correzione + profilo di base = il loro profilo
+                                specEq.Run(p.Base, chMix, take);
+                                var spc = SpectrumCapture.Current;
+                                if (spc != null) spc.Feed(chMix, take, rate);
+                            }
                             Array.Copy(mix, 0, fifo, fifoLen * 2, take * 2);
                             fifoLen += take; src += take;
                         }
@@ -916,7 +992,7 @@ namespace MinimalEQHelper
                     }
                     lastL = outb[frames * 2 - 2]; lastR = outb[frames * 2 - 1];
                     var sp = SpectrumCapture.Current;
-                    if (sp != null) sp.Feed(outb, frames, rate);
+                    if (sp != null && specCh == null) sp.Feed(outb, frames, rate);
                     // float -> formato dell'uscita; stereo sui primi due canali (mono: media)
                     for (int fr = 0; fr < frames; fr++)
                     {
@@ -942,7 +1018,7 @@ namespace MinimalEQHelper
                 }
                 cl.Stop();
             }
-            catch (Exception ex) { renderError = ex.Message; }
+            catch (Exception ex) { renderError = ex.Message; EngineLog.Add("uscita fermata: " + ex.Message + (ex is IndexOutOfRangeException || ex is NullReferenceException || ex is ArgumentException ? " | " + (ex.StackTrace ?? "").Replace(Environment.NewLine, " | ") : "")); }
             finally
             {
                 if (rc != null) Marshal.ReleaseComObject(rc);

@@ -46,7 +46,23 @@ Volume e ritardo (8/11/2026):
   tranquilli; uno scatto si sfuma (a zero e di nuovo su) invece di tagliare. Thread audio nel servizio
   multimedia di Windows (MMCSS). Risultato: ~37 ms (prima ~46), nessuno scatto sentito nelle prove.
 
-Da fare: 5.1/7.1 vero, spettro per singola app (fase 4),
+Spettro per profilo (8/11/2026): con il motore nuovo, aprendo un profilo con app lo spettro mostra
+solo le sue app, come le senti (correzione + profilo di base = il loro profilo). Il motore prepara
+questa copia solo per il profilo aperto nella finestra (comando `specchannel` all'helper). Prova:
+Edge in pausa e Spotify che suona = spettro di Edge a zero, quello di Spotify pieno.
+
+Registro e pacchetti persi (8/11/2026):
+
+- registro degli eventi del motore in `%APPDATA%MinimalEQengine.log` (scatti, app sganciate o
+  riallineate, sfasamenti, volume, avvio/arresto dell'uscita), scritto una volta al secondo fuori dal
+  thread audio, ~1 MB al massimo;
+- Windows ogni tanto perde un pacchetto da 10 ms della cattura TUTTO senza segnalarlo: le app restavano
+  sfasate di 10 ms per 1–2 s (sbalzo e distorsione). Ora TUTTO controlla gli orari e lascia vuoto il posto
+  del pacchetto perso (solo pacchetti interi, non nel primo mezzo secondo, quando gli orari sono irregolari);
+- un'app che risulta sfasata smette subito di essere corretta (suona com'è, senza il suo EQ) finché il
+  controllo successivo non la riallinea.
+
+Da fare: 5.1/7.1 vero,
 prove con OBS, giochi, Bluetooth e sospensione (fase 5).
 
 ## Il problema

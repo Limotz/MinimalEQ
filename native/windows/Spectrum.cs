@@ -23,6 +23,8 @@ namespace MinimalEQHelper
         // Motore nuovo (esclusiva): l'uscita predefinita è CABLE, che non ha l'EQ. Il motore passa qui il
         // suono finale (quello che senti davvero) e lo spettro usa quello invece della cattura.
         public static volatile SpectrumCapture Current;
+        // Profilo (canale del motore nuovo) di cui mostrare solo le app; null = tutto quello che senti
+        public static volatile string Channel;
         int feedTick = int.MinValue / 2, feedRate = 48000;
         bool Fed { get { return active && Environment.TickCount - feedTick < 300; } }
 
