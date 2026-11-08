@@ -334,6 +334,8 @@ namespace MinimalEQHelper
             if (p[0] == "start" && p.Length >= 2)
             {
                 string app = p[1].ToLowerInvariant();
+                // le app di chiamata non si ascoltano: catturarne l'audio blocca il loro microfono
+                if (ChannelEngine.CallApps.Contains(app)) { emit("A\t{\"state\":\"error\",\"msg\":\"le app di chiamata non si possono analizzare\"}"); return; }
                 int pid = pidOf(app);
                 if (pid == 0) emit("A\t{\"state\":\"error\",\"msg\":\"l'app ha smesso di suonare: falla ripartire e riprova\"}");
                 else Start(pid, app);

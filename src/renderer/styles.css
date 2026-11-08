@@ -1,4 +1,16 @@
 /* MinimalEQ: stessi colori della versione 1.x (Scuro, Chiaro, OLED) e colore delle onde a scelta */
+
+/* Quicksand (Google Fonts, licenza SIL OFL 1.1: fonts/OFL.txt), incluso nell'app: niente internet */
+@font-face {
+  font-family: "Quicksand"; font-style: normal; font-display: block; font-weight: 300 700;
+  src: url(fonts/quicksand-latin-ext-wght-normal.woff2) format("woff2-variations");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Quicksand"; font-style: normal; font-display: block; font-weight: 300 700;
+  src: url(fonts/quicksand-latin-wght-normal.woff2) format("woff2-variations");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
 :root, [data-theme="dark"] {
   --bg: #121214; --side: #18181b; --card: #202025; --hover: #2e2e36; --line: #2c2c33;
   --text: #ededf0; --sub: #8b8b95; --ok: #3ddc84; --accent: #ff6a3d; --knob: #ffffff;
@@ -47,7 +59,7 @@ html, body { height: 100%; margin: 0; }
 body {
   display: flex; flex-direction: column; overflow: hidden;
   background: var(--bg); color: var(--text);
-  font: 13px/1.35 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Ubuntu", "Cantarell", sans-serif;
+  font: 500 13px/1.35 "Quicksand", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Ubuntu", "Cantarell", sans-serif;
   user-select: none; -webkit-font-smoothing: antialiased;
 }
 button, input { font: inherit; color: inherit; }
@@ -101,7 +113,8 @@ button { cursor: pointer; }
 .name-box:hover { border-bottom-color: var(--line); }
 .name-box:focus { outline: none; border-bottom-color: var(--wave); }
 .name-box:read-only, .name-box:read-only:hover, .name-box:read-only:focus { border-bottom-color: transparent; cursor: default; }
-.toggles { display: flex; gap: 18px; flex: none; }
+.toggles { display: flex; align-items: center; gap: 18px; flex: none; }
+.toggle.power #powerLabel { min-width: 26px; }
 
 /* salva / annulla modifiche */
 .edit-actions { display: flex; align-items: center; gap: 6px; flex: none; margin-right: 10px; }
@@ -168,8 +181,13 @@ button { cursor: pointer; }
 .btn:active { background: var(--line); }
 #addApp { width: 150px; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; min-height: 44px; max-height: 76px; overflow-y: auto; align-content: flex-start; }
+.chips-note { flex-basis: 100%; margin: 0; color: var(--sub); font-size: 12px; padding: 0 2px; }
 .chips .empty { color: var(--sub); font-size: 12px; padding: 6px 2px 0; }
-.chip { height: 30px; padding: 0 14px; border: 0; border-radius: 8px; background: var(--card); display: inline-flex; align-items: center; gap: 10px; }
+.chip { height: 32px; padding: 0 12px 0 7px; border: 0; border-radius: 8px; background: var(--card); display: inline-flex; align-items: center; gap: 8px; max-width: 260px; }
+.chip-icon { width: 20px; height: 20px; flex: none; border-radius: 5px; display: grid; place-items: center; overflow: hidden; }
+.chip-icon img { width: 18px; height: 18px; image-rendering: -webkit-optimize-contrast; }
+.chip-icon.letter { background: var(--hover); color: var(--sub); font-size: 11px; font-weight: 700; }
+.chip-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chip:hover { background: var(--hover); }
 .chip .x { color: var(--sub); font-size: 11px; }
 .chip:hover .x { color: var(--text); }
@@ -216,8 +234,9 @@ button { cursor: pointer; }
 .row input.rename:focus { outline: 1px solid var(--wave); }
 .add-row { width: 100%; height: 34px; border: 0; border-radius: 6px; background: transparent; text-align: left; padding: 0 14px; }
 .add-row:hover { background: var(--hover); }
-.smart-row { display: flex; align-items: center; gap: 10px; }
-.smart-row .spark { color: var(--wave); width: 10px; text-align: center; }
+/* Analisi intelligente: stessa forma di salva/annulla, nel colore delle onde per farla notare */
+.icon-btn.smart { color: var(--wave); background: color-mix(in srgb, var(--wave) 16%, var(--card)); margin-right: 2px; }
+.icon-btn.smart:hover { background: color-mix(in srgb, var(--wave) 28%, var(--card)); }
 
 .opt { height: 34px; display: flex; align-items: center; padding: 0 12px 0 14px; border-radius: 6px; cursor: pointer; position: relative; border: 0; background: transparent; width: 100%; text-align: left; }
 .opt:hover { background: var(--hover); }

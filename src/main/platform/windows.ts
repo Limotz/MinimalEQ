@@ -186,6 +186,8 @@ class HelperMonitor implements AppMonitor, PerAppEngine, SpectrumSource {
       error: typeof e.error === 'string' ? e.error : null,
       apps: arr(e.apps).filter(a => typeof a.app === 'string')
         .map(a => ({ app: a.app as string, channel: String(a.channel ?? ''), level: typeof a.level === 'number' ? a.level : -120 })),
+      skipped: arr(e.skipped).filter(a => typeof a.app === 'string' && (a.why === 'call' || a.why === 'mic' || a.why === 'split'))
+        .map(a => ({ app: a.app as string, why: a.why as 'call' | 'mic' | 'split' })),
     };
   }
 

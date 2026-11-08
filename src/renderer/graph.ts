@@ -194,7 +194,7 @@ export class EqGraph {
     const g = this.ctx, c = this.colors, r = this.plot;
     if (!c.card) return;
     g.clearRect(0, 0, this.w, this.h);
-    g.font = '11px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif';
+    g.font = '500 11px Quicksand, "Segoe UI", system-ui, sans-serif';
     g.lineWidth = 1;
 
     // griglia
@@ -247,10 +247,10 @@ export class EqGraph {
       g.beginPath(); g.arc(x, y, rad, 0, Math.PI * 2);
       g.fillStyle = hot ? c.wave : c.text; g.fill();
       g.lineWidth = 2; g.strokeStyle = c.card; g.stroke();
-      g.font = '11px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif';
+      g.font = '500 11px Quicksand, "Segoe UI", system-ui, sans-serif';
       g.fillStyle = c.sub;
       g.fillText(fmtFreq(b.Freq), x, r.t + r.h + 8);
-      g.font = '600 11.5px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif';
+      g.font = '600 11.5px Quicksand, "Segoe UI", system-ui, sans-serif';
       g.fillStyle = Math.abs(b.Gain) < 0.05 ? c.sub : c.text;
       g.fillText(fmtGain(b.Gain), x, r.t + r.h + 24);
     });
@@ -261,7 +261,7 @@ export class EqGraph {
       const b = this.bands[idx];
       const q = b.Q.toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       const txt = `${fmtFreq(b.Freq)} Hz   ${fmtGain(b.Gain)} dB   Q ${q}`;
-      g.font = '600 11.5px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif';
+      g.font = '600 11.5px Quicksand, "Segoe UI", system-ui, sans-serif';
       const x = this.x(b.Freq), y = this.y(this.dotDb(idx));
       const bw =Math.ceil(g.measureText(txt).width) + 18, bh = 24;
       const bx = Math.max(2, Math.min(this.w - bw - 2, x - bw / 2));

@@ -50,7 +50,12 @@ export interface EngineStatus {
   latencyMs: number | null;
   error: string | null;
   apps: Array<{ app: string; channel: string; level: number }>;
+  // app collegate che l'EQ per app lascia stare: 'call' = app di chiamate, 'mic' = usa il microfono,
+  // 'split' = suona anche fuori dal parcheggio (si sentirebbe doppia)
+  skipped: Array<{ app: string; why: SkipReason }>;
 }
+
+export type SkipReason = 'call' | 'mic' | 'split';
 
 export interface PerAppEngine {
   configure(cfg: EngineConfig): void;

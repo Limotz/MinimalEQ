@@ -2,7 +2,7 @@
 // e lo applica all'audio tramite il backend del sistema operativo. Nessuna dipendenza da finestre.
 import { EventEmitter } from 'node:events';
 import {
-  cloneProfile, findProfile, flatProfile, uniqueName,
+  CALL_APPS, cloneProfile, findProfile, flatProfile, uniqueName,
   type Profile, type Settings,
 } from '../shared/model';
 import type { BackendStatus, EditPatch, PerAppState } from '../shared/api';
@@ -55,6 +55,7 @@ export class Engine extends EventEmitter<{ change: []; applyError: [string] }> {
       latencyMs: st?.latencyMs ?? null,
       error: st?.error ?? null,
       apps: (st?.apps ?? []).map(a => ({ app: a.app, channel: a.channel })),
+      skipped: st?.skipped ?? [],
     };
   }
 
@@ -64,7 +65,7 @@ export class Engine extends EventEmitter<{ change: []; applyError: [string] }> {
     const key = JSON.stringify(this.perApp);
     if (key !== this.engineKey) { this.engineKey = key; this.changed(); }
     // l'uscita di parcheggio la sceglie MinimalEQ: VB-CABLE quando c'è (l'utente non deve pensarci)
-    if (this.s.PerApp) {
+    if (this.perAppOn) {
       const cable = st.devices.find(d => !d.default && /cable input/i.test(d.name));
       if (cable && cable.id !== this.s.ParkDevice) { this.s.ParkDevice = cable.id; this.save(); this.pushEngine(); }
     }
@@ -75,7 +76,7 @@ export class Engine extends EventEmitter<{ change: []; applyError: [string] }> {
   // il suo EQ più l'inverso di quello di APO (un filtro peaking con guadagno opposto lo annulla esattamente).
   private engineConfig(): EngineConfig {
     const s = this.s;
-    const on = s.PerApp && !!this.platform.perApp;
+    const on = this.perAppOn;
     if (!on) return { on: false, park: s.ParkDevice, channels: [] };
     const base = s.Bypass ? null : findProfile(s, this.active) ?? null;
     const channels = s.Profiles
@@ -137,11 +138,14 @@ export class Engine extends EventEmitter<{ change: []; applyError: [string] }> {
     this.platform.monitor.watch(this.s.Profiles.flatMap(p => p.Apps));
   }
 
+  // EQ per app davvero in uso: l'impostazione può restare accesa da una Pro anche nella Lite
+  get perAppOn(): boolean { return this.s.PerApp && !!this.platform.perApp; }
+
   get selectedProfile(): Profile { return findProfile(this.s, this.selected) ?? this.s.Profiles[0]; }
 
   get statusText(): string {
-    if (this.s.Bypass) return 'Bypass attivo: EQ disattivato';
-    if (this.s.PerApp) {
+    if (this.s.Bypass) return 'EQ spento: audio originale';
+    if (this.perAppOn) {
       const st = this.perApp;
       if (st.error) return `EQ per app: ${st.error}`;
       const apps = st.apps.map(a => `${a.channel} ← ${a.app}`);
@@ -379,9 +383,9 @@ export class Engine extends EventEmitter<{ change: []; applyError: [string] }> {
     this.changed();
   }
 
-  // app che stanno suonando adesso (per l'analisi intelligente), MinimalEQ escluso
+  // app che stanno suonando adesso (per l'analisi intelligente): esclusi MinimalEQ e le app di chiamata
   get playingApps(): string[] {
-    return [...this.snap.playing].filter(a => !/^(minimaleq|minimaleqhelper|electron)\.exe$/.test(a)).sort();
+    return [...this.snap.playing].filter(a => !/^(minimaleq|minimaleqhelper|electron)\.exe$/.test(a) && !CALL_APPS.has(a)).sort();
   }
 
   // Profilo proposto dall'analisi: nuovo, già salvato, collegato all'app ascoltata e mostrato nell'editor

@@ -7,13 +7,16 @@ import { cp, mkdir, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 
 const prod = process.argv.includes('--prod');
+// edizione: --lite = solo le funzioni di base; senza niente (o --pro) = tutto
+const edition = process.argv.includes('--lite') ? 'lite' : 'pro';
+console.log(`MinimalEQ ${edition === 'pro' ? 'Pro' : 'Lite'}`);
 const common = {
   bundle: true,
   minify: prod,
   sourcemap: prod ? false : 'linked',
   legalComments: 'none',
   logLevel: 'info',
-  define: { 'process.env.NODE_ENV': JSON.stringify(prod ? 'production' : 'development') },
+  define: { 'process.env.NODE_ENV': JSON.stringify(prod ? 'production' : 'development'), __EDITION__: JSON.stringify(edition) },
 };
 
 // Helper nativo di Windows: senza di lui niente cambio automatico, EQ per app, spettro, analisi
@@ -41,6 +44,8 @@ await Promise.all([
   build({ ...common, entryPoints: ['src/preload/preload.ts'], outfile: 'dist/preload/preload.js', platform: 'node', format: 'cjs', target: 'node22', external: ['electron'] }),
   // Interfaccia: codice da browser, nessun accesso a Node
   build({ ...common, entryPoints: ['src/renderer/app.ts'], outfile: 'dist/renderer/app.js', platform: 'browser', format: 'esm', target: 'chrome130' }),
-  build({ ...common, entryPoints: ['src/renderer/styles.css'], outfile: 'dist/renderer/styles.css', loader: { '.css': 'css' } }),
+  // i font restano file a parte (fonts/*.woff2), copiati qui sotto: il CSS li indica per nome
+  build({ ...common, entryPoints: ['src/renderer/styles.css'], outfile: 'dist/renderer/styles.css', loader: { '.css': 'css' }, external: ['fonts/*'] }),
 ]);
 await cp('src/renderer/index.html', 'dist/renderer/index.html');
+await cp('src/renderer/fonts', 'dist/renderer/fonts', { recursive: true, filter: f => !f.endsWith('.txt') || f.endsWith('OFL.txt') });

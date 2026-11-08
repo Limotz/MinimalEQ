@@ -3,6 +3,7 @@ import { app, BrowserWindow, Menu, nativeImage, Tray, type NativeImage } from 'e
 import path from 'node:path';
 import { themeOf, waveOf } from '../shared/model';
 import { CH, type AppState } from '../shared/api';
+import { EDITION, EDITION_NAME } from '../shared/edition';
 import { hardenContents, hardenSession, registerScheme, serveRenderer, START_URL } from './security';
 import { Store } from './store';
 import { Engine } from './engine';
@@ -53,7 +54,8 @@ function state(): AppState {
   return {
     version: app.getVersion(),
     platform: process.platform === 'win32' || process.platform === 'linux' || process.platform === 'darwin' ? process.platform : 'other',
-    settings: e.s,
+    // nella Lite l'EQ per app risulta spento (l'impostazione salvata resta per un ritorno alla Pro)
+    settings: e.perAppOn === e.s.PerApp ? e.s : { ...e.s, PerApp: false },
     selected: e.selectedProfile.Name,
     active: e.active,
     statusText: e.statusText,
@@ -64,6 +66,8 @@ function state(): AppState {
     setup: setup!.state,
     dirty: e.dirty,
     analysis: !!analysis,
+    spectrum: !!spectrum,
+    edition: EDITION,
   };
 }
 let platformHint = '';
@@ -92,7 +96,7 @@ async function start(): Promise<void> {
   engine.on('change', () => {
     updateSpectrum();
     updateTray();
-    // piÃ¹ cambi ravvicinati = un solo aggiornamento dell'interfaccia
+    // più cambi ravvicinati = un solo aggiornamento dell'interfaccia
     if (pushTimer) return;
     pushTimer = setTimeout(() => {
       pushTimer = null;
@@ -136,9 +140,9 @@ function createWindow(): void {
     height: 756,
     minWidth: 900,
     minHeight: 700,
-    show: false, // si mostra quando la pagina Ã¨ pronta: niente lampo bianco
+    show: false, // si mostra quando la pagina è pronta: niente lampo bianco
     backgroundColor: BG[theme],
-    title: 'MinimalEQ',
+    title: `MinimalEQ ${EDITION_NAME}`,
     icon: windowImage(),
     autoHideMenuBar: true,
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
@@ -231,7 +235,7 @@ function createTray(): void {
 function updateTray(): void {
   if (!tray || !engine) return;
   const e = engine;
-  const tip = `MinimalEQ â€” ${e.s.Bypass ? 'bypass' : e.active}`;
+  const tip = `MinimalEQ ${EDITION_NAME} — ${e.s.Bypass ? 'EQ spento' : e.active}`;
   tray.setToolTip(tip.length > 63 ? tip.slice(0, 63) : tip);
   tray.setImage(trayImage());
   tray.setContextMenu(Menu.buildFromTemplate([
@@ -245,7 +249,7 @@ function updateTray(): void {
     })),
     { type: 'separator' },
     { label: 'Cambio automatico', type: 'checkbox', checked: e.s.AutoSwitch, click: () => e.setAutoSwitch(!e.s.AutoSwitch) },
-    { label: 'Bypass', type: 'checkbox', checked: e.s.Bypass, click: () => e.setBypass(!e.s.Bypass) },
+    { label: 'EQ acceso', type: 'checkbox', checked: !e.s.Bypass, click: () => e.setBypass(!e.s.Bypass) },
     { type: 'separator' },
     { label: 'Esci', click: () => quit() },
   ]));

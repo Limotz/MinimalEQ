@@ -113,6 +113,7 @@ export interface PerAppState {
   latencyMs: number | null;
   error: string | null;
   apps: Array<{ app: string; channel: string }>; // app che passano dal motore adesso
+  skipped: Array<{ app: string; why: 'call' | 'mic' | 'split' }>; // collegate ma lasciate sull'audio normale
 }
 
 export type BackendKind = 'ready' | 'needs-link' | 'missing' | 'unsupported' | 'error';
@@ -138,6 +139,8 @@ export interface AppState {
   setup: SetupState;
   dirty: string[];      // profili con modifiche non ancora salvate
   analysis: boolean;    // analisi intelligente disponibile
+  spectrum: boolean;    // spettro dal vivo disponibile
+  edition: 'pro' | 'lite';
 }
 
 export interface EditPatch {

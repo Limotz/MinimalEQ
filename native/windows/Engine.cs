@@ -418,8 +418,18 @@ namespace MinimalEQHelper
         }
 
         // deviceId = id del dispositivo; null = torna all'uscita predefinita. Funziona solo se l'app ha già l'audio aperto.
+        // SOLO USCITE: il flusso è sempre eRender (0); microfoni e ingressi delle app non si toccano mai.
+        const int ERender = 0;
+        // Tutti e tre i ruoli dell'uscita: normale (0), multimedia (1) e comunicazioni (2). Discord, Teams
+        // e simili usano "comunicazioni" per la voce: spostandone solo una parte l'app restava divisa tra
+        // due uscite e Discord, riaprendo l'audio, perdeva anche il microfono.
+        static readonly int[] Roles = { 0, 1, 2 };
+
         public static bool Set(int pid, string deviceId)
         {
+            // un id di ingresso ({0.0.1.…}) qui non deve mai arrivare
+            if (deviceId != null && !deviceId.StartsWith("{0.0.0.", StringComparison.Ordinal))
+                throw new ArgumentException("solo uscite audio");
             Init();
             IntPtr h = IntPtr.Zero;
             if (deviceId != null)
@@ -427,9 +437,10 @@ namespace MinimalEQHelper
                 string full = @"\\?\SWD#MMDEVAPI#" + deviceId + "#{e6327cad-dcec-4949-ae8a-991e976a79d2}";
                 WindowsCreateString(full, full.Length, out h);
             }
-            int a = set(factory, pid, 0, 0, h), b = set(factory, pid, 0, 1, h);
+            bool ok = true;
+            foreach (int role in Roles) ok &= set(factory, pid, ERender, role, h) == 0;
             if (h != IntPtr.Zero) WindowsDeleteString(h);
-            return a == 0 && b == 0;
+            return ok;
         }
     }
 
@@ -454,6 +465,47 @@ namespace MinimalEQHelper
         // resta sul parcheggio anche dopo. Restano qui (anche su disco) finché un processo vivo
         // di quell'app non viene riportato sull'uscita normale.
         readonly HashSet<string> pending = new HashSet<string>();
+
+        // ---- app da non toccare mai con l'EQ per app ----
+        // App di chiamata: la loro voce non segue lo spostamento su CABLE (Discord apre l'uscita da solo)
+        // e catturarne l'audio blocca il loro microfono. Restano sull'audio normale, con il profilo di base.
+        // stesso elenco di CALL_APPS in src/shared/model.ts
+        internal static readonly HashSet<string> CallApps = new HashSet<string> {
+            "discord.exe", "discordptb.exe", "discordcanary.exe", "teams.exe", "ms-teams.exe", "zoom.exe",
+            "skype.exe", "slack.exe", "whatsapp.exe", "telegram.exe", "signal.exe", "webex.exe", "ciscocollabhost.exe",
+            "mumble.exe", "teamspeak.exe", "ts3client_win64.exe", "element.exe",
+        };
+        // qualsiasi altra app mentre usa il microfono (es. una chiamata nel browser) + 15 s di margine
+        readonly Dictionary<string, DateTime> micUntil = new Dictionary<string, DateTime>();
+        // app che suonano in parte fuori dal parcheggio: spostarle raddoppierebbe l'audio
+        readonly Dictionary<string, int> splitTicks = new Dictionary<string, int>();
+        readonly HashSet<string> unmovable = new HashSet<string>();
+        readonly Dictionary<string, string> skipped = new Dictionary<string, string>(); // exe -> motivo (per l'interfaccia)
+
+        string WhyNot(string exe)
+        {
+            if (CallApps.Contains(exe)) return "call";
+            DateTime t;
+            if (micUntil.TryGetValue(exe, out t) && t > DateTime.UtcNow) return "mic";
+            if (unmovable.Contains(exe)) return "split";
+            return null;
+        }
+
+        // profilo dell'app per l'EQ per app; null = l'app non si sposta (nessun profilo o da non toccare)
+        Channel ChanOf(List<Channel> chans, string exe)
+        {
+            return WhyNot(exe) != null ? null : chans.FirstOrDefault(c => c.Apps.Contains(exe));
+        }
+
+        // chi usa il microfono adesso (solo lettura)
+        void ScanMic()
+        {
+            List<string> ids; string def;
+            List<SessionInfo> mics;
+            try { mics = Sessions(out ids, out def, 1); } catch { return; }
+            var until = DateTime.UtcNow.AddSeconds(15);
+            foreach (var m in mics) if (m.State == 1) micUntil[m.Exe] = until;
+        }
         readonly Dictionary<int, AppCapture> captures = new Dictionary<int, AppCapture>();
         readonly object gate = new object();
         readonly Dictionary<string, string> names = new Dictionary<string, string>();
@@ -562,7 +614,7 @@ namespace MinimalEQHelper
             foreach (var s in sessions)
             {
                 if (s.Device != parkId || !pending.Contains(s.Exe)) continue;
-                if (active && chans.Any(c => c.Apps.Contains(s.Exe))) continue; // ha ancora un profilo: resta
+                if (active && ChanOf(chans, s.Exe) != null) continue; // ha ancora un profilo: resta
                 bool ok = false;
                 try { ok = AppRouting.Set(s.Pid, null); } catch { }
                 if (ok) { done.Add(s.Exe); routed.Remove(s.Pid); } else stuck.Add(s.Exe);
@@ -608,16 +660,17 @@ namespace MinimalEQHelper
 
         List<AppCapture> Sources() { lock (gate) return captures.Values.ToList(); }
 
-        List<SessionInfo> Sessions(out List<string> deviceIds, out string defaultId)
+        // flow 0 = uscite; flow 1 = ingressi, letti SOLO per sapere quali app usano il microfono (mai modificati)
+        List<SessionInfo> Sessions(out List<string> deviceIds, out string defaultId, int flow = 0)
         {
             var list = new List<SessionInfo>();
             deviceIds = new List<string>();
             defaultId = null;
             if (en == null) en = (IMMDeviceEnumerator)new MMDeviceEnumeratorCom();
             IMMDevice def;
-            if (en.GetDefaultAudioEndpoint(0, 0, out def) == 0) { def.GetId(out defaultId); Marshal.ReleaseComObject(def); }
+            if (en.GetDefaultAudioEndpoint(flow, 0, out def) == 0) { def.GetId(out defaultId); Marshal.ReleaseComObject(def); }
             IMMDeviceCollection devs;
-            if (en.EnumAudioEndpoints(0, 1, out devs) != 0) return list;
+            if (en.EnumAudioEndpoints(flow, 1, out devs) != 0) return list;
             int n; devs.GetCount(out n);
             for (int i = 0; i < n; i++)
             {
@@ -691,6 +744,7 @@ namespace MinimalEQHelper
 
             if (!active)
             {
+                skipped.Clear();
                 StopAll();
                 ReturnLeftovers(sessions, parkId ?? savedPark, chans, false);
                 SaveRouted();
@@ -705,10 +759,24 @@ namespace MinimalEQHelper
                 renderer.Start();
             }
 
+            ScanMic();
+            // app che suonano sia sul parcheggio sia altrove per 3 secondi di fila: non si spostano più
+            foreach (var exe in chans.SelectMany(c => c.Apps).Distinct())
+            {
+                bool onPark = sessions.Any(x => x.Exe == exe && x.Device == parkId);
+                bool elsewhere = sessions.Any(x => x.Exe == exe && x.Device != parkId && x.State == 1);
+                int n; splitTicks.TryGetValue(exe, out n);
+                n = onPark && elsewhere ? n + 1 : 0;
+                splitTicks[exe] = n;
+                if (n >= 3) unmovable.Add(exe);
+            }
+            skipped.Clear();
+            foreach (var exe in chans.SelectMany(c => c.Apps).Distinct()) { var why = WhyNot(exe); if (why != null) skipped[exe] = why; }
+
             // 1) le app con un profilo che suonano altrove vanno sul parcheggio
             foreach (var s in sessions)
             {
-                var ch = chans.FirstOrDefault(c => c.Apps.Contains(s.Exe));
+                var ch = ChanOf(chans, s.Exe);
                 if (ch == null) continue;
                 // già sul parcheggio (es. app riaperta: Windows ricorda la scelta per l'exe): va comunque
                 // segnata, altrimenti quando perde il profilo nessuno la riporta indietro
@@ -723,7 +791,7 @@ namespace MinimalEQHelper
             {
                 string exe = routed[pid];
                 bool alive = sessions.Any(s => s.Pid == pid);
-                if (chans.Any(c => c.Apps.Contains(exe)) && alive) continue;
+                if (ChanOf(chans, exe) != null && alive) continue;
                 routed.Remove(pid);
             }
             ReturnLeftovers(sessions, parkId, chans, true);
@@ -733,7 +801,7 @@ namespace MinimalEQHelper
             foreach (var s in sessions)
             {
                 if (s.Device != parkId) continue;
-                var ch = chans.FirstOrDefault(c => c.Apps.Contains(s.Exe));
+                var ch = ChanOf(chans, s.Exe);
                 if (ch == null) continue;
                 want.Add(s.Pid);
                 lock (gate)
@@ -837,7 +905,15 @@ namespace MinimalEQHelper
             sb.Append(",\"underruns\":").Append(Ring.Underruns);
             sb.Append(",\"parts\":").Append(Program.Json(renderer != null ? renderer.Parts : ""));
             sb.Append(",\"error\":").Append(err == null ? "null" : Program.Json(err));
-            sb.Append(",\"apps\":[");
+            sb.Append(",\"skipped\":[");
+            bool firstSkip = true;
+            foreach (var kv in skipped)
+            {
+                if (!firstSkip) sb.Append(',');
+                firstSkip = false;
+                sb.Append("{\"app\":").Append(Program.Json(kv.Key)).Append(",\"why\":").Append(Program.Json(kv.Value)).Append('}');
+            }
+            sb.Append("],\"apps\":[");
             bool first = true;
             lock (gate)
                 foreach (var c in captures.Values)

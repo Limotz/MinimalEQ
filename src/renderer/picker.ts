@@ -22,7 +22,8 @@ export class AppPicker {
   private rows: HTMLElement[] = [];
   private cursor = -1;
 
-  constructor(private readonly meq: MeqApi, private readonly state: () => AppState) {
+  // onCatalog: il catalogo letto serve anche a mostrare nome e icona delle app già collegate
+  constructor(private readonly meq: MeqApi, private readonly state: () => AppState, private readonly onCatalog: (c: AppCatalog) => void = () => {}) {
     $('pickClose').addEventListener('click', () => this.close());
     $('picker').addEventListener('pointerdown', e => { if (e.target === $('picker')) this.close(); });
     $('pickFile').addEventListener('click', () => {
@@ -60,6 +61,7 @@ export class AppPicker {
     try {
       const c = await this.meq.appCatalog();
       this.catalog = c;
+      if (c.supported) this.onCatalog(c);
     } catch {
       this.catalog = { supported: true, apps: [], error: 'Lettura delle app non riuscita.' };
     } finally {

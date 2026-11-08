@@ -5,6 +5,7 @@ import { effectivePreamp, fmtGain } from '../shared/dsp';
 import { EqGraph } from './graph';
 import { AnalysisDialog } from './analysis';
 import { AppPicker } from './picker';
+import { AppInfo } from './appinfo';
 import { MessageDialogs } from './dialog';
 
 declare global { interface Window { meq: MeqApi } }
@@ -40,12 +41,17 @@ const graph = new EqGraph($<HTMLCanvasElement>('graph'), {
   changed(bands, final) {
     sel.Bands = bands;
     updatePreamp();
+    updateReset();
     void meq.edit(sel.Name, { bands }, final);
     if (final && pendingState) { const s = pendingState; pendingState = null; render(s); }
   },
 });
+// il grafico scrive con Quicksand: appena il font è caricato si ridisegna (prima userebbe quello di sistema)
+void Promise.all([document.fonts.load('500 11px Quicksand'), document.fonts.load('600 11.5px Quicksand')]).then(() => graph.draw(), () => {});
 const analysis = new AnalysisDialog(meq, () => st);
-const picker = new AppPicker(meq, () => st);
+// nome e icona delle app collegate (tutti i profili): si ridisegnano i chip quando arrivano
+const appInfo = new AppInfo(meq, () => st ? st.settings.Profiles.flatMap(p => p.Apps) : [], () => { if (st) renderChips(); });
+const picker = new AppPicker(meq, () => st, c => appInfo.absorb(c));
 const dialogs = new MessageDialogs(meq);
 
 function openAnalysis(): void {
@@ -79,7 +85,7 @@ function render(s: AppState): void {
   const prevSelected = st?.selected;
   st = s;
   document.body.classList.toggle('platform-' + s.platform, true);
-  $('title').textContent = `MinimalEQ ${s.version.replace(/\.0$/, '')}`;
+  $('title').textContent = `MinimalEQ ${s.edition === 'pro' ? 'Pro' : 'Lite'} ${s.version.replace(/\.0$/, '')}`;
   const p = s.settings.Profiles.find(x => x.Name === s.selected) ?? s.settings.Profiles[0];
   sel = structuredClone(p);
   applyLook();
@@ -100,7 +106,9 @@ function render(s: AppState): void {
   tAuto.parentElement!.title = s.settings.PerApp
     ? 'Con "EQ per app" attivo ogni app usa già il suo profilo'
     : 'Attiva da solo il profilo dell\'app collegata che usi (es. Spotify) e lo tiene finché resta aperta';
-  $<HTMLInputElement>('tBypass').checked = s.settings.Bypass;
+  // interruttore ON/OFF dell'EQ (dentro è sempre il "bypass", al contrario)
+  $<HTMLInputElement>('tPower').checked = !s.settings.Bypass;
+  $('powerLabel').textContent = s.settings.Bypass ? 'OFF' : 'ON';
   $<HTMLInputElement>('tPerApp').checked = s.settings.PerApp;
   $('perAppToggle').hidden = !s.perApp.supported;
   $('status').textContent = s.statusText;
@@ -108,9 +116,11 @@ function render(s: AppState): void {
   $('unsaved').hidden = !dirty;
   $<HTMLButtonElement>('saveBtn').disabled = !dirty;
   $<HTMLButtonElement>('revertBtn').disabled = !dirty;
+  updateReset();
+  $('smartBtn').hidden = !s.analysis; // solo Pro
   if (!s.settings.Spectrum) graph.clearSpectrum();
   const specBtn = $<HTMLButtonElement>('specBtn');
-  specBtn.hidden = s.platform !== 'win32';
+  specBtn.hidden = !s.spectrum;
   specBtn.setAttribute('aria-pressed', String(s.settings.Spectrum));
   specBtn.title = s.settings.Spectrum ? 'Spettro audio dal vivo: acceso (clic per spegnere)' : 'Spettro audio dal vivo: spento (clic per accendere)';
   graph.setBands(sel.Bands);
@@ -138,6 +148,11 @@ function updatePreamp(force = false): void {
 
 const fmtNum = (v: number) => v.toLocaleString('it-IT', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
+// Reset spento quando le bande sono già tutte a 0 (come annulla e salva quando non servono)
+function updateReset(): void {
+  $<HTMLButtonElement>('resetBtn').disabled = sel.Bands.every(b => b.Gain === 0 && b.Q === DEFAULT_Q);
+}
+
 function renderChips(): void {
   const box = $('chips');
   box.replaceChildren();
@@ -148,12 +163,40 @@ function renderChips(): void {
     return;
   }
   for (const app of sel.Apps) {
+    const look = appInfo.look(app);
     const b = el('button', 'chip');
-    b.title = `Clic per scollegare ${app}`;
-    b.append(el('span', '', app), el('span', 'x', '✕'));
+    b.title = `${look.name} (${app}) · clic per scollegare`;
+    const icon = el('span', 'chip-icon');
+    if (look.icon) {
+      const img = el('img');
+      img.src = `data:image/png;base64,${look.icon}`;
+      img.alt = '';
+      img.width = 18;
+      img.height = 18;
+      icon.appendChild(img);
+    } else {
+      icon.textContent = look.name.slice(0, 1).toUpperCase();
+      icon.classList.add('letter');
+    }
+    b.append(icon, el('span', 'chip-name', look.name), el('span', 'x', '✕'));
     b.addEventListener('click', () => void meq.removeApp(sel.Name, app));
     box.appendChild(b);
   }
+  // EQ per app: le app che il motore lascia sull'audio normale, con il motivo
+  if (st.settings.PerApp) {
+    for (const sk of st.perApp.skipped) {
+      if (!sel.Apps.includes(sk.app)) continue;
+      const name = appInfo.look(sk.app).name;
+      const why = sk.why === 'call'
+        ? `${name} è un'app di chiamate: l'EQ per app non la tocca, così il microfono funziona sempre. Suona con il profilo «${st.active}».`
+        : sk.why === 'mic'
+          ? `${name} sta usando il microfono: finché lo usa resta sull'audio normale, con il profilo «${st.active}».`
+          : `${name} manda una parte dell'audio fuori da MinimalEQ: per non sentirla doppia resta sull'audio normale.`;
+      box.appendChild(el('p', 'chips-note', why));
+    }
+  }
+  // un'app collegata che non si conosce ancora (es. aggiunta dal file): si cerca nel catalogo
+  if (st.platform === 'win32') void appInfo.refresh();
 }
 
 // con la configurazione guidata (Windows) il pulsante in basso apre il wizard invece di link/download
@@ -312,13 +355,6 @@ function buildProfilePanel(renameAfter?: string): void {
     setTimeout(() => buildProfilePanel(name), 40);
   });
   panel.appendChild(add);
-  if (st.analysis) {
-    const smart = el('button', 'add-row smart-row');
-    smart.append(el('span', 'spark', '✦'), document.createTextNode('Analisi intelligente…'));
-    smart.title = 'Ascolta un\'app mentre la usi e crea un profilo su misura per lei';
-    smart.addEventListener('click', () => openAnalysis());
-    panel.appendChild(smart);
-  }
 }
 
 function startPanelRename(row: HTMLElement, name: string): void {
@@ -383,7 +419,7 @@ function buildSettingsPanel(): void {
   lab.append(cb, el('span', 'track'), document.createTextNode(st.platform === 'darwin' ? 'Avvia al login' : st.platform === 'linux' ? 'Avvia all\'accesso' : 'Avvia con Windows'));
   wrap.appendChild(lab);
   panel.append(wrap);
-  if (st.platform === 'win32') {
+  if (st.spectrum) {
     const w3 = el('div', 'settings-toggle');
     const l3 = el('label', 'toggle');
     l3.title = 'Mostra dietro la curva le frequenze di quello che stai ascoltando, già con l\'EQ';
@@ -475,18 +511,18 @@ function wire(): void {
 
   $<HTMLInputElement>('tAuto').addEventListener('change', e => void meq.setAutoSwitch((e.target as HTMLInputElement).checked));
   $<HTMLInputElement>('tPerApp').addEventListener('change', e => void meq.setPerApp((e.target as HTMLInputElement).checked));
-  $<HTMLInputElement>('tBypass').addEventListener('change', e => void meq.setBypass((e.target as HTMLInputElement).checked));
+  $<HTMLInputElement>('tPower').addEventListener('change', e => void meq.setBypass(!(e.target as HTMLInputElement).checked));
 
-  // "Flat" si accende, azzera il profilo e torna da solo spento: si può premere ogni volta
-  const tFlat = $<HTMLInputElement>('tFlat');
-  tFlat.addEventListener('change', () => {
-    if (!tFlat.checked) return;
+  // "Reset" azzera tutte le bande del profilo mostrato (resta da salvare: si può annullare)
+  $('smartBtn').addEventListener('click', () => openAnalysis());
+
+  $('resetBtn').addEventListener('click', () => {
     const bands: Band[] = sel.Bands.map(b => ({ ...b, Gain: 0, Q: DEFAULT_Q }));
     sel.Bands = bands;
     graph.setBands(bands);
     updatePreamp();
+    updateReset();
     void meq.edit(sel.Name, { bands }, true);
-    setTimeout(() => { tFlat.checked = false; }, 350);
   });
 
   $<HTMLInputElement>('tAutoPre').addEventListener('change', e => {

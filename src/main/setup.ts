@@ -6,6 +6,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { SetupActionId, SetupState, SetupStep } from '../shared/api';
+import { IS_PRO } from '../shared/edition';
 import type { SetupProvider, SetupResult, SysInfo } from './platform/types';
 
 const FAIL: Record<Exclude<SetupResult, 'ok'>, string> = {
@@ -74,7 +75,7 @@ export class SetupManager extends EventEmitter<{ change: []; installed: []; cabl
   private maybeAuto(): void {
     const s = this.sys;
     if (this.auto !== 'idle' || !s || this.busy || !this.provider) return;
-    const needInstall = !s.apo.installed || !s.cable;
+    const needInstall = !s.apo.installed || (IS_PRO && !s.cable); // VB-CABLE serve solo alla Pro
     const needLink = s.apo.installed && !s.apo.linked;
     if (!needInstall && !needLink) { this.auto = 'done'; void this.save(); return; }
     this.auto = 'running';
@@ -147,7 +148,7 @@ export class SetupManager extends EventEmitter<{ change: []; installed: []; cabl
       step({
         id: 'apo', state: 'busy', title: 'Configurazione automatica', action: null, progress: busy.progress,
         detail: busy.progress !== null
-          ? `Scarico Equalizer APO e VB-CABLE… ${busy.progress}%`
+          ? `Scarico Equalizer APO${IS_PRO ? ' e VB-CABLE' : ''}… ${busy.progress}%`
           : 'Installazione in corso. Se Windows chiede il permesso premi Sì; alla fine Equalizer APO '
             + 'apre la scelta delle uscite: spunta quella che usi e premi OK.',
       });
@@ -208,8 +209,9 @@ export class SetupManager extends EventEmitter<{ change: []; installed: []; cabl
       });
     }
 
-    // 4) VB-CABLE (facoltativo: solo per l'EQ per app)
-    if (busy?.id === 'install-cable') {
+    // 4) VB-CABLE (facoltativo: solo per l'EQ per app, quindi solo nella Pro)
+    if (!IS_PRO) { /* la Lite non lo usa */ }
+    else if (busy?.id === 'install-cable') {
       step({
         id: 'cable', state: 'busy', optional: true, title: 'VB-CABLE', action: null, progress: busy.progress,
         detail: busy.progress !== null ? `Download in corso… ${busy.progress}%` : 'Installazione in corso… premi Sì / Installa se Windows lo chiede.',
@@ -241,9 +243,9 @@ export class SetupManager extends EventEmitter<{ change: []; installed: []; cabl
     let r: SetupResult = 'ok';
     try {
       if (id === 'install-apo') { r = await p.installApo(progress); if (r === 'ok') { await this.markRestart(); this.emit('installed'); } }
-      else if (id === 'install-cable') { r = await p.installCable(progress); if (r === 'ok') this.emit('cableInstalled'); }
+      else if (id === 'install-cable' && IS_PRO) { r = await p.installCable(progress); if (r === 'ok') this.emit('cableInstalled'); }
       else if (id === 'install-all') {
-        const need = { apo: !this.sys?.apo.installed, cable: !this.sys?.cable };
+        const need = { apo: !this.sys?.apo.installed, cable: IS_PRO && !this.sys?.cable };
         const res = await p.installAll(need, progress);
         if (need.apo && res.apo === 'ok') { await this.markRestart(); this.emit('installed'); }
         if (need.cable && res.cable === 'ok') this.emit('cableInstalled');

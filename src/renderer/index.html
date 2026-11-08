@@ -21,6 +21,7 @@
     <div class="spacer"></div>
     <div class="edit-actions">
       <span id="unsaved" class="unsaved" hidden>Non salvato</span>
+      <button id="resetBtn" class="icon-btn" type="button" title="Reset: riporta tutte le bande del profilo a 0 (poi puoi salvare o annullare)" aria-label="Reset del profilo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>
       <button id="revertBtn" class="icon-btn" title="Annulla le modifiche: torna all'ultimo salvataggio (Ctrl+Z)" aria-label="Annulla le modifiche">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
       </button>
@@ -28,6 +29,10 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h11l4 4v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8V3"/><path d="M7 21v-7h10v7"/></svg>
       </button>
     </div>
+    <!-- Analisi intelligente (solo Pro): icona "orecchio" nel colore delle onde -->
+    <button id="smartBtn" class="icon-btn smart" type="button" title="Analisi intelligente: ascolta un'app mentre la usi e crea un profilo su misura per lei" aria-label="Analisi intelligente" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8.5a6.5 6.5 0 1 1 13 0c0 6-6 6-6 10a3.5 3.5 0 1 1-7 0"/><path d="M15 8.5a2.5 2.5 0 0 0-5 0v1a2 2 0 1 1 0 4"/></svg>
+    </button>
     <button id="profileBtn" class="profile-btn" title="Scegli il profilo o creane uno nuovo" aria-haspopup="true" aria-expanded="false">
       <span class="dot" id="profileDot"></span>
       <span class="small">Profilo:</span>
@@ -42,8 +47,7 @@
       <div class="toggles">
         <label class="toggle" id="perAppToggle" title="Ogni app collegata a un profilo suona con il suo EQ, anche insieme alle altre"><input type="checkbox" id="tPerApp"><span class="track"></span>EQ per app</label>
         <label class="toggle" title="Attiva da solo il profilo dell'app collegata che usi (es. Spotify) e lo tiene finché resta aperta"><input type="checkbox" id="tAuto"><span class="track"></span>Cambio automatico</label>
-        <label class="toggle" title="Disattiva l'EQ per confrontare con l'audio originale"><input type="checkbox" id="tBypass"><span class="track"></span>Bypass</label>
-        <label class="toggle" title="Riporta tutte le bande a 0"><input type="checkbox" id="tFlat"><span class="track"></span>Flat</label>
+        <label class="toggle power" title="Accende o spegne l'EQ (spento = audio originale, per confrontare)"><input type="checkbox" id="tPower"><span class="track"></span><span id="powerLabel">ON</span></label>
       </div>
     </section>
     <p id="status" class="status"></p>

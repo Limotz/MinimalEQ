@@ -33,6 +33,14 @@ export interface Settings {
 export const DEFAULT_FREQS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000] as const;
 export const DEFAULT_Q = 1.41;
 
+// App di chiamata: MinimalEQ non ne cattura mai l'audio (né EQ per app né Analisi intelligente),
+// altrimenti il loro microfono smette di funzionare. Stesso elenco in native/windows/Engine.cs.
+export const CALL_APPS: ReadonlySet<string> = new Set([
+  'discord.exe', 'discordptb.exe', 'discordcanary.exe', 'teams.exe', 'ms-teams.exe', 'zoom.exe',
+  'skype.exe', 'slack.exe', 'whatsapp.exe', 'telegram.exe', 'signal.exe', 'webex.exe', 'ciscocollabhost.exe',
+  'mumble.exe', 'teamspeak.exe', 'ts3client_win64.exe', 'element.exe',
+]);
+
 export const LIMITS = {
   gain: 12,        // il grafico va da -12 a +12 dB
   preampMin: -24,
