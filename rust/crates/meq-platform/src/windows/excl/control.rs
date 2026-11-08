@@ -360,13 +360,15 @@ impl Control {
             None => FilterSet::new(&[], 0.0, rate),
         };
         let mut corr = HashMap::new();
+        let mut chan = HashMap::new();
         for ch in &self.cfg.channels {
             let f = Arc::new(FilterSet::new(&ch.filters, ch.gain, rate));
             for a in &ch.apps {
                 corr.insert(a.to_lowercase(), Arc::clone(&f));
+                chan.insert(a.to_lowercase(), ch.name.clone());
             }
         }
-        Arc::new(Plan { base, corr })
+        Arc::new(Plan { base, corr, chan })
     }
 
     fn set_cfg(&mut self, cfg: Cfg) {

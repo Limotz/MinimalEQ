@@ -60,8 +60,7 @@ impl AppWatcher {
         self.wake.notify_all();
     }
 
-    /// ultimo processo che ha suonato per quell'app (per l'analisi, fase 3)
-    #[allow(dead_code)]
+    /// ultimo processo che ha suonato per quell'app (chi ascoltare per l'analisi)
     pub fn pid_of(&self, exe: &str) -> Option<u32> {
         self.heard.lock().pid_of(&exe.to_lowercase())
     }

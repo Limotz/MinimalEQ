@@ -29,6 +29,8 @@ pub struct Plan {
     pub base: FilterSet,
     /// exe -> correzione del suo canale (profilo dell'app + inverso del profilo di base)
     pub corr: HashMap<String, Arc<FilterSet>>,
+    /// exe -> nome del suo canale (profilo), per lo spettro di un solo profilo
+    pub chan: HashMap<String, String>,
 }
 
 /// stato condiviso tra il controllo e il thread d'uscita
@@ -354,6 +356,13 @@ unsafe fn mix_loop(
     // ---- memoria preparata una volta sola ----
     let cap = frames * 2 + 64;
     let mut x = vec![0f32; cap * 2];
+    // spettro di un solo profilo: le sue app (EQ compreso) e l'originale prima della correzione
+    let mut chmix = vec![0f32; cap * 2];
+    let mut raw = vec![0f32; cap * 2];
+    let mut spec_eq = EqState::new();
+    let mut spec_name: Option<String> = None;
+    let mut spec_ver = u64::MAX;
+    let fd = crate::windows::spectrum::feed();
     let mut outb = vec![0f32; frames * 2];
     let mut rs = Resampler::new(frames);
     let mut base_eq = EqState::new();
@@ -499,11 +508,28 @@ unsafe fn mix_loop(
                         }
                     }
                 }
+                // spettro di un solo profilo (scelto nella finestra): si legge il nome solo se è cambiato
+                let spec_on = fd.active.load(Ordering::Relaxed);
+                if spec_on {
+                    let v = fd.channel_ver.load(Ordering::Acquire);
+                    if v != spec_ver {
+                        if let Some(c) = fd.channel() {
+                            spec_name = c;
+                            spec_ver = v;
+                            spec_eq.reset();
+                        }
+                    }
+                }
+                let spec_ch = if spec_on { spec_name.as_deref() } else { None };
+                if spec_ch.is_some() {
+                    chmix[..take * 2].fill(0.0);
+                }
                 for c in apps.iter() {
                     if c.head() < 0 {
                         continue;
                     }
                     let Some(cf) = plan.corr.get(&c.exe) else { continue };
+                    let spec = spec_ch.is_some() && plan.chan.get(&c.exe).map(|s| s.as_str()) == spec_ch;
                     let slot = match corr.iter().position(|a| a.pid == c.pid) {
                         Some(i) => i,
                         None => {
@@ -517,9 +543,15 @@ unsafe fn mix_loop(
                     if !on && ac.w <= 0.0 {
                         ac.eq.reset(); // togliere e rimettere lo stesso audio: niente da fare
                         ac.level = 1.0;
+                        if spec {
+                            c.read_add(src, &mut chmix[..take * 2], take, 1.0);
+                        }
                         continue;
                     }
                     c.read(src, &mut x[..take * 2], take, None);
+                    if spec {
+                        raw[..take * 2].copy_from_slice(&x[..take * 2]);
+                    }
                     // Quanto dell'app c'è davvero in TUTTO: durante una chiamata Windows (o Discord)
                     // abbassa le altre app, e la cattura dell'app può non saperlo. Sottrarla per
                     // intero lascerebbe l'originale in controfase (suono distorto): si misura il
@@ -564,7 +596,19 @@ unsafe fn mix_loop(
                         mix[f * 2] += x[f * 2] * g; // ...dentro la versione col suo EQ
                         mix[f * 2 + 1] += x[f * 2 + 1] * g;
                     }
+                    if spec {
+                        // quello che di quest'app arriva all'uscita: la parte corretta più quella originale
+                        for f in 0..take {
+                            let g = k(f);
+                            chmix[f * 2] += x[f * 2] * g + raw[f * 2] * (lv - g);
+                            chmix[f * 2 + 1] += x[f * 2 + 1] * g + raw[f * 2 + 1] * (lv - g);
+                        }
+                    }
                     ac.w = if on { (w0 + fade_step * take as f32).min(1.0) } else { (w0 - fade_step * take as f32).max(0.0) };
+                }
+                if spec_ch.is_some() {
+                    spec_eq.run(&plan.base, &mut chmix[..take * 2], take);
+                    fd.push_stereo(&chmix[..take * 2], take, master.rate);
                 }
                 base_eq.run(&plan.base, mix, take);
                 rs.commit(take);
@@ -579,6 +623,10 @@ unsafe fn mix_loop(
                 }
                 fade_in = false;
             }
+        }
+        // spettro di tutto quello che senti: il suono finale (prima del volume)
+        if fd.active.load(Ordering::Relaxed) && spec_name.is_none() {
+            fd.push_stereo(&outb, frames, f.rate);
         }
         last_l = outb[frames * 2 - 2];
         last_r = outb[frames * 2 - 1];

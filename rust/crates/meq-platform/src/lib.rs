@@ -3,14 +3,17 @@
 //!
 //! Su Windows il motore nuovo (esclusiva: cattura per processo, mix e uscita) è in Rust
 //! (`excl` + `windows/excl`), come la lettura delle app in primo piano, che suonano e aperte
-//! (`apps` + `windows/apps`). Il resto (motore di oggi, spettro, analisi, catalogo,
+//! (`apps` + `windows/apps`), lo spettro (`spectrum` + `windows/spectrum`) e l'analisi
+//! intelligente (`analysis` + `windows/analysis`). Il resto (motore di oggi, catalogo,
 //! configurazione) passa ancora dal programma di supporto `MinimalEQHelper.exe`
 //! (`native/windows/*.cs`), che si porta in Rust a fasi.
 
+pub mod analysis;
 pub mod apps;
 pub mod download;
 pub mod excl;
 pub mod run;
+pub mod spectrum;
 
 #[cfg(target_os = "linux")]
 pub mod linux;

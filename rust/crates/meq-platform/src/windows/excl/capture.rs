@@ -31,7 +31,7 @@ impl IActivateAudioInterfaceCompletionHandler_Impl for Done_Impl {
 
 
 /// IAudioClient per la cattura di `pid` (con `exclude` = tutti tranne lui e i suoi figli)
-fn activate(pid: u32, exclude: bool) -> Result<IAudioClient, String> {
+pub(crate) fn activate(pid: u32, exclude: bool) -> Result<IAudioClient, String> {
     unsafe {
         let mut params = AUDIOCLIENT_ACTIVATION_PARAMS {
             ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,

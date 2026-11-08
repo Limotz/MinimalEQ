@@ -6,7 +6,7 @@
 //! - motore nuovo spento, o non può funzionare su quest'uscita → il motore di oggi nell'helper,
 //!   dicendo il perché.
 
-mod capture;
+pub(crate) mod capture;
 mod control;
 mod render;
 pub(crate) mod wasapi;

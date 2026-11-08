@@ -1,11 +1,13 @@
-//! Windows: audio tramite Equalizer APO; app in primo piano e che suonano lette in Rust
-//! (`apps`); spettro, analisi, catalogo e motore di oggi ancora dall'helper MinimalEQHelper.exe.
+//! Windows: audio tramite Equalizer APO; app in primo piano e che suonano, spettro e analisi in
+//! Rust; catalogo, configurazione e motore di oggi ancora dall'helper MinimalEQHelper.exe.
 
+pub mod analysis;
 pub mod apo;
 pub mod apps;
 pub mod excl;
 pub mod helper;
 pub mod setup;
+pub mod spectrum;
 
 use crate::run::run;
 use meq_core::platform::{
@@ -73,15 +75,17 @@ pub fn create_windows_platform(paths: WindowsPaths) -> Platform {
     let setup = setup::WindowsSetup::new(paths.helper.clone(), Arc::clone(&helper), paths.temp);
     // motore nuovo in Rust; il motore di oggi resta nell'helper (ripiego e motore nuovo spento)
     let router = excl::Router::new(Arc::clone(&helper), paths.helper.clone());
-    let monitor = excl::Monitor { helper: Arc::clone(&helper), router: Arc::clone(&router), apps: apps::AppWatcher::new() };
+    // app in primo piano e che suonano: servono al cambio automatico e all'analisi (chi ascoltare)
+    let watcher = apps::AppWatcher::new();
+    let monitor = excl::Monitor { helper: Arc::clone(&helper), router: Arc::clone(&router), apps: Arc::clone(&watcher) };
     Platform {
         backend: Arc::new(apo::EqualizerApo::new(paths.helper)) as Arc<dyn AudioBackend>,
         monitor: Arc::new(monitor) as Arc<dyn AppMonitor>,
         autostart: Arc::new(WindowsAutostart { exe: paths.exe }),
         per_app: Some(router as Arc<dyn PerAppEngine>),
         setup: Some(Arc::new(setup) as Arc<dyn SetupProvider>),
-        spectrum: Some(Arc::clone(&helper) as Arc<dyn SpectrumSource>),
-        analysis: Some(Arc::clone(&helper) as Arc<dyn AnalysisSource>),
+        spectrum: Some(Arc::new(spectrum::SpectrumHandle(spectrum::Spectrum::new())) as Arc<dyn SpectrumSource>),
+        analysis: Some(Arc::new(analysis::AnalysisHandle(analysis::Analysis::new(watcher))) as Arc<dyn AnalysisSource>),
         catalog: Some(Arc::clone(&helper) as Arc<dyn AppCatalogSource>),
         app_filters: vec![("Programmi".to_string(), vec!["exe".to_string()])],
         app_hint: "file .exe".to_string(),
