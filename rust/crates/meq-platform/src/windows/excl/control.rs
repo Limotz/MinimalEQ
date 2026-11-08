@@ -1,0 +1,726 @@
+//! Il controllo del motore nuovo, una volta al secondo (e subito a ogni cambio di configurazione):
+//! uscita predefinita su CABLE, uscita vera, catture delle app, allineamento, stato per l'app.
+//! Porta di `ExclEngine.TickCore` (C#), con tutte le correzioni.
+
+use super::capture;
+use super::render::{self, OutFormat, Plan, Shared};
+use super::wasapi::{self, Com, Session};
+use crate::excl::align::Aligner;
+use crate::excl::dsp::FilterSet;
+use crate::excl::log;
+use crate::excl::ring::Track;
+use meq_core::api::{AudioDevice, EngineMode, SkipReason};
+use meq_core::model::CALL_APPS;
+use meq_core::platform::{EngineApp, EngineBase, EngineChannel, EngineSkipped, EngineStatus, EngineStatusCb};
+use parking_lot::{Condvar, Mutex};
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+use windows::Win32::Media::Audio::IMMDeviceEnumerator;
+
+const RUN_ONCE_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce";
+const RUN_ONCE_NAME: &str = "MinimalEQ - ripristino audio";
+
+#[derive(Clone, Default)]
+struct Cfg {
+    on: bool,
+    channels: Vec<EngineChannel>,
+    base: Option<EngineBase>,
+}
+
+struct Wanted {
+    cfg: Cfg,
+    changed: bool,
+    shutdown: bool,
+    reset: bool,
+}
+
+pub struct NativeEngine {
+    want: Mutex<Wanted>,
+    wake: Condvar,
+    cb: Mutex<Option<EngineStatusCb>>,
+    /// motivo per cui il motore nuovo non può funzionare su quest'uscita (si torna a quello di oggi)
+    failed: Mutex<Option<String>>,
+    /// il thread di controllo ha finito di spegnere tutto (uscita predefinita rimessa)
+    off: Mutex<bool>,
+    off_cv: Condvar,
+    helper: PathBuf,
+    started: Mutex<bool>,
+}
+
+fn data_dir() -> PathBuf {
+    std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default().join("MinimalEQ")
+}
+
+fn state_file() -> PathBuf {
+    data_dir().join("real-output.txt")
+}
+
+fn is_cable(name: &str) -> bool {
+    name.to_lowercase().contains("vb-audio virtual cable") || name.to_lowercase().starts_with("cable ")
+}
+
+impl NativeEngine {
+    pub fn new(helper: PathBuf) -> Arc<Self> {
+        log::init(data_dir().join("engine.log"));
+        Arc::new(Self {
+            want: Mutex::new(Wanted { cfg: Cfg::default(), changed: false, shutdown: false, reset: false }),
+            wake: Condvar::new(),
+            cb: Mutex::new(None),
+            failed: Mutex::new(None),
+            off: Mutex::new(true),
+            off_cv: Condvar::new(),
+            helper,
+            started: Mutex::new(false),
+        })
+    }
+
+    pub fn failed(&self) -> Option<String> {
+        self.failed.lock().clone()
+    }
+
+    pub fn on_status(&self, cb: EngineStatusCb) {
+        *self.cb.lock() = Some(cb);
+    }
+
+    /// `on` = il motore nuovo deve suonare (EQ per app acceso e motore nuovo scelto)
+    pub fn configure(self: &Arc<Self>, on: bool, channels: Vec<EngineChannel>, base: Option<EngineBase>) {
+        {
+            let mut w = self.want.lock();
+            w.cfg = Cfg { on, channels, base };
+            w.changed = true;
+            if on {
+                *self.off.lock() = false;
+            }
+        }
+        self.wake.notify_all();
+        self.ensure_thread();
+    }
+
+    /// si riprova da capo (dopo che il motore nuovo si era arreso)
+    pub fn reset(&self) {
+        *self.failed.lock() = None;
+        self.want.lock().reset = true;
+        self.wake.notify_all();
+    }
+
+    /// chiusura di MinimalEQ: si ferma tutto e si rimette l'uscita predefinita di prima (atteso,
+    /// al massimo 2 secondi)
+    pub fn shutdown(&self) {
+        {
+            let mut w = self.want.lock();
+            w.shutdown = true;
+            w.cfg.on = false;
+        }
+        self.wake.notify_all();
+        let mut off = self.off.lock();
+        if !*off {
+            self.off_cv.wait_for(&mut off, Duration::from_millis(2000));
+        }
+        drop(off);
+        // nel caso il thread non sia mai partito o sia bloccato: si rimette comunque
+        let _com = Com::init();
+        restore_defaults(&self.helper);
+    }
+
+    fn ensure_thread(self: &Arc<Self>) {
+        let mut s = self.started.lock();
+        if *s {
+            return;
+        }
+        *s = true;
+        let me = Arc::clone(self);
+        let _ = std::thread::Builder::new().name("motore nuovo".into()).spawn(move || {
+            let _com = Com::init();
+            // un'uscita predefinita rimasta su CABLE da una chiusura brusca torna com'era
+            restore_defaults(&me.helper);
+            let mut ctl = Control::new(me.helper.clone());
+            loop {
+                let (cfg, shutdown, reset, changed) = {
+                    let mut w = me.want.lock();
+                    if !w.changed && !w.shutdown {
+                        me.wake.wait_for(&mut w, Duration::from_millis(1000));
+                    }
+                    (w.cfg.clone(), w.shutdown, std::mem::take(&mut w.reset), std::mem::take(&mut w.changed))
+                };
+                if reset {
+                    ctl.stop_all();
+                    *me.failed.lock() = None;
+                }
+                if changed {
+                    ctl.set_cfg(cfg.clone());
+                }
+                let st = if shutdown { None } else { Some(ctl.tick(&cfg, &me.failed)) };
+                log::flush();
+                if !cfg.on || shutdown {
+                    let mut off = me.off.lock();
+                    if !*off && !ctl.busy() {
+                        *off = true;
+                        me.off_cv.notify_all();
+                    }
+                }
+                if shutdown {
+                    ctl.stop_all();
+                    *me.off.lock() = true;
+                    me.off_cv.notify_all();
+                    log::flush();
+                    return;
+                }
+                if let (Some(st), Some(cb)) = (st, me.cb.lock().as_ref()) {
+                    if cfg.on {
+                        cb(st);
+                    }
+                }
+            }
+        });
+    }
+}
+
+// ---------- uscita predefinita di prima ----------
+
+fn save_state(saved: &[Option<String>; 3], cable: &str, helper: &PathBuf) {
+    let p = state_file();
+    if let Some(d) = p.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let s = format!(
+        "{}\r\n{}\r\n{}\r\n{}\r\n",
+        saved[0].as_deref().unwrap_or(""),
+        saved[1].as_deref().unwrap_or(""),
+        saved[2].as_deref().unwrap_or(""),
+        cable
+    );
+    let _ = std::fs::write(&p, s);
+    run_once(helper, true);
+}
+
+/// Rimette le uscite predefinite di prima (anche dopo una chiusura brusca: il file è rimasto).
+/// Un ruolo si rimette solo se adesso è ancora su CABLE: se nel frattempo l'hai cambiato tu, resta.
+pub fn restore_defaults(helper: &PathBuf) {
+    let p = state_file();
+    if let Ok(text) = std::fs::read_to_string(&p) {
+        let l: Vec<&str> = text.lines().collect();
+        if l.len() >= 4 {
+            if let Ok(en) = wasapi::enumerator() {
+                let now = wasapi::defaults(&en);
+                for role in 0..3 {
+                    if l[role].is_empty() || now[role].as_deref() != Some(l[3]) {
+                        continue;
+                    }
+                    if wasapi::device_state(&en, l[role]) == Some(1) {
+                        wasapi::set_default(l[role], role as u32);
+                    }
+                }
+            }
+        }
+        let _ = std::fs::remove_file(&p);
+    }
+    run_once(helper, false);
+}
+
+/// Voce RunOnce "ripristino audio al prossimo accesso": se il PC si spegne di colpo con l'uscita
+/// predefinita su CABLE, al prossimo accesso l'helper la rimette com'era. Si toglie solo se anche
+/// il motore di oggi non ne ha bisogno (app ancora spostate).
+fn run_once(helper: &PathBuf, on: bool) {
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Registry::{RegDeleteKeyValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ};
+    let key = wasapi::wide(RUN_ONCE_KEY);
+    let name = wasapi::wide(RUN_ONCE_NAME);
+    unsafe {
+        if on {
+            let v = wasapi::wide(&format!("\"{}\" restore", helper.display()));
+            let _ = RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                PCWSTR(key.as_ptr()),
+                PCWSTR(name.as_ptr()),
+                REG_SZ.0,
+                Some(v.as_ptr() as *const _),
+                (v.len() * 2) as u32,
+            );
+        } else {
+            let routed = data_dir().join("routed-apps.txt");
+            let leftovers = std::fs::read_to_string(routed).map(|s| !s.trim().is_empty()).unwrap_or(false);
+            if !leftovers {
+                let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, PCWSTR(key.as_ptr()), PCWSTR(name.as_ptr()));
+            }
+        }
+    }
+}
+
+// ---------- il controllo ----------
+
+struct Cap {
+    track: Arc<Track>,
+    handle: Option<JoinHandle<()>>,
+}
+
+struct Control {
+    helper: PathBuf,
+    own_pid: u32,
+    en: Option<IMMDeviceEnumerator>,
+    names: Vec<(String, String)>,
+    saved: Option<[Option<String>; 3]>,
+    manage_comm: bool,
+    out_id: Option<String>,
+    cable_id: Option<String>,
+    out_name: String,
+    format: Option<OutFormat>,
+    master: Option<Cap>,
+    shared: Option<Arc<Shared>>,
+    render: Option<JoinHandle<()>>,
+    apps: HashMap<u32, Cap>,
+    vol_from_dac: bool,
+    restart_wait: u32,
+    pinned: Vec<String>,
+    pin_ticks: HashMap<String, u32>,
+    skipped: Vec<(String, SkipReason)>,
+    mic_until: HashMap<String, Instant>,
+    dup_logged: HashSet<u32>,
+    aligner: Aligner,
+    cfg: Cfg,
+    started_at: Instant,
+}
+
+impl Control {
+    fn new(helper: PathBuf) -> Self {
+        Self {
+            helper,
+            own_pid: std::process::id(),
+            en: None,
+            names: Vec::new(),
+            saved: None,
+            manage_comm: false,
+            out_id: None,
+            cable_id: None,
+            out_name: String::new(),
+            format: None,
+            master: None,
+            shared: None,
+            render: None,
+            apps: HashMap::new(),
+            vol_from_dac: false,
+            restart_wait: 0,
+            pinned: Vec::new(),
+            pin_ticks: HashMap::new(),
+            skipped: Vec::new(),
+            mic_until: HashMap::new(),
+            dup_logged: HashSet::new(),
+            aligner: Aligner::new(),
+            cfg: Cfg::default(),
+            started_at: Instant::now(),
+        }
+    }
+
+    /// c'è ancora qualcosa acceso (uscita, catture o uscita predefinita su CABLE)
+    fn busy(&self) -> bool {
+        self.render.is_some() || self.master.is_some() || self.saved.is_some()
+    }
+
+    fn name(&self, id: &str) -> String {
+        self.names.iter().find(|(i, _)| i == id).map(|(_, n)| n.clone()).unwrap_or_else(|| id.to_string())
+    }
+
+    fn plan(&self, rate: u32) -> Arc<Plan> {
+        let base = match &self.cfg.base {
+            Some(b) => FilterSet::new(&b.filters, b.gain, rate),
+            None => FilterSet::new(&[], 0.0, rate),
+        };
+        let mut corr = HashMap::new();
+        for ch in &self.cfg.channels {
+            let f = Arc::new(FilterSet::new(&ch.filters, ch.gain, rate));
+            for a in &ch.apps {
+                corr.insert(a.to_lowercase(), Arc::clone(&f));
+            }
+        }
+        Arc::new(Plan { base, corr })
+    }
+
+    fn set_cfg(&mut self, cfg: Cfg) {
+        self.cfg = cfg;
+        if let (Some(sh), Some(f)) = (&self.shared, &self.format) {
+            *sh.plan.lock() = self.plan(f.rate);
+        }
+    }
+
+    fn channel_of(&self, exe: &str) -> Option<&EngineChannel> {
+        self.cfg.channels.iter().find(|c| c.apps.iter().any(|a| a.eq_ignore_ascii_case(exe)))
+    }
+
+    fn start_pipeline(&mut self, failed: &Mutex<Option<String>>) {
+        let (Some(en), Some(id)) = (&self.en, self.out_id.clone()) else { return };
+        let Some(dev) = wasapi::device(en, &id) else { return };
+        let f = match OutFormat::pick(&dev) {
+            Ok(f) => f,
+            Err(why) => {
+                *failed.lock() = Some(why);
+                return;
+            }
+        };
+        self.out_name = self.name(&id);
+        self.format = Some(f);
+        let master = Track::new(self.own_pid, "tutto", f.rate, true);
+        let mh = capture::start(Arc::clone(&master), None, true);
+        self.master = Some(Cap { track: Arc::clone(&master), handle: mh });
+        let sh = Shared::new(self.plan(f.rate));
+        sh.vol_from_dac.store(self.vol_from_dac, Ordering::Release);
+        self.vol_from_dac = false;
+        self.render = render::start(Arc::clone(&sh), master, id, self.cable_id.clone(), f);
+        self.shared = Some(sh);
+    }
+
+    fn stop_pipeline(&mut self) {
+        if let Some(sh) = &self.shared {
+            sh.stop.store(true, Ordering::Release);
+        }
+        if let Some(h) = self.render.take() {
+            let _ = h.join();
+        }
+        for (_, c) in self.apps.drain() {
+            stop_cap(c);
+        }
+        if let Some(m) = self.master.take() {
+            stop_cap(m);
+        }
+        self.shared = None;
+        self.format = None;
+    }
+
+    fn stop_all(&mut self) {
+        self.stop_pipeline();
+        if self.saved.is_some() {
+            restore_defaults(&self.helper);
+            self.saved = None;
+        }
+        self.out_id = None;
+    }
+
+    fn tick(&mut self, cfg: &Cfg, failed: &Mutex<Option<String>>) -> EngineStatus {
+        let mut error: Option<String> = None;
+        if !cfg.on || failed.lock().is_some() {
+            self.stop_all();
+            return self.status(None, failed);
+        }
+        if self.en.is_none() {
+            match wasapi::enumerator() {
+                Ok(e) => self.en = Some(e),
+                Err(_) => return self.status(Some("audio di Windows non disponibile".into()), failed),
+            }
+        }
+        let en = self.en.clone().unwrap();
+
+        // uscite attive
+        let outs: Vec<String> = wasapi::outputs(&en)
+            .into_iter()
+            .map(|(id, d)| {
+                if !self.names.iter().any(|(i, _)| *i == id) {
+                    let n = wasapi::friendly_name(&d).unwrap_or_else(|| id.clone());
+                    self.names.push((id.clone(), n));
+                }
+                id
+            })
+            .collect();
+        self.cable_id = outs.iter().find(|id| self.name(id).to_lowercase().starts_with("cable input")).cloned();
+        let Some(cable) = self.cable_id.clone() else {
+            self.stop_all();
+            return self.status(Some("serve VB-CABLE (Impostazioni → Configurazione audio)".into()), failed);
+        };
+        let real = |me: &Self, id: Option<&str>| id.is_some_and(|id| outs.iter().any(|o| o == id) && !is_cable(&me.name(id)));
+
+        let def = wasapi::defaults(&en);
+        if self.saved.is_none() {
+            // si parte: l'uscita vera è quella predefinita adesso (o quella di prima, se era già su CABLE)
+            let mut saved: [Option<String>; 3] = [None, None, None];
+            // stavi ascoltando direttamente l'uscita vera: il volume da tenere è il suo
+            self.vol_from_dac = def[0].as_deref() != Some(cable.as_str());
+            if let Ok(t) = std::fs::read_to_string(state_file()) {
+                let l: Vec<&str> = t.lines().collect();
+                if l.len() >= 3 {
+                    for r in 0..3 {
+                        saved[r] = (!l[r].is_empty()).then(|| l[r].to_string());
+                    }
+                }
+            }
+            for r in 0..3 {
+                if real(self, def[r].as_deref()) {
+                    saved[r] = def[r].clone();
+                }
+            }
+            let prev = if real(self, saved[0].as_deref()) {
+                saved[0].clone()
+            } else {
+                outs.iter().find(|o| real(self, Some(o))).cloned()
+            };
+            let Some(prev) = prev else {
+                return self.status(Some("nessuna uscita audio a cui mandare il suono".into()), failed);
+            };
+            saved[0] = Some(prev.clone());
+            if saved[1].is_none() {
+                saved[1] = Some(prev.clone());
+            }
+            self.manage_comm = saved[2].is_none() || saved[2] == saved[0];
+            if saved[2].is_none() {
+                saved[2] = Some(prev.clone());
+            }
+            save_state(&saved, &cable, &self.helper);
+            self.saved = Some(saved);
+            self.out_id = Some(prev);
+        } else if def[0].as_deref() != Some(cable.as_str()) && real(self, def[0].as_deref()) && def[0] != self.out_id {
+            // hai scelto un'altra uscita dal menu del volume di Windows: diventa l'uscita vera
+            let d = def[0].clone();
+            self.out_id = d.clone();
+            if let Some(s) = self.saved.as_mut() {
+                s[0] = d.clone();
+                s[1] = d.clone();
+                if self.manage_comm {
+                    s[2] = d;
+                }
+            }
+            save_state(self.saved.as_ref().unwrap(), &cable, &self.helper);
+            self.stop_pipeline();
+        } else if self.out_id != self.saved.as_ref().unwrap()[0] && real(self, self.saved.as_ref().unwrap()[0].as_deref()) {
+            // l'uscita scelta è tornata (DAC ricollegato, cuffie Bluetooth riconnesse): si torna lì
+            self.stop_pipeline();
+            self.out_id = self.saved.as_ref().unwrap()[0].clone();
+            log::add(format!("uscita scelta di nuovo disponibile: {}", self.name(self.out_id.as_deref().unwrap_or(""))));
+        } else if !real(self, self.out_id.as_deref()) {
+            // uscita staccata: si passa alla prima disponibile, finché quella scelta non torna
+            self.stop_pipeline();
+            self.out_id = outs.iter().find(|o| real(self, Some(o))).cloned();
+            let Some(o) = self.out_id.clone() else {
+                return self.status(Some("nessuna uscita audio a cui mandare il suono".into()), failed);
+            };
+            log::add(format!("uscita scelta scollegata: ripiego su {}", self.name(&o)));
+        }
+        // il file può sparire (es. il programma di supporto riavviato lo ha usato): si riscrive
+        if !state_file().exists() {
+            if let Some(s) = &self.saved {
+                save_state(s, &cable, &self.helper);
+            }
+        }
+        // tutte le app sull'uscita predefinita = CABLE
+        for role in 0..3u32 {
+            if role == 2 && !self.manage_comm {
+                continue;
+            }
+            if def[role as usize].as_deref() != Some(cable.as_str()) {
+                wasapi::set_default(&cable, role);
+            }
+        }
+
+        // uscita esclusiva
+        if self.render.as_ref().is_some_and(|h| h.is_finished()) {
+            let sh = self.shared.clone();
+            let err = sh.as_ref().and_then(|s| s.error.lock().clone());
+            if sh.as_ref().is_some_and(|s| s.fatal.load(Ordering::Acquire)) {
+                *failed.lock() = err;
+                self.stop_all();
+                return self.status(None, failed);
+            }
+            error = err;
+            self.stop_pipeline();
+            self.restart_wait = 1;
+        }
+        if self.render.is_none() {
+            if self.restart_wait > 0 {
+                self.restart_wait -= 1;
+                return self.status(error, failed);
+            }
+            self.start_pipeline(failed);
+            if let Some(why) = failed.lock().clone() {
+                log::add(format!("motore non avviato: {why}"));
+                drop(why);
+                self.stop_all();
+                return self.status(None, failed);
+            }
+            if let Some(f) = &self.format {
+                log::add(format!("uscita avviata: {} ({}) · motore Rust", self.out_name, f.describe()));
+            }
+        }
+
+        // sessioni: chi suona dove, chi usa il microfono (ingressi solo letti)
+        let mut exe_cache = HashMap::new();
+        let sessions = wasapi::sessions(&en, false, self.own_pid, &mut exe_cache);
+        let until = Instant::now() + Duration::from_secs(15);
+        for m in wasapi::sessions(&en, true, self.own_pid, &mut exe_cache) {
+            if m.state == 1 {
+                self.mic_until.insert(m.exe, until);
+            }
+        }
+        self.mic_until.retain(|_, t| *t > Instant::now());
+
+        // app che suonano direttamente sull'uscita vera: in esclusiva restano mute
+        // (solo dopo 3 secondi di fila: appena cambiata l'uscita le app ci mettono un attimo)
+        let on_out: HashSet<String> = sessions
+            .iter()
+            .filter(|s| Some(&s.device) == self.out_id.as_ref() && s.state == 1)
+            .map(|s| s.exe.clone())
+            .collect();
+        self.pin_ticks.retain(|e, _| on_out.contains(e));
+        for e in &on_out {
+            *self.pin_ticks.entry(e.clone()).or_insert(0) += 1;
+        }
+        self.pinned = self.pin_ticks.iter().filter(|(_, n)| **n >= 3).map(|(e, _)| e.clone()).collect();
+        self.pinned.sort();
+
+        // una cattura per ogni processo di un'app con un profilo, anche se ora non cambia niente:
+        // così, quando si riaccende, la cattura è già allineata
+        self.skipped.clear();
+        let mut want: HashMap<u32, Session> = HashMap::new();
+        for s in &sessions {
+            if s.state == 2 || self.channel_of(&s.exe).is_none() {
+                continue;
+            }
+            if CALL_APPS.contains(&s.exe.as_str()) {
+                push_skip(&mut self.skipped, &s.exe, SkipReason::Call);
+                continue;
+            }
+            if self.mic_until.contains_key(&s.exe) {
+                push_skip(&mut self.skipped, &s.exe, SkipReason::Mic);
+                continue;
+            }
+            want.insert(s.pid, s.clone());
+        }
+        // La cattura di un processo include anche i suoi figli: se padre e figlio hanno entrambi una
+        // sessione, l'audio del figlio verrebbe tolto e corretto due volte. Si tiene il più in alto.
+        if want.len() > 1 {
+            let parents = wasapi::parents();
+            let pids: Vec<u32> = want.keys().copied().collect();
+            for pid in pids {
+                let mut up = pid;
+                for _ in 0..32 {
+                    match parents.get(&up) {
+                        Some(&p) if p > 4 => up = p,
+                        _ => break,
+                    }
+                    if up != pid && want.contains_key(&up) {
+                        if !self.apps.contains_key(&pid) && self.dup_logged.insert(pid) {
+                            log::add(format!(
+                                "{}: processo {pid} già incluso nella cattura del processo {up}, non si cattura due volte",
+                                want[&pid].exe
+                            ));
+                        }
+                        want.remove(&pid);
+                        break;
+                    }
+                }
+            }
+        }
+        let master = self.master.as_ref().map(|m| Arc::clone(&m.track));
+        if let (Some(master), Some(f)) = (master.clone(), self.format) {
+            let mut changed = false;
+            for (pid, s) in &want {
+                if let Some(c) = self.apps.get(pid) {
+                    if c.track.alive.load(Ordering::Acquire) || c.track.error.lock().is_some() {
+                        continue;
+                    }
+                }
+                let t = Track::new(*pid, &s.exe, f.rate, false);
+                let h = capture::start(Arc::clone(&t), Some(Arc::clone(&master)), false);
+                if let Some(old) = self.apps.insert(*pid, Cap { track: t, handle: h }) {
+                    stop_cap(old);
+                }
+                log::add(format!("{}: cattura avviata (processo {pid})", s.exe));
+                changed = true;
+            }
+            let gone: Vec<u32> = self.apps.keys().filter(|p| !want.contains_key(p)).copied().collect();
+            for pid in gone {
+                if let Some(c) = self.apps.remove(&pid) {
+                    log::add(format!("{}: cattura fermata (processo {pid})", c.track.exe));
+                    stop_cap(c);
+                    changed = true;
+                }
+            }
+            if changed {
+                if let Some(sh) = &self.shared {
+                    *sh.apps.lock() = Arc::new(self.apps.values().map(|c| Arc::clone(&c.track)).collect());
+                }
+            }
+        }
+        for c in self.apps.values() {
+            if let Some(e) = c.track.error.lock().clone() {
+                error = Some(format!("{}: {e}", c.track.exe));
+            }
+        }
+
+        // allineamento (fuori dal thread audio)
+        if let Some(m) = &master {
+            let tracks: Vec<Arc<Track>> = self.apps.values().map(|c| Arc::clone(&c.track)).collect();
+            let names = &self.names;
+            let where_is = |exe: &str| -> String {
+                let mut v: Vec<String> = sessions
+                    .iter()
+                    .filter(|s| s.exe == exe && s.state != 2)
+                    .map(|s| {
+                        let dn = names.iter().find(|(i, _)| *i == s.device).map(|(_, n)| n.as_str()).unwrap_or("?");
+                        format!("processo {} {} su {dn}", s.pid, if s.state == 1 { "attivo" } else { "fermo" })
+                    })
+                    .collect();
+                v.dedup();
+                v.join(", ")
+            };
+            let now = self.started_at.elapsed().as_millis() as u64;
+            self.aligner.check(m, &tracks, now, &where_is);
+            if let Some(e) = m.error.lock().clone() {
+                error = Some(format!("cattura dell'audio: {e}"));
+            }
+        }
+        let render_err = self.shared.as_ref().and_then(|s| s.error.lock().clone());
+        self.status(error.or(render_err), failed)
+    }
+
+    fn status(&self, err: Option<String>, failed: &Mutex<Option<String>>) -> EngineStatus {
+        let running = self.render.as_ref().is_some_and(|h| !h.is_finished());
+        let sh = self.shared.as_ref();
+        let mut seen = HashSet::new();
+        let apps = self
+            .apps
+            .values()
+            .filter_map(|c| {
+                let ch = self.channel_of(&c.track.exe)?;
+                seen.insert(c.track.exe.clone()).then(|| EngineApp {
+                    app: c.track.exe.clone(),
+                    channel: ch.name.clone(),
+                    level: -120.0,
+                })
+            })
+            .collect();
+        EngineStatus {
+            devices: self
+                .names
+                .iter()
+                .map(|(id, n)| AudioDevice {
+                    id: id.clone(),
+                    name: n.clone(),
+                    default: Some(id) == self.cable_id.as_ref() && self.saved.is_some(),
+                })
+                .collect(),
+            running,
+            latency_ms: if running { sh.and_then(|s| s.latency_ms()).map(|v| v.round() as f64) } else { None },
+            error: err,
+            apps,
+            skipped: self.skipped.iter().map(|(a, w)| EngineSkipped { app: a.clone(), why: *w }).collect(),
+            mode: EngineMode::Exclusive,
+            output: if running { self.out_name.clone() } else { String::new() },
+            format: if running { self.format.map(|f| f.describe()).unwrap_or_default() } else { String::new() },
+            hw_volume: running && sh.is_some_and(|s| s.hw_volume.load(Ordering::Acquire)),
+            fallback: failed.lock().clone(),
+            pinned: self.pinned.clone(),
+        }
+    }
+}
+
+fn push_skip(v: &mut Vec<(String, SkipReason)>, exe: &str, why: SkipReason) {
+    if !v.iter().any(|(e, _)| e == exe) {
+        v.push((exe.to_string(), why));
+    }
+}
+
+fn stop_cap(c: Cap) {
+    c.track.stop.store(true, Ordering::Release);
+    if let Some(h) = c.handle {
+        let _ = h.join();
+    }
+}

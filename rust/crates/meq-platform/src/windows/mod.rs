@@ -1,6 +1,7 @@
 //! Windows: audio tramite Equalizer APO, app tramite l'helper nativo MinimalEQHelper.exe.
 
 pub mod apo;
+pub mod excl;
 pub mod helper;
 pub mod setup;
 
@@ -68,11 +69,14 @@ pub struct WindowsPaths {
 pub fn create_windows_platform(paths: WindowsPaths) -> Platform {
     let helper = helper::Helper::new(paths.helper.clone());
     let setup = setup::WindowsSetup::new(paths.helper.clone(), Arc::clone(&helper), paths.temp);
+    // motore nuovo in Rust; il motore di oggi resta nell'helper (ripiego e motore nuovo spento)
+    let router = excl::Router::new(Arc::clone(&helper), paths.helper.clone());
+    let monitor = excl::Monitor { helper: Arc::clone(&helper), router: Arc::clone(&router) };
     Platform {
         backend: Arc::new(apo::EqualizerApo::new(paths.helper)) as Arc<dyn AudioBackend>,
-        monitor: Arc::clone(&helper) as Arc<dyn AppMonitor>,
+        monitor: Arc::new(monitor) as Arc<dyn AppMonitor>,
         autostart: Arc::new(WindowsAutostart { exe: paths.exe }),
-        per_app: Some(Arc::clone(&helper) as Arc<dyn PerAppEngine>),
+        per_app: Some(router as Arc<dyn PerAppEngine>),
         setup: Some(Arc::new(setup) as Arc<dyn SetupProvider>),
         spectrum: Some(Arc::clone(&helper) as Arc<dyn SpectrumSource>),
         analysis: Some(Arc::clone(&helper) as Arc<dyn AnalysisSource>),

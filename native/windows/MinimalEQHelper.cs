@@ -282,6 +282,9 @@ namespace MinimalEQHelper
             lock (finishGate)
             {
                 engine.Shutdown();
+                // MinimalEQ chiuso (anche di colpo): se il motore nuovo (in Rust) aveva messo l'uscita
+                // predefinita su CABLE, torna quella di prima. Chiusura normale: l'ha già fatto lui.
+                ExclEngine.RestoreDefaults();
                 if (!engine.HasLeftovers) return;
                 try
                 {

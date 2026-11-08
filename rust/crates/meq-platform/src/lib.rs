@@ -1,12 +1,13 @@
 //! Tutto quello che tocca il sistema operativo: un modulo per sistema, come nella versione
 //! Electron (`src/main/platform/`). Il resto dell'app non sa su cosa sta girando.
 //!
-//! Su Windows il motore audio in esclusiva (WASAPI, cattura per processo, mix e uscita) resta
-//! quello nativo già presente nel repo: `native/windows/*.cs`, compilato in
-//! `MinimalEQHelper.exe`. È codice nativo che parla con l'app su stdin/stdout; riscriverlo in
-//! Rust non cambierebbe il percorso dell'audio, quindi la porta Rust lo riusa tale e quale.
+//! Su Windows il motore nuovo (esclusiva: cattura per processo, mix e uscita) è in Rust
+//! (`excl` + `windows/excl`). Il resto (app in primo piano, motore di oggi, spettro, analisi,
+//! catalogo, configurazione) passa ancora dal programma di supporto `MinimalEQHelper.exe`
+//! (`native/windows/*.cs`), che si porta in Rust a fasi.
 
 pub mod download;
+pub mod excl;
 pub mod run;
 
 #[cfg(target_os = "linux")]

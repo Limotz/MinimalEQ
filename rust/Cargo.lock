@@ -2058,9 +2058,12 @@ dependencies = [
  "base64 0.22.1",
  "md5",
  "meq-core",
+ "parking_lot",
  "serde",
  "serde_json",
  "ureq",
+ "windows",
+ "windows-core",
 ]
 
 [[package]]

@@ -1,0 +1,333 @@
+//! Controllo dell'allineamento (una volta al secondo, fuori dal thread audio): l'app sottratta da
+//! TUTTO deve sparire. Stessa logica del motore C# con le correzioni di questi giorni:
+//! - si prova lo spostamento in uso e ±1..3 pacchetti (10 ms);
+//! - l'app conta come "trovata" solo se uno spostamento spicca sugli altri (o la toglie oltre
+//!   30 dB): altrimenti resta senza EQ, invece di sottrarre fuori fase (rumore);
+//! - allineata a pacchetti interi ma con annullamento scarso: ricerca campione per campione.
+
+use super::log;
+use super::ring::Track;
+use std::collections::HashMap;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+
+#[derive(Default, Clone, Copy)]
+struct Timers {
+    low: Option<u64>,
+    fine: Option<u64>,
+    lost: Option<u64>,
+}
+
+fn older(t: Option<u64>, now: u64, ms: u64) -> bool {
+    t.is_none_or(|t| now.saturating_sub(t) > ms)
+}
+
+pub struct Aligner {
+    a: Vec<f32>,
+    x: Vec<f32>,
+    y: Vec<f32>,
+    timers: HashMap<u32, Timers>,
+}
+
+impl Default for Aligner {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Aligner {
+    pub fn new() -> Self {
+        Self { a: Vec::new(), x: Vec::new(), y: Vec::new(), timers: HashMap::new() }
+    }
+
+    /// `now` in ms; `where_is(exe)` descrive dove suona l'app (per il registro)
+    pub fn check(&mut self, master: &Track, apps: &[Arc<Track>], now: u64, where_is: &dyn Fn(&str) -> String) {
+        self.timers.retain(|pid, _| apps.iter().any(|a| a.pid == *pid));
+        if apps.is_empty() {
+            return;
+        }
+        let rate = master.rate as i64;
+        let n = (rate / 5) as usize; // 200 ms
+        let pk = rate / 100; // un pacchetto, 10 ms
+        let end = master.head() - rate / 10;
+        if end < n as i64 {
+            return;
+        }
+        self.a.resize(n * 2, 0.0);
+        self.x.resize(n * 2, 0.0);
+        master.read(end - n as i64, &mut self.a, n, Some(0));
+        let total: f64 = self.a.iter().map(|v| (*v as f64) * (*v as f64)).sum();
+        for c in apps {
+            if c.head() < 0 {
+                continue;
+            }
+            let mut tm = self.timers.get(&c.pid).copied().unwrap_or_default();
+            let keep = c.offset.load(Ordering::Acquire);
+            let (mut keep_res, mut energy) = (0.0f64, 0.0f64);
+            let (mut best_res, mut second_res, mut best_off) = (f64::MAX, f64::MAX, keep);
+            for off in [keep, keep - pk, keep + pk, keep - 2 * pk, keep + 2 * pk, keep - 3 * pk, keep + 3 * pk] {
+                c.read(end - n as i64, &mut self.x, n, Some(off));
+                let (mut res, mut e) = (0.0f64, 0.0f64);
+                for (a, x) in self.a.iter().zip(self.x.iter()) {
+                    let d = (*a - *x) as f64;
+                    res += d * d;
+                    e += (*x as f64) * (*x as f64);
+                }
+                if off == keep {
+                    keep_res = res;
+                    energy = e;
+                }
+                if res < best_res {
+                    second_res = best_res;
+                    best_res = res;
+                    best_off = off;
+                } else if res < second_res {
+                    second_res = res;
+                }
+            }
+            if energy < 1e-3 {
+                continue; // app in silenzio: niente da confrontare
+            }
+            // App molto più bassa del resto (oltre 20 dB sotto, es. una scheda quasi muta mentre
+            // suona Spotify): il confronto è dominato dall'altro audio e darebbe spostamenti a caso.
+            // Non si decide niente: resta com'era finché non si sente abbastanza.
+            if energy < total * 0.01 {
+                continue;
+            }
+            let db = |r: f64| 10.0 * (energy / r.max(1e-12)).log10();
+            // L'app si trova davvero nel tutto solo se uno spostamento spicca sugli altri (allineata
+            // toglie la sua energia, gli altri la aggiungono), o se il migliore la toglie quasi
+            // tutta (con musica molto regolare anche gli spostamenti vicini si somigliano).
+            let found = second_res - best_res > energy * 0.5 || best_res < energy * 0.001;
+            if !found {
+                // può essere spostata di una frazione di pacchetto (nessun pacchetto intero coincide):
+                // prima di arrendersi si cerca campione per campione (al massimo ogni 5 s)
+                if older(tm.fine, now, 5_000) {
+                    if self.fine(c, end, n, pk, keep, keep_res, energy, rate) {
+                        c.trusted.store(true, Ordering::Release);
+                        self.timers.insert(c.pid, tm);
+                        continue;
+                    }
+                    tm.fine = Some(now);
+                }
+                c.trusted.store(false, Ordering::Release);
+                c.set_last_cancel(db(keep_res));
+                if older(tm.lost, now, 10_000) {
+                    tm.lost = Some(now);
+                    log::add(format!(
+                        "{}: il suo audio non si ritrova nel tutto (annullamento {} dB): senza EQ finché non torna · {}",
+                        c.exe,
+                        db(keep_res).round(),
+                        where_is(&c.exe)
+                    ));
+                }
+                self.timers.insert(c.pid, tm);
+                continue;
+            }
+            c.set_last_cancel(db(keep_res));
+            let better = best_off != keep && keep_res - best_res > energy * 0.5;
+            if !c.trusted.load(Ordering::Acquire) {
+                // appena agganciata: si prende subito lo spostamento migliore e da qui si corregge
+                if better {
+                    c.offset.store(best_off, Ordering::Release);
+                    c.set_last_cancel(db(best_res));
+                }
+                log::add(format!(
+                    "{}: allineata{}, annullamento {} dB",
+                    c.exe,
+                    if better { format!(" (spostata di {} ms)", (best_off - keep) * 1000 / rate) } else { String::new() },
+                    c.last_cancel().round()
+                ));
+                c.trusted.store(true, Ordering::Release);
+            } else if better {
+                // sembra sfasata: da subito non si corregge più (suona com'è) invece di sottrarre
+                // sfasato; al prossimo controllo si prende lo spostamento giusto
+                c.trusted.store(false, Ordering::Release);
+                log::add(format!(
+                    "{}: sfasata di {} ms (annullamento {} dB): senza EQ finché non si riallinea",
+                    c.exe,
+                    (best_off - keep) * 1000 / rate,
+                    c.last_cancel().round()
+                ));
+            } else {
+                // allineata a pacchetti interi ma l'app non sparisce del tutto: resto udibile.
+                // Succede quando è spostata di una frazione di pacchetto: si cerca campione per campione.
+                let mut fixed = false;
+                if c.last_cancel() < 40.0 && older(tm.fine, now, 5_000) {
+                    fixed = self.fine(c, end, n, pk, keep, keep_res, energy, rate);
+                    if !fixed {
+                        tm.fine = Some(now);
+                    }
+                }
+                if c.last_cancel() < 40.0 && !fixed && older(tm.low, now, 10_000) {
+                    // può essere anche altro audio del PC insieme: solo registro
+                    tm.low = Some(now);
+                    log::add(format!(
+                        "{}: annullamento scarso {} dB (resta un po' dell'originale)",
+                        c.exe,
+                        c.last_cancel().round()
+                    ));
+                }
+            }
+            self.timers.insert(c.pid, tm);
+        }
+    }
+
+    /// Ricerca fine: spostamenti di singoli campioni entro ±1 pacchetto. Si adotta solo se toglie
+    /// davvero l'app (almeno metà della sua energia), così l'altro audio del PC non inganna.
+    #[allow(clippy::too_many_arguments)]
+    fn fine(&mut self, c: &Track, end: i64, n: usize, pk: i64, keep: i64, keep_res: f64, energy: f64, rate: i64) -> bool {
+        let m = n + 2 * pk as usize;
+        self.y.resize(m * 2, 0.0);
+        // y[g] = app allo spostamento in uso, da pk campioni prima
+        c.read(end - n as i64 - pk, &mut self.y, m, Some(keep));
+        let (mut best_d, mut best_res) = (0i64, keep_res);
+        for d in -pk..=pk {
+            if d == 0 {
+                continue;
+            }
+            let g0 = ((pk - d) * 2) as usize; // spostamento keep + d
+            let mut res = 0.0f64;
+            for i in 0..n * 2 {
+                let v = (self.a[i] - self.y[g0 + i]) as f64;
+                res += v * v;
+                if res >= best_res {
+                    break;
+                }
+            }
+            if res < best_res {
+                best_res = res;
+                best_d = d;
+            }
+        }
+        if best_d == 0 || keep_res - best_res <= energy * 0.5 {
+            return false;
+        }
+        c.offset.store(keep + best_d, Ordering::Release);
+        let db = 10.0 * (energy / best_res.max(1e-12)).log10();
+        c.set_last_cancel(db);
+        log::add(format!(
+            "{}: sfasata di {} campioni ({:.1} ms), corretta: annullamento {} dB",
+            c.exe,
+            best_d,
+            best_d as f64 * 1000.0 / rate as f64,
+            db.round()
+        ));
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::excl::ring::{Writer, HNS};
+
+    fn signal(n: usize, seed: u32) -> Vec<f32> {
+        let mut x = seed;
+        (0..n * 2)
+            .map(|_| {
+                x = x.wrapping_mul(1664525).wrapping_add(1013904223);
+                ((x >> 8) as f32 / (1u32 << 24) as f32 - 0.5) * 0.3
+            })
+            .collect()
+    }
+
+    /// TUTTO = app spostata di `shift` campioni + `other`; l'app è scritta senza spostamento
+    fn setup(shift: usize, other: f32) -> (Arc<Track>, Arc<Track>) {
+        let rate = 48000u32;
+        let frames = rate as usize * 2;
+        let app_sig = signal(frames, 7);
+        let noise = signal(frames, 99);
+        let master = Track::new(0, "tutto", rate, true);
+        let app = Track::new(5, "app.exe", rate, false);
+        let mut all = vec![0f32; frames * 2];
+        for f in 0..frames {
+            for ch in 0..2 {
+                let src = if f >= shift { app_sig[(f - shift) * 2 + ch] } else { 0.0 };
+                all[f * 2 + ch] = src + noise[f * 2 + ch] * other;
+            }
+        }
+        let mut mw = Writer::new(Arc::clone(&master), None);
+        let mut aw = Writer::new(Arc::clone(&app), None);
+        let pkt = 480;
+        for k in 0..frames / pkt {
+            let q = k as i64 * pkt as i64 * HNS / rate as i64;
+            mw.write(&all[k * pkt * 2..(k + 1) * pkt * 2], pkt, 0, q);
+            aw.write(&app_sig[k * pkt * 2..(k + 1) * pkt * 2], pkt, 0, q);
+        }
+        (master, app)
+    }
+
+    #[test]
+    fn aligned_app_is_trusted() {
+        let (m, a) = setup(0, 0.0);
+        let mut al = Aligner::new();
+        al.check(&m, &[Arc::clone(&a)], 0, &|_| String::new());
+        assert!(a.trusted.load(Ordering::Acquire));
+        assert!(a.last_cancel() > 60.0);
+    }
+
+    #[test]
+    fn whole_packet_shift_is_found() {
+        let (m, a) = setup(480, 0.5);
+        let mut al = Aligner::new();
+        al.check(&m, &[Arc::clone(&a)], 0, &|_| String::new());
+        assert_eq!(a.offset.load(Ordering::Acquire), 480);
+        assert!(a.trusted.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn sub_packet_shift_is_fixed_by_fine_search() {
+        let (m, a) = setup(137, 0.0);
+        let mut al = Aligner::new();
+        al.check(&m, &[Arc::clone(&a)], 0, &|_| String::new()); // si fida a pacchetti interi
+        al.check(&m, &[Arc::clone(&a)], 1000, &|_| String::new()); // ricerca fine
+        assert_eq!(a.offset.load(Ordering::Acquire), 137);
+        assert!(a.last_cancel() > 60.0);
+    }
+
+    /// app 30 dB sotto l'altro audio: nessuna decisione (né spostamenti né "sfasata")
+    #[test]
+    fn very_quiet_app_is_left_alone() {
+        let rate = 48000u32;
+        let frames = rate as usize;
+        let master = Track::new(0, "tutto", rate, true);
+        let app = Track::new(5, "app.exe", rate, false);
+        let loud = signal(frames, 3);
+        let quiet: Vec<f32> = signal(frames, 4).iter().map(|v| v * 0.03).collect();
+        let mix: Vec<f32> = loud.iter().zip(quiet.iter()).map(|(a, b)| a + b).collect();
+        let mut mw = Writer::new(Arc::clone(&master), None);
+        let mut aw = Writer::new(Arc::clone(&app), None);
+        for k in 0..frames / 480 {
+            let q = k as i64 * 480 * HNS / rate as i64;
+            mw.write(&mix[k * 960..(k + 1) * 960], 480, 0, q);
+            aw.write(&quiet[k * 960..(k + 1) * 960], 480, 0, q);
+        }
+        app.trusted.store(true, Ordering::Release);
+        let mut al = Aligner::new();
+        al.check(&master, &[Arc::clone(&app)], 0, &|_| String::new());
+        assert!(app.trusted.load(Ordering::Acquire));
+        assert_eq!(app.offset.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn app_missing_from_mix_is_not_trusted() {
+        let rate = 48000u32;
+        let frames = rate as usize;
+        let master = Track::new(0, "tutto", rate, true);
+        let app = Track::new(5, "app.exe", rate, false);
+        let other = signal(frames, 3);
+        let mine = signal(frames, 4);
+        let mut mw = Writer::new(Arc::clone(&master), None);
+        let mut aw = Writer::new(Arc::clone(&app), None);
+        for k in 0..frames / 480 {
+            let q = k as i64 * 480 * HNS / rate as i64;
+            mw.write(&other[k * 960..(k + 1) * 960], 480, 0, q);
+            aw.write(&mine[k * 960..(k + 1) * 960], 480, 0, q);
+        }
+        app.trusted.store(true, Ordering::Release);
+        let mut al = Aligner::new();
+        al.check(&master, &[Arc::clone(&app)], 0, &|_| String::new());
+        assert!(!app.trusted.load(Ordering::Acquire));
+    }
+}

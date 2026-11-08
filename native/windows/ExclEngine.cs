@@ -57,6 +57,36 @@ namespace MinimalEQHelper
     // Registro degli eventi del motore (%APPDATA%\MinimalEQ\engine.log): scatti, app che si sganciano o
     // si riallineano, volume, riavvii dell'uscita. Serve a capire un disturbo sapendo solo l'ora.
     // I thread audio mettono in coda (niente file nel thread in tempo reale); scrive Tick, ogni secondo.
+    // pid -> pid del processo padre (istantanea dei processi di Windows)
+    static class ProcTree
+    {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct PROCESSENTRY32W
+        {
+            public int dwSize, cntUsage, th32ProcessID; public IntPtr th32DefaultHeapID; public int th32ModuleID, cntThreads, th32ParentProcessID, pcPriClassBase, dwFlags;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szExeFile;
+        }
+        [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr CreateToolhelp32Snapshot(int flags, int pid);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32FirstW(IntPtr snap, ref PROCESSENTRY32W e);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32NextW(IntPtr snap, ref PROCESSENTRY32W e);
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+
+        public static Dictionary<int, int> Parents()
+        {
+            var r = new Dictionary<int, int>();
+            IntPtr snap = CreateToolhelp32Snapshot(2, 0);
+            if (snap == IntPtr.Zero || snap == new IntPtr(-1)) return r;
+            try
+            {
+                var e = new PROCESSENTRY32W { dwSize = Marshal.SizeOf(typeof(PROCESSENTRY32W)) };
+                for (bool ok = Process32FirstW(snap, ref e); ok; ok = Process32NextW(snap, ref e))
+                    if (e.th32ParentProcessID != e.th32ProcessID) r[e.th32ProcessID] = e.th32ParentProcessID;
+            }
+            finally { CloseHandle(snap); }
+            return r;
+        }
+    }
+
     static class EngineLog
     {
         static readonly string FilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MinimalEQ", "engine.log");
@@ -130,6 +160,9 @@ namespace MinimalEQHelper
         public readonly Queue<long[]> Times = new Queue<long[]>(); // solo TUTTO: (qpc, indice) dei pacchetti recenti
         public long LastQpc, Offset, PendingOff = long.MinValue, Gaps;
         public double LastCancel = double.NaN;        // ultima verifica: di quanti dB sparisce l'app sottratta da TUTTO
+        public int LowCancelTick = -100000;           // ultima riga "annullamento scarso" nel registro
+        public int FineTick = -100000;
+        public int LostTick = -100000;                // ultima ricerca fine senza risultato
         // allineamento confermato dal controllo: finché non lo è (appena agganciata o riagganciata dopo un
         // buco) l'app non si corregge e suona com'è, invece di una sottrazione sfasata (suono metallico)
         public volatile bool Trusted;
@@ -351,6 +384,8 @@ namespace MinimalEQHelper
         OutFormat format;
         LoopCap all;
         readonly Dictionary<int, LoopCap> apps = new Dictionary<int, LoopCap>();
+        readonly HashSet<int> dupLogged = new HashSet<int>();
+        volatile List<SessionInfo> lastSessions = new List<SessionInfo>();
         Thread renderTh; volatile bool renderStop; volatile string renderError; volatile bool renderFatal;
         volatile Plan plan;
         volatile float latencyMs = -1;
@@ -373,7 +408,10 @@ namespace MinimalEQHelper
             public Dictionary<string, FilterSet> Corr = new Dictionary<string, FilterSet>();
         }
 
-        public ExclEngine() { RestoreDefaults(); }
+        // Il motore nuovo ora è in Rust (dentro MinimalEQ): l'uscita predefinita rimasta su CABLE la
+        // rimette lui all'avvio. Qui non si tocca, altrimenti un riavvio dell'helper la toglierebbe
+        // mentre il motore Rust suona. (Dopo una chiusura brusca di MinimalEQ la rimette Finish.)
+        public ExclEngine() { }
 
         // {"on":true,"exclusive":true,"base":{"gain":-3,"filters":[[f,g,q]...]},"channels":[...]}
         public void Configure(string json)
@@ -638,6 +676,7 @@ namespace MinimalEQHelper
 
             // sessioni: chi suona dove, chi usa il microfono (ingressi solo letti)
             var sessions = Sessions(0);
+            lastSessions = sessions;
             var until = DateTime.UtcNow.AddSeconds(15);
             foreach (var m in Sessions(1)) if (m.State == 1) micUntil[m.Exe] = until;
 
@@ -666,6 +705,25 @@ namespace MinimalEQHelper
                 if (p == null || !p.Corr.ContainsKey(ch.Name)) continue;
                 want[s.Pid] = s;
             }
+            // La cattura di un processo include anche i suoi figli: se padre e figlio hanno entrambi una
+            // sessione (es. una vecchia rimasta al processo principale di Edge o Spotify), l'audio del
+            // figlio verrebbe tolto e corretto due volte (suono alterato, allineamento in apparenza buono).
+            // Si tiene solo il più in alto.
+            if (want.Count > 1)
+            {
+                var parents = ProcTree.Parents();
+                foreach (var pid in want.Keys.ToList())
+                {
+                    int up = pid;
+                    for (int depth = 0; depth < 32 && parents.TryGetValue(up, out up) && up > 4; depth++)
+                        if (want.ContainsKey(up))
+                        {
+                            if (!apps.ContainsKey(pid) && dupLogged.Add(pid)) EngineLog.Add(want[pid].Exe + ": processo " + pid + " già incluso nella cattura del processo " + up + ", non si cattura due volte");
+                            want.Remove(pid);
+                            break;
+                        }
+                }
+            }
             lock (gate)
             {
                 foreach (var kv in want)
@@ -676,9 +734,10 @@ namespace MinimalEQHelper
                     c = new LoopCap(kv.Key, false, kv.Value.Exe, format.Rate) { IndexOf = master.IndexOfQpc, Channel = chans.FirstOrDefault(x => x.Apps.Contains(kv.Value.Exe)) };
                     apps[kv.Key] = c;
                     c.Start();
+                    EngineLog.Add(kv.Value.Exe + ": cattura avviata (processo " + kv.Key + ")");
                 }
                 foreach (var pid in apps.Keys.ToList())
-                    if (!want.ContainsKey(pid)) { apps[pid].Stop(); apps.Remove(pid); }
+                    if (!want.ContainsKey(pid)) { EngineLog.Add(apps[pid].Exe + ": cattura fermata (processo " + pid + ")"); apps[pid].Stop(); apps.Remove(pid); }
                 foreach (var c in apps.Values) if (c.Error != null) error = c.Exe + ": " + c.Error;
             }
             CheckAlign();
@@ -743,15 +802,38 @@ namespace MinimalEQHelper
             foreach (var c in list)
             {
                 if (c.Head < 0) continue;
-                long keep = c.Offset, bestOff = keep; double keepRes = 0, bestRes = double.MaxValue, energy = 0;
+                long keep = c.Offset, bestOff = keep; double keepRes = 0, bestRes = double.MaxValue, secondRes = double.MaxValue, energy = 0;
                 foreach (var off in new[] { keep, keep - pk, keep + pk, keep - 2 * pk, keep + 2 * pk, keep - 3 * pk, keep + 3 * pk })
                 {
                     c.Read(end - N, X, N, off);
                     double res = 0, e = 0; for (int i = 0; i < N * 2; i++) { double d = A[i] - X[i]; res += d * d; e += X[i] * X[i]; }
                     if (off == keep) { keepRes = res; energy = e; }
-                    if (res < bestRes) { bestRes = res; bestOff = off; }
+                    if (res < bestRes) { secondRes = bestRes; bestRes = res; bestOff = off; }
+                    else if (res < secondRes) secondRes = res;
                 }
                 if (energy < 1e-3) continue; // app in silenzio: niente da confrontare
+                // L'app si trova davvero nel tutto solo se uno spostamento spicca sugli altri (allineata
+                // toglie la sua energia, gli altri la aggiungono). Se nessuno spicca l'app non è (più) nel
+                // tutto o non coincide: sottrarla aggiungerebbe solo rumore. Si resta senza EQ e si riprova,
+                // senza saltare avanti e indietro tra "allineata" e "sfasata" ogni secondo.
+                // (con musica molto regolare anche gli spostamenti vicini si somigliano: se però il migliore
+                // la toglie quasi tutta, oltre 30 dB, l'app c'è di sicuro)
+                bool found = secondRes - bestRes > energy * 0.5 || bestRes < energy * 0.001;
+                if (!found)
+                {
+                    if (c.Trusted) { c.Trusted = false; c.PendingOff = long.MinValue; }
+                    c.LastCancel = 10 * Math.Log10(energy / Math.Max(keepRes, 1e-12));
+                    if (Environment.TickCount - c.LostTick > 10000)
+                    {
+                        c.LostTick = Environment.TickCount;
+                        // dove suona davvero l'app (stato 1 = attiva): se non è su CABLE non è nel tutto
+                        var where = lastSessions.Where(s => s.Exe == c.Exe && s.State != 2)
+                            .Select(s => "processo " + s.Pid + (s.State == 1 ? " attivo" : " fermo") + " su " + (s.Device != null && names.ContainsKey(s.Device) ? names[s.Device] : "?"))
+                            .Distinct().ToList();
+                        EngineLog.Add(c.Exe + ": il suo audio non si ritrova nel tutto (annullamento " + Math.Round(c.LastCancel) + " dB): senza EQ finché non torna · " + string.Join(", ", where));
+                    }
+                    continue;
+                }
                 c.LastCancel = 10 * Math.Log10(energy / Math.Max(keepRes, 1e-12));
                 // Il resto contiene anche l'altro audio del PC (es. YouTube), che non cambia con lo
                 // spostamento: conta solo quanto scende. Disallineata di un pacchetto, l'app aggiunge
@@ -772,8 +854,52 @@ namespace MinimalEQHelper
                     c.Trusted = false; c.PendingOff = long.MinValue;
                     EngineLog.Add(c.Exe + ": sfasata di " + ((bestOff - keep) * 1000 / rate) + " ms (annullamento " + Math.Round(c.LastCancel) + " dB): senza EQ finché non si riallinea");
                 }
-                else c.PendingOff = long.MinValue;
+                else
+                {
+                    c.PendingOff = long.MinValue;
+                    // allineata a pacchetti interi ma l'app non sparisce del tutto: resto udibile (fruscio).
+                    // Succede quando l'app è spostata di una frazione di pacchetto: si cerca campione per campione.
+                    // (se non trova niente si riprova dopo 5 s: con altro audio insieme resta "scarso" di suo)
+                    bool fixedFine = false;
+                    if (c.LastCancel < 40 && Environment.TickCount - c.FineTick > 5000)
+                    {
+                        fixedFine = FineAlign(c, A, end, N, pk, keep, keepRes, energy, rate);
+                        if (!fixedFine) c.FineTick = Environment.TickCount;
+                    }
+                    if (c.LastCancel < 40 && !fixedFine
+                        && Environment.TickCount - c.LowCancelTick > 10000)
+                    {
+                        // può essere anche altro audio del PC insieme (non cambia con lo spostamento): solo registro
+                        c.LowCancelTick = Environment.TickCount;
+                        EngineLog.Add(c.Exe + ": annullamento scarso " + Math.Round(c.LastCancel) + " dB (resta un po' dell'originale)");
+                    }
+                }
             }
+        }
+
+        // Ricerca fine: spostamenti di singoli campioni entro ±1 pacchetto dallo spostamento in uso. Il
+        // resto |A - X(d)|² = |A|² - 2·Σ A·X(d) + |X(d)|²: si cerca il d con il resto più basso. Si
+        // adotta solo se toglie davvero l'app (stesso criterio dei pacchetti interi: almeno metà della sua
+        // energia), così l'altro audio del PC non inganna. ~20 ms di calcolo, e solo quando serve.
+        bool FineAlign(LoopCap c, float[] A, long end, int N, int pk, long keep, double keepRes, double energy, int rate)
+        {
+            int M = N + 2 * pk;
+            var Y = new float[M * 2];
+            c.Read(end - N - pk, Y, M, keep); // Y[g] = app a spostamento keep, da pk campioni prima
+            long bestD = 0; double bestRes = keepRes;
+            for (int d = -pk; d <= pk; d++)
+            {
+                if (d == 0) continue;
+                int g0 = (pk - d) * 2; // spostamento keep + d: A[f] contro Y[f + pk - d]
+                double res = 0;
+                for (int i = 0; i < N * 2; i++) { double v = A[i] - Y[g0 + i]; res += v * v; if (res >= bestRes) break; }
+                if (res < bestRes) { bestRes = res; bestD = d; }
+            }
+            if (bestD == 0 || keepRes - bestRes <= energy * 0.5) return false;
+            lock (c) c.Offset = keep + bestD;
+            c.LastCancel = 10 * Math.Log10(energy / Math.Max(bestRes, 1e-12));
+            EngineLog.Add(c.Exe + ": sfasata di " + bestD + " campioni (" + (bestD * 1000.0 / rate).ToString("0.0", CultureInfo.InvariantCulture) + " ms), corretta: annullamento " + Math.Round(c.LastCancel) + " dB");
+            return true;
         }
 
         // ---------- uscita vera in esclusiva ----------
@@ -1005,6 +1131,16 @@ namespace MinimalEQHelper
                         if (fadeIn) { for (int i = 0; i < frames; i++) { float k = (i + 1f) / frames; outb[i * 2] *= k; outb[i * 2 + 1] *= k; } fadeIn = false; }
                     }
                     lastL = outb[frames * 2 - 2]; lastR = outb[frames * 2 - 1];
+                    // un valore non valido (NaN/infinito) in un filtro resterebbe lì per sempre e al DAC
+                    // arriverebbe rumore a tutto volume: si azzera la catena e si scrive nel registro
+                    if (float.IsNaN(lastL) || float.IsInfinity(lastL) || float.IsNaN(lastR) || float.IsInfinity(lastR))
+                    {
+                        EngineLog.Add("audio non valido in uscita (NaN): filtri azzerati");
+                        baseEq.Reset(); specEq.Reset(); fifoLen = 0; frac = 0; src = -1;
+                        List<LoopCap> all2; lock (gate) all2 = apps.Values.ToList();
+                        foreach (var c in all2) c.Corr.Reset();
+                        Array.Clear(outb, 0, outb.Length); lastL = lastR = 0;
+                    }
                     var sp = SpectrumCapture.Current;
                     if (sp != null && specCh == null) sp.Feed(outb, frames, rate);
                     // float -> formato dell'uscita; stereo sui primi due canali (mono: media)
