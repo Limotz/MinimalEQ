@@ -235,7 +235,8 @@ button { cursor: pointer; }
 .add-row { width: 100%; height: 34px; border: 0; border-radius: 6px; background: transparent; text-align: left; padding: 0 14px; }
 .add-row:hover { background: var(--hover); }
 /* Analisi intelligente: stessa forma di salva/annulla, nel colore delle onde per farla notare */
-.icon-btn.smart { color: var(--wave); background: color-mix(in srgb, var(--wave) 16%, var(--card)); margin-right: 2px; }
+.icon-btn.smart { color: var(--wave); background: color-mix(in srgb, var(--wave) 16%, var(--card)); }
+.icon-btn.smart svg.smart-ic { width: 21px; height: 21px; stroke-width: 1.7; }
 .icon-btn.smart:hover { background: color-mix(in srgb, var(--wave) 28%, var(--card)); }
 
 .opt { height: 34px; display: flex; align-items: center; padding: 0 12px 0 14px; border-radius: 6px; cursor: pointer; position: relative; border: 0; background: transparent; width: 100%; text-align: left; }
@@ -312,6 +313,7 @@ button { cursor: pointer; }
   width: 44px; height: 44px; flex: none; display: grid; place-items: center; border-radius: 12px; font-size: 22px;
   color: var(--wave); background: color-mix(in srgb, var(--wave) 16%, transparent);
 }
+.an-logo svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .an-block { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
 .an-list { display: flex; flex-direction: column; gap: 2px; padding: 4px; border-radius: 12px; background: var(--card); }
 .an-opt {
