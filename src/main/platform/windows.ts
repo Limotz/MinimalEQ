@@ -209,6 +209,7 @@ class HelperMonitor implements AppMonitor, PerAppEngine, SpectrumSource {
       mode: e.mode === 'exclusive' ? 'exclusive' : 'shared',
       output: typeof e.output === 'string' ? e.output.slice(0, 120) : '',
       format: typeof e.format === 'string' ? e.format.slice(0, 60) : '',
+      hwVolume: e.hwVolume === true,
       fallback: typeof e.fallback === 'string' ? e.fallback.slice(0, 300) : null,
       pinned: (Array.isArray(e.pinned) ? e.pinned : []).filter((x): x is string => typeof x === 'string').slice(0, 20),
     };

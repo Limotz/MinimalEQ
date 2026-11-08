@@ -63,6 +63,7 @@ export interface EngineStatus {
   mode: 'shared' | 'exclusive';
   output: string;
   format: string;
+  hwVolume: boolean;
   fallback: string | null;
   pinned: string[];
 }

@@ -491,7 +491,7 @@ function buildSettingsPanel(): void {
     if (st.settings.NewEngine && st.settings.PerApp) {
       const info = pa.fallback ? `Non disponibile su questa uscita: ${pa.fallback}.`
         : pa.mode === 'exclusive' && pa.output
-          ? `Suona su «${pa.output}»${pa.format ? ' · ' + pa.format : ''}${pa.latencyMs ? ' · ritardo ~' + pa.latencyMs + ' ms' : ''}. Per cambiare uscita usa il menu del volume di Windows.`
+          ? `Suona su «${pa.output}»${pa.format ? ' · ' + pa.format : ''}${pa.hwVolume ? ' · volume sul dispositivo' : ''}${pa.latencyMs ? ' · ritardo ~' + pa.latencyMs + ' ms' : ''}. Per cambiare uscita usa il menu del volume di Windows.`
           : 'Avvio…';
       panel.appendChild(el('p', 'panel-note', info));
     } else if (st.settings.NewEngine) {

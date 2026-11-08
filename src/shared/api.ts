@@ -120,6 +120,7 @@ export interface PerAppState {
   mode: 'shared' | 'exclusive';
   output: string;              // uscita vera (es. "Cuffie"), vuoto se non sta suonando
   format: string;              // es. "24 bit · 48 kHz"
+  hwVolume: boolean;           // il volume lo regola l'uscita stessa (hardware)
   fallback: string | null;     // il motore nuovo non può funzionare qui: si usa quello di oggi (motivo)
   pinned: string[];            // app impostate direttamente sull'uscita vera: in esclusiva restano mute
 }

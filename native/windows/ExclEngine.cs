@@ -39,6 +39,19 @@ namespace MinimalEQHelper
         [PreserveSig] int GetChannelVolumeLevelScalar(int c, out float l);
         [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool m, IntPtr g);
         [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool m);
+        [PreserveSig] int GetVolumeStepInfo(out uint step, out uint count);
+        [PreserveSig] int VolumeStepUp(IntPtr g);
+        [PreserveSig] int VolumeStepDown(IntPtr g);
+        [PreserveSig] int QueryHardwareSupport(out uint mask);
+        [PreserveSig] int GetVolumeRange(out float min, out float max, out float inc);
+    }
+
+    // Servizio "multimedia" di Windows (MMCSS): i thread audio hanno la precedenza anche quando un gioco
+    // carica la CPU, così le catture non arrivano in ritardo e basta meno anticipo (meno ritardo)
+    static class Mmcss
+    {
+        [DllImport("avrt.dll", CharSet = CharSet.Unicode)] static extern IntPtr AvSetMmThreadCharacteristics(string task, ref int index);
+        public static void Join(string task) { try { int i = 0; AvSetMmThreadCharacteristics(task, ref i); } catch { } }
     }
 
     // Catena di filtri con il suo stato (uno per ogni flusso che filtra)
@@ -142,6 +155,7 @@ namespace MinimalEQHelper
 
         void Run()
         {
+            Mmcss.Join("Audio");
             IntPtr prm = IntPtr.Zero, var = IntPtr.Zero, fmt = IntPtr.Zero;
             IAudioClient cl = null; IAudioCaptureClient cap = null;
             var ev = new AutoResetEvent(false);
@@ -297,6 +311,9 @@ namespace MinimalEQHelper
         Thread renderTh; volatile bool renderStop; volatile string renderError; volatile bool renderFatal;
         volatile Plan plan;
         volatile float latencyMs = -1;
+        volatile bool hwVolume;
+        int lastLead; // anticipo raggiunto (frame): si riparte da lì quando l'uscita si riapre
+        volatile bool volFromDac; // alla prima sincronizzazione vince il volume dell'uscita vera (altrimenti quello di CABLE)
         long underruns;
         readonly List<string> pinned = new List<string>();
         readonly Dictionary<string, int> pinTicks = new Dictionary<string, int>();
@@ -515,6 +532,8 @@ namespace MinimalEQHelper
                 // si parte: l'uscita vera è quella predefinita adesso (o quella di prima, se era già su CABLE)
                 savedDefaults = new string[3];
                 string prev = null;
+                // stavi ascoltando direttamente l'uscita vera: il volume da tenere è il suo, non quello (vecchio) di CABLE
+                volFromDac = def[0] != cableId;
                 try { if (File.Exists(StateFile)) { var l = File.ReadAllLines(StateFile); if (l.Length >= 3) savedDefaults = l.Take(3).Select(x => x.Length > 0 ? x : null).ToArray(); } } catch { }
                 for (int role = 0; role < 3; role++) if (real(def[role])) savedDefaults[role] = def[role];
                 prev = real(savedDefaults[0]) ? savedDefaults[0] : outs.FirstOrDefault(real);
@@ -702,9 +721,39 @@ namespace MinimalEQHelper
 
         // ---------- uscita vera in esclusiva ----------
 
+        // Volume hardware: CABLE (che regoli con i tasti e il menu del volume) e l'uscita vera restano
+        // allineati nei due sensi; il suono esce a piena scala e lo abbassa il DAC, senza perdere bit.
+        // Alla prima chiamata vince l'uscita vera: il volume resta quello che avevi prima di accendere.
+        // Restituisce il guadagno software: 1, oppure 0 se è muto (anche per le uscite senza muto hardware).
+        static float SyncVolume(IAudioEndpointVolume cab, IAudioEndpointVolume dac, ref float[] last, bool dacFirst)
+        {
+            float cv, dv; bool cm, dm;
+            if (cab.GetMasterVolumeLevelScalar(out cv) != 0 || dac.GetMasterVolumeLevelScalar(out dv) != 0) return 1;
+            if (cab.GetMute(out cm) != 0) cm = false;
+            if (dac.GetMute(out dm) != 0) dm = false;
+            // chi è cambiato dall'ultima volta vince; la prima volta vince l'uscita vera solo se è quella
+            // che stavi già sentendo (dacFirst), altrimenti CABLE: il volume non salta mai all'accensione
+            bool lm = last != null && last[1] > 0.5f;
+            bool volFromDac = last == null ? dacFirst : Math.Abs(dv - last[0]) > 0.001f && Math.Abs(cv - last[0]) <= 0.001f;
+            bool muteFromDac = last == null ? dacFirst : dm != lm && cm == lm;
+            if (Math.Abs(cv - dv) > 0.001f)
+            {
+                if (volFromDac) { cab.SetMasterVolumeLevelScalar(dv, IntPtr.Zero); cv = dv; }
+                else { dac.SetMasterVolumeLevelScalar(cv, IntPtr.Zero); dv = cv; }
+            }
+            if (cm != dm)
+            {
+                if (muteFromDac) { cab.SetMute(dm, IntPtr.Zero); cm = dm; }
+                else { dac.SetMute(cm, IntPtr.Zero); dm = cm; }
+            }
+            last = new[] { cv, cm ? 1f : 0f };
+            return cm ? 0 : 1;
+        }
+
         void Render()
         {
-            IAudioClient cl = null; IAudioRenderClient rc = null; IAudioEndpointVolume vol = null;
+            Mmcss.Join("Pro Audio");
+            IAudioClient cl = null; IAudioRenderClient rc = null; IAudioEndpointVolume vol = null, dvol = null;
             IntPtr fmtPtr = IntPtr.Zero;
             var ev = new AutoResetEvent(false);
             var f = format; var master = all; string id = outId, cable = cableId;
@@ -719,6 +768,16 @@ namespace MinimalEQHelper
                     if (cdev.Activate(ref viid, 0x17, IntPtr.Zero, out vo) == 0) vol = (IAudioEndpointVolume)vo;
                     Marshal.ReleaseComObject(cdev);
                 }
+                {
+                    // volume dell'uscita vera: se è hardware (lo regola il DAC stesso) vale anche in esclusiva
+                    var viid = typeof(IAudioEndpointVolume).GUID; object vo; uint hw;
+                    if (dev.Activate(ref viid, 0x17, IntPtr.Zero, out vo) == 0)
+                    {
+                        var dv = (IAudioEndpointVolume)vo;
+                        if (dv.QueryHardwareSupport(out hw) == 0 && (hw & 1) != 0) dvol = dv; else Marshal.ReleaseComObject(dv);
+                    }
+                }
+                hwVolume = dvol != null;
                 var iid = typeof(IAudioClient).GUID;
                 Func<IAudioClient> activate = () => { object a; if (dev.Activate(ref iid, 0x17, IntPtr.Zero, out a) != 0) throw new Exception("uscita non disponibile"); return (IAudioClient)a; };
                 cl = activate();
@@ -761,9 +820,16 @@ namespace MinimalEQHelper
                 // Deriva tra gli orologi (CABLE/TUTTO e uscita vera): invece di saltare o ripetere un campione
                 // (a scatti = suono granuloso, "robotico") si ricampiona di continuo con un rapporto vicinissimo
                 // a 1 (al massimo ±0,2%), regolato in modo morbido su quanto si è avanti rispetto a TUTTO.
-                int Lead = rate * 25 / 1000, Max = rate * 90 / 1000;
+                // Anticipo su TUTTO (= ritardo aggiunto): TUTTO arriva a pacchetti da 10 ms con pochi ms di
+                // variazione, ma ogni tanto Windows lo consegna più tardi: si parte da 15 ms. Se arriva tardi
+                // (scatto) si allarga di 5 ms, fino a 30; dopo 2 minuti senza scatti si stringe di 1 ms.
+                int LeadMin = rate * 15 / 1000, LeadMax = rate * 30 / 1000, Max = rate * 90 / 1000;
+                int Lead = Math.Max(LeadMin, Math.Min(LeadMax, lastLead > 0 ? lastLead : LeadMin));
+                int calmSince = Environment.TickCount;
                 long src = -1; double frac = 0, avg = Lead; int sinceVol = 1000;
                 float gain = 1;
+                float lastL = 0, lastR = 0; bool fadeIn = false; // scatto: si sfuma invece di tagliare
+                float[] volSync = null; // ultimi valori allineati: volume, muto (1/0)
                 IntPtr d0; if (rc.GetBuffer(frames, out d0) == 0) rc.ReleaseBuffer(frames, 2); // primo buffer muto
                 cl.Start();
                 while (!renderStop)
@@ -772,11 +838,16 @@ namespace MinimalEQHelper
                     // volume e muto di Windows (ora regolano CABLE): ogni ~50 ms
                     if (vol != null && ++sinceVol >= 10)
                     {
-                        sinceVol = 0; float db; bool m;
-                        float g = 1;
-                        if (vol.GetMasterVolumeLevel(out db) == 0) g = (float)Math.Pow(10, db / 20);
-                        if (vol.GetMute(out m) == 0 && m) g = 0;
-                        gain = g;
+                        sinceVol = 0;
+                        if (dvol != null) { gain = SyncVolume(vol, dvol, ref volSync, volFromDac); volFromDac = false; }
+                        else
+                        {
+                            float db; bool m;
+                            float g = 1;
+                            if (vol.GetMasterVolumeLevel(out db) == 0) g = (float)Math.Pow(10, db / 20);
+                            if (vol.GetMute(out m) == 0 && m) g = 0;
+                            gain = g;
+                        }
                     }
                     var p = plan;
                     long head = master.Head;
@@ -786,15 +857,26 @@ namespace MinimalEQHelper
                     {
                         if (src < 0) { src = head - Lead; fifoLen = 0; frac = 0; avg = Lead; }
                         double ahead = head - src + fifoLen - frac;
-                        if (ahead < frames || ahead > Max) { Interlocked.Increment(ref underruns); src = head - Lead; fifoLen = 0; frac = 0; avg = Lead; silent = true; }
+                        if (ahead < frames || ahead > Max)
+                        {
+                            if (ahead < frames) { Interlocked.Increment(ref underruns); Lead = Math.Min(LeadMax, Lead + rate * 5 / 1000); lastLead = Lead; }
+                            calmSince = Environment.TickCount;
+                            src = head - Lead; fifoLen = 0; frac = 0; avg = Lead; silent = true;
+                        }
                         else
                         {
                             avg += (ahead - avg) * 0.005;
+                            if (Lead > LeadMin && Environment.TickCount - calmSince > 120000) { Lead -= rate / 1000; lastLead = Lead; calmSince = Environment.TickCount; }
                             // 1 ms di troppo (48 campioni) = +0,01%: si recupera in ~10 s senza che si senta
                             ratio = 1 + Math.Max(-0.002, Math.Min(0.002, (avg - Lead) * 2e-6 * 48000 / rate));
                         }
                     }
-                    if (silent) Array.Clear(outb, 0, frames * 2);
+                    if (silent)
+                    {
+                        // dall'ultimo campione suonato a zero, senza salto (un taglio netto = graffio)
+                        for (int i = 0; i < frames; i++) { float k = 1 - (i + 1f) / frames; outb[i * 2] = lastL * k; outb[i * 2 + 1] = lastR * k; }
+                        fadeIn = true;
+                    }
                     else
                     {
                         // quanta sorgente serve per questo blocco (interpolazione lineare: anche il campione dopo)
@@ -830,7 +912,9 @@ namespace MinimalEQHelper
                         int used = Math.Min((int)frac, fifoLen);
                         Array.Copy(fifo, used * 2, fifo, 0, (fifoLen - used) * 2);
                         fifoLen -= used; frac -= used;
+                        if (fadeIn) { for (int i = 0; i < frames; i++) { float k = (i + 1f) / frames; outb[i * 2] *= k; outb[i * 2 + 1] *= k; } fadeIn = false; }
                     }
+                    lastL = outb[frames * 2 - 2]; lastR = outb[frames * 2 - 1];
                     var sp = SpectrumCapture.Current;
                     if (sp != null) sp.Feed(outb, frames, rate);
                     // float -> formato dell'uscita; stereo sui primi due canali (mono: media)
@@ -864,6 +948,8 @@ namespace MinimalEQHelper
                 if (rc != null) Marshal.ReleaseComObject(rc);
                 if (cl != null) Marshal.ReleaseComObject(cl);
                 if (vol != null) Marshal.ReleaseComObject(vol);
+                if (dvol != null) Marshal.ReleaseComObject(dvol);
+                hwVolume = false;
                 if (fmtPtr != IntPtr.Zero) Marshal.FreeHGlobal(fmtPtr);
                 ev.Dispose();
             }
@@ -890,6 +976,7 @@ namespace MinimalEQHelper
             sb.Append(",\"underruns\":").Append(Interlocked.Read(ref underruns));
             sb.Append(",\"output\":").Append(Program.Json(running ? outName : ""));
             sb.Append(",\"format\":").Append(Program.Json(running && format != null ? format.ToString() : ""));
+            sb.Append(",\"hwVolume\":").Append(running && hwVolume ? "true" : "false");
             sb.Append(",\"fallback\":").Append(Failed == null ? "null" : Program.Json(Failed));
             sb.Append(",\"error\":").Append(err == null ? "null" : Program.Json(err));
             sb.Append(",\"pinned\":[").Append(string.Join(",", pinned.Select(Program.Json))).Append(']');

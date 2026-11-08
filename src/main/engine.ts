@@ -66,6 +66,7 @@ export class Engine extends EventEmitter<{ change: []; applyError: [string] }> {
       mode: st?.mode ?? 'shared',
       output: st?.output ?? '',
       format: st?.format ?? '',
+      hwVolume: st?.hwVolume === true,
       fallback: st?.fallback ?? null,
       pinned: (st?.pinned ?? []).filter(a => a !== 'minimaleq.exe'),
     };

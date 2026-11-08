@@ -35,7 +35,18 @@ Correzioni dopo le prove (8/11/2026), per un suono robotico o distorto dopo ON/O
 - le app di un profilo spento restano catturate, così riaccendendolo sono già allineate;
 - il file per Equalizer APO si scrive a parte e si sostituisce in un colpo solo (APO non lo legge a metà).
 
-Da fare: volume hardware del DAC, 5.1/7.1 vero, ritardo più basso, spettro per singola app (fase 4),
+Volume e ritardo (8/11/2026):
+
+- volume hardware: se l'uscita vera ha il volume hardware, CABLE e uscita restano allineati nei due
+  sensi (volume e muto) e il suono esce a piena scala; all'accensione vince il volume che stavi già
+  sentendo (quello dell'uscita vera, o di CABLE se era già predefinita). Senza hardware: volume software.
+- ritardo: TUTTO arriva a pacchetti da 10 ms con ~2,5 ms di variazione (misurato: margine minimo 22,5 ms
+  su 25), ma ogni tanto arriva più tardi: con 10–12 ms di anticipo c'era uno scatto ogni qualche minuto.
+  L'anticipo parte quindi da 15 ms, sale di 5 ms a ogni scatto (fino a 30) e scende di 1 ms dopo 2 minuti
+  tranquilli; uno scatto si sfuma (a zero e di nuovo su) invece di tagliare. Thread audio nel servizio
+  multimedia di Windows (MMCSS). Risultato: ~37 ms (prima ~46), nessuno scatto sentito nelle prove.
+
+Da fare: 5.1/7.1 vero, spettro per singola app (fase 4),
 prove con OBS, giochi, Bluetooth e sospensione (fase 5).
 
 ## Il problema
