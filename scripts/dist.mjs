@@ -28,5 +28,8 @@ for (const ed of editions) {
     `-c.directories.output=release/${ed}`,
     `-c.artifactName=MinimalEQ-${Name}-\${version}-\${os}.\${ext}`,
     `-c.nsis.artifactName=MinimalEQ-${Name}-Setup-\${version}.\${ext}`,
+    // Electron già installato in node_modules (stessa versione): senza, electron-builder riscarica
+    // da GitHub a ogni build e, quando GitHub è lento (504), la build resta bloccata per minuti
+    ...(os === 'win' && process.platform === 'win32' ? ['-c.electronDist=node_modules/electron/dist'] : []),
   ], 3);
 }
