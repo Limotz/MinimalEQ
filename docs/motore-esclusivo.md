@@ -45,6 +45,10 @@ Volume e ritardo (8/11/2026):
   L'anticipo parte quindi da 15 ms, sale di 5 ms a ogni scatto (fino a 30) e scende di 1 ms dopo 2 minuti
   tranquilli; uno scatto si sfuma (a zero e di nuovo su) invece di tagliare. Thread audio nel servizio
   multimedia di Windows (MMCSS). Risultato: ~37 ms (prima ~46), nessuno scatto sentito nelle prove.
+- blocchi dell'uscita esclusiva da 10 ms (non 5): in gioco (Rainbow Six) con 5 ms il thread arrivava
+  in ritardo e il DAC suonava blocchi non pronti, un crepitio "elettrico" senza eventi nel registro.
+  Con 10 ms nessun ritardo in 12 minuti di partita; ritardo totale ~42 ms. Il registro ora scrive
+  "uscita in ritardo" quando un risveglio arriva oltre 1,5 blocchi dopo il precedente.
 
 Spettro per profilo (8/11/2026): con il motore nuovo, aprendo un profilo con app lo spettro mostra
 solo le sue app, come le senti (correzione + profilo di base = il loro profilo). Il motore prepara

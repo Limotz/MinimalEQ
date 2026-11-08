@@ -839,7 +839,9 @@ namespace MinimalEQHelper
                 Func<IAudioClient> activate = () => { object a; if (dev.Activate(ref iid, 0x17, IntPtr.Zero, out a) != 0) throw new Exception("uscita non disponibile"); return (IAudioClient)a; };
                 cl = activate();
                 long defP, minP; cl.GetDevicePeriod(out defP, out minP);
-                long period = Math.Max(minP, 50000); // 5 ms
+                // 10 ms: con 5 ms un gioco che carica CPU e GPU fa arrivare il thread in ritardo e il
+                // DAC suona un blocco vecchio (crepitio "elettrico"). 10 ms = margine doppio, +5 ms di ritardo.
+                long period = Math.Max(minP, 100000);
                 fmtPtr = f.Alloc();
                 int hr = cl.Initialize(1, 0x00040000, period, period, fmtPtr, IntPtr.Zero);
                 if (hr == unchecked((int)0x88890019)) // dimensione non allineata: si ricalcola e si riapre
@@ -890,9 +892,21 @@ namespace MinimalEQHelper
                 float[] volSync = null; // ultimi valori allineati: volume, muto (1/0)
                 IntPtr d0; if (rc.GetBuffer(frames, out d0) == 0) rc.ReleaseBuffer(frames, 2); // primo buffer muto
                 cl.Start();
+                // ritardi del thread di uscita: un risveglio arrivato oltre 1,5 blocchi dopo il precedente
+                // vuol dire che il DAC ha suonato un blocco non pronto (crepitio). Si scrive al massimo 1 riga/s.
+                var wakeClock = System.Diagnostics.Stopwatch.StartNew();
+                double blockMs = frames * 1000.0 / f.Rate, lastWake = -1, worstLate = 0; int lateCount = 0, lateLogged = 0;
                 while (!renderStop)
                 {
                     if (!ev.WaitOne(200)) throw new Exception("l'uscita non risponde");
+                    double nowMs = wakeClock.Elapsed.TotalMilliseconds;
+                    if (lastWake >= 0 && nowMs - lastWake > blockMs * 1.5) { lateCount++; worstLate = Math.Max(worstLate, nowMs - lastWake); }
+                    lastWake = nowMs;
+                    if (lateCount > 0 && Environment.TickCount - lateLogged > 1000)
+                    {
+                        EngineLog.Add("uscita in ritardo: " + lateCount + " volte, la peggiore " + Math.Round(worstLate) + " ms (blocco da " + Math.Round(blockMs) + " ms)");
+                        lateCount = 0; worstLate = 0; lateLogged = Environment.TickCount;
+                    }
                     // volume e muto di Windows (ora regolano CABLE): ogni ~50 ms
                     if (vol != null && ++sinceVol >= 10)
                     {
