@@ -2,10 +2,12 @@
 //! Electron (`src/main/platform/`). Il resto dell'app non sa su cosa sta girando.
 //!
 //! Su Windows il motore nuovo (esclusiva: cattura per processo, mix e uscita) è in Rust
-//! (`excl` + `windows/excl`). Il resto (app in primo piano, motore di oggi, spettro, analisi,
-//! catalogo, configurazione) passa ancora dal programma di supporto `MinimalEQHelper.exe`
+//! (`excl` + `windows/excl`), come la lettura delle app in primo piano, che suonano e aperte
+//! (`apps` + `windows/apps`). Il resto (motore di oggi, spettro, analisi, catalogo,
+//! configurazione) passa ancora dal programma di supporto `MinimalEQHelper.exe`
 //! (`native/windows/*.cs`), che si porta in Rust a fasi.
 
+pub mod apps;
 pub mod download;
 pub mod excl;
 pub mod run;

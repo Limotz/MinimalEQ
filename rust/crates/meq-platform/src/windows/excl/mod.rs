@@ -9,8 +9,9 @@
 mod capture;
 mod control;
 mod render;
-mod wasapi;
+pub(crate) mod wasapi;
 
+use super::apps::AppWatcher;
 use super::helper::Helper;
 use control::NativeEngine;
 use meq_core::api::EngineMode;
@@ -133,23 +134,28 @@ impl PerAppEngine for Router {
     }
 }
 
-/// Il monitor delle app resta l'helper; chiudendo MinimalEQ prima si ferma il motore nuovo
-/// (uscita predefinita rimessa com'era), poi l'helper.
+/// App in primo piano, che suonano e aperte: le legge Rust (`windows/apps.rs`). L'helper si avvia
+/// comunque (spettro, analisi, catalogo, motore di oggi) ma il suo stato delle app si ignora.
+/// Chiudendo MinimalEQ prima si ferma il motore nuovo (uscita predefinita rimessa com'era), poi
+/// l'helper.
 pub struct Monitor {
     pub helper: Arc<Helper>,
     pub router: Arc<Router>,
+    pub apps: Arc<AppWatcher>,
 }
 
 impl AppMonitor for Monitor {
     fn start(&self, on_snapshot: SnapshotCb) {
-        AppMonitor::start(&*self.helper, on_snapshot);
+        AppMonitor::start(&*self.helper, Box::new(|_| {}));
+        self.apps.start(on_snapshot);
     }
 
     fn watch(&self, apps: &[String]) {
-        AppMonitor::watch(&*self.helper, apps);
+        self.apps.watch(apps);
     }
 
     fn dispose(&self) {
+        self.apps.stop();
         self.router.shutdown();
         AppMonitor::dispose(&*self.helper);
     }
