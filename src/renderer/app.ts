@@ -167,11 +167,6 @@ function updateSpecIdle(): void {
   const idle = on && !specLive();
   if (!on || idle) graph.clearSpectrum();
   $('specIdle').hidden = !idle;
-  if (idle) {
-    $('specIdleText').textContent = sel.Apps.length === 1
-      ? `${appInfo.look(sel.Apps[0]).name} non sta riproducendo alcun suono`
-      : 'Nessuna app di questo profilo sta riproducendo suoni';
-  }
 }
 
 // Motore nuovo: cosa deve sapere chi lo usa (app che non si sentirebbero, motore non disponibile)

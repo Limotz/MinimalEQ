@@ -33,7 +33,7 @@
 
 /* ---------- finestre di messaggio (stile essenziale) ---------- */
 .msg-overlay {
-  position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 24px;
+  position: fixed; inset: 0; z-index: 50; padding: 24px;
   background: color-mix(in srgb, var(--bg) 60%, transparent); animation: fade .14s ease-out;
 }
 .msg-card {
@@ -162,9 +162,6 @@ button { cursor: pointer; }
 .graph-card canvas.spec-layer { pointer-events: none; }
 /* nessuna app del profilo suona: curva in grigio (si può comunque modificare) e messaggio al centro */
 .spec-idle { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; backdrop-filter: grayscale(1); background: color-mix(in srgb, var(--card) 35%, transparent); }
-.spec-idle-msg { display: inline-flex; align-items: center; gap: 8px; max-width: calc(100% - 40px); padding: 8px 14px; border-radius: 999px; background: var(--card); color: var(--sub); font-size: 12.5px; font-weight: 600; box-shadow: 0 0 0 1px var(--hover); }
-.spec-idle-msg span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.spec-idle-msg svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .spec-btn {
   position: absolute; left: 10px; bottom: 10px; width: 30px; height: 30px; border: 0; border-radius: 8px; padding: 0;
   display: grid; place-items: center; background: transparent; color: var(--sub); transition: background-color .12s, color .12s;
