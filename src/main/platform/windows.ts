@@ -4,7 +4,7 @@
 import { app } from 'electron';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { access, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { cleanApp, type Profile } from '../../shared/model';
 import { effectivePreamp } from '../../shared/dsp';
@@ -39,6 +39,24 @@ async function apoConfigDir(): Promise<string | null> {
   }
   const fallback = 'C:\\Program Files\\EqualizerAPO\\config';
   return (await exists(fallback)) ? fallback : null;
+}
+
+// Equalizer APO rilegge la configurazione appena il file cambia. Con una scrittura diretta può
+// leggerlo a metà (vuoto, o con l'ultima riga tagliata, es. "Q 0." = filtro instabile = suono
+// distorto) e restare così finché non cambia di nuovo. Si scrive quindi un file a parte e lo si
+// mette al posto di quello vero in un colpo solo; se Windows non lo permette, scrittura diretta.
+async function writeApoFile(file: string, text: string): Promise<void> {
+  const tmp = file + '.tmp';
+  try {
+    await writeFile(tmp, text, 'utf8');
+    for (let i = 0; ; i++) {
+      try { await rename(tmp, file); return; }
+      catch (e) { if (i >= 4) throw e; await new Promise(r => setTimeout(r, 15)); }
+    }
+  } catch {
+    await rm(tmp, { force: true }).catch(() => undefined);
+    await writeFile(file, text, 'utf8');
+  }
 }
 
 export function renderApo(p: Profile, bypass: boolean): string {
@@ -89,7 +107,7 @@ class EqualizerApo implements AudioBackend {
     const dir = await this.configDir();
     if (!dir) return;
     try {
-      await writeFile(path.join(dir, ACTIVE_FILE), renderApo(p, bypass), 'utf8');
+      await writeApoFile(path.join(dir, ACTIVE_FILE), renderApo(p, bypass));
     } catch (e) {
       // prima del collegamento la cartella di Equalizer APO di solito non è scrivibile: è previsto
       if (await this.linked(dir)) throw e;
@@ -110,7 +128,7 @@ class EqualizerApo implements AudioBackend {
   async dispose(): Promise<void> {
     const dir = await this.configDir();
     if (!dir) return;
-    try { await writeFile(path.join(dir, ACTIVE_FILE), '# MinimalEQ - chiuso: nessun filtro\r\n', 'utf8'); } catch { /* cartella non scrivibile */ }
+    try { await writeApoFile(path.join(dir, ACTIVE_FILE), '# MinimalEQ - chiuso: nessun filtro\r\n'); } catch { /* cartella non scrivibile */ }
   }
 }
 

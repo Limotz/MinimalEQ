@@ -24,6 +24,17 @@ Prove (Spotify + profilo, DAC-X6): esclusiva 24 bit / 48 kHz, 0 buchi, cancellaz
 (>100 dB) con solo Spotify, spettatore = una copia, cambio uscita DAC → LG → DAC con un solo scatto
 per cambio, uscita ripristinata alla chiusura (anche forzata). Ritardo ~47 ms (da limare).
 
+Correzioni dopo le prove (8/11/2026), per un suono robotico o distorto dopo ON/OFF o EQ per app:
+
+- deriva degli orologi: non si salta né si ripete più un campione (fino a 20 volte al secondo dopo ogni
+  avvio = suono granuloso); si ricampiona di continuo con un rapporto entro ±0,2%, regolato sulla media
+  dell'anticipo rispetto a TUTTO;
+- il controllo di allineamento prova gli spostamenti su una copia, senza toccare quello che sta suonando;
+- un'app appena agganciata (o riagganciata dopo un buco) non si corregge finché il controllo non
+  conferma l'allineamento: nel frattempo suona com'è, senza il suo EQ;
+- le app di un profilo spento restano catturate, così riaccendendolo sono già allineate;
+- il file per Equalizer APO si scrive a parte e si sostituisce in un colpo solo (APO non lo legge a metà).
+
 Da fare: volume hardware del DAC, 5.1/7.1 vero, ritardo più basso, spettro per singola app (fase 4),
 prove con OBS, giochi, Bluetooth e sospensione (fase 5).
 

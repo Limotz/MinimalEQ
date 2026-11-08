@@ -47,6 +47,9 @@ namespace MinimalEQHelper
         FilterSet fs;
         double[] st = new double[0];
 
+        // si riparte da zero (filtro rimasto fermo: lo stato vecchio darebbe uno scatto)
+        public void Reset() { fs = null; st = new double[0]; }
+
         public void Run(FilterSet f, float[] s, int frames)
         {
             if (f != fs) { if (fs == null || fs.Stages != f.Stages) st = new double[f.Stages * 4]; fs = f; }
@@ -90,6 +93,9 @@ namespace MinimalEQHelper
         public readonly Queue<long[]> Times = new Queue<long[]>(); // solo TUTTO: (qpc, indice) dei pacchetti recenti
         public long LastQpc, Offset, PendingOff = long.MinValue, Gaps;
         public double LastCancel = double.NaN;        // ultima verifica: di quanti dB sparisce l'app sottratta da TUTTO
+        // allineamento confermato dal controllo: finché non lo è (appena agganciata o riagganciata dopo un
+        // buco) l'app non si corregge e suona com'è, invece di una sottrazione sfasata (suono metallico)
+        public volatile bool Trusted;
         public readonly Eq Corr = new Eq();           // filtro di correzione (usato solo dal thread di uscita)
         volatile bool stop;
         Thread th;
@@ -105,13 +111,18 @@ namespace MinimalEQHelper
         public void Stop() { stop = true; if (th != null) th.Join(1000); }
 
         // n frame dall'indice idx (zeri dove non c'è audio)
-        public void Read(long idx, float[] dst, int frames)
+        public void Read(long idx, float[] dst, int frames) { Read(idx, dst, frames, long.MinValue); }
+
+        // off = spostamento da provare (controllo di allineamento) senza toccare quello in uso:
+        // il thread di uscita legge nello stesso momento e non deve mai vedere uno spostamento di prova
+        public void Read(long idx, float[] dst, int frames, long off)
         {
             lock (this)
             {
+                long o = off == long.MinValue ? Offset : off;
                 for (int f = 0; f < frames; f++)
                 {
-                    long i = idx + f - Offset;
+                    long i = idx + f - o;
                     if (Head < 0 || i >= Head || i < Head - Size + 1) { dst[f * 2] = 0; dst[f * 2 + 1] = 0; continue; }
                     int p = (int)(i % Size); dst[f * 2] = Buf[p * 2]; dst[f * 2 + 1] = Buf[p * 2 + 1];
                 }
@@ -196,6 +207,7 @@ namespace MinimalEQHelper
                     long want = IndexOf(qpc);
                     if (want < 0) return;
                     if (Head >= 0 && want != Head) Gaps++;
+                    if (Head < 0 || want != Head) Trusted = false;
                     idx = want;
                 }
                 else idx = Head;
@@ -564,7 +576,9 @@ namespace MinimalEQHelper
             pinned.Clear();
             pinned.AddRange(pinTicks.Where(kv => kv.Value >= 3).Select(kv => kv.Key).OrderBy(x => x));
 
-            // una cattura per ogni processo di un'app con un profilo che cambia davvero qualcosa
+            // una cattura per ogni processo di un'app con un profilo, anche se ora non cambia niente
+            // (profilo spento o uguale al predefinito): così, quando si riaccende, la cattura è già
+            // allineata e non deve riagganciarsi (un aggancio sbagliato = suono doppio o distorto)
             skipped.Clear();
             var p = plan;
             var want = new Dictionary<int, SessionInfo>();
@@ -576,8 +590,7 @@ namespace MinimalEQHelper
                 DateTime t;
                 if (ChannelEngine.CallApps.Contains(s.Exe)) { skipped[s.Exe] = "call"; continue; }
                 if (micUntil.TryGetValue(s.Exe, out t) && t > DateTime.UtcNow) { skipped[s.Exe] = "mic"; continue; }
-                FilterSet fs;
-                if (p == null || !p.Corr.TryGetValue(ch.Name, out fs) || fs.Identity) continue;
+                if (p == null || !p.Corr.ContainsKey(ch.Name)) continue;
                 want[s.Pid] = s;
             }
             lock (gate)
@@ -658,18 +671,27 @@ namespace MinimalEQHelper
             {
                 if (c.Head < 0) continue;
                 long keep = c.Offset, bestOff = keep; double keepRes = 0, bestRes = double.MaxValue, energy = 0;
-                foreach (var off in new[] { keep, keep - pk, keep + pk })
+                foreach (var off in new[] { keep, keep - pk, keep + pk, keep - 2 * pk, keep + 2 * pk, keep - 3 * pk, keep + 3 * pk })
                 {
-                    lock (c) c.Offset = off;
-                    c.Read(end - N, X, N);
+                    c.Read(end - N, X, N, off);
                     double res = 0, e = 0; for (int i = 0; i < N * 2; i++) { double d = A[i] - X[i]; res += d * d; e += X[i] * X[i]; }
                     if (off == keep) { keepRes = res; energy = e; }
                     if (res < bestRes) { bestRes = res; bestOff = off; }
                 }
-                lock (c) c.Offset = keep;
                 if (energy < 1e-3) continue; // app in silenzio: niente da confrontare
                 c.LastCancel = 10 * Math.Log10(energy / Math.Max(keepRes, 1e-12));
-                if (bestOff != keep && bestRes * 4 < keepRes)
+                // Il resto contiene anche l'altro audio del PC (es. YouTube), che non cambia con lo
+                // spostamento: conta solo quanto scende. Disallineata di un pacchetto, l'app aggiunge
+                // circa 2× la sua energia al resto; allineata, quasi niente.
+                bool better = bestOff != keep && keepRes - bestRes > energy * 0.5;
+                if (!c.Trusted)
+                {
+                    // appena agganciata: si prende subito lo spostamento migliore e da qui si corregge
+                    if (better) { lock (c) c.Offset = bestOff; c.LastCancel = 10 * Math.Log10(energy / Math.Max(bestRes, 1e-12)); }
+                    c.PendingOff = long.MinValue;
+                    c.Trusted = true;
+                }
+                else if (better)
                 {
                     if (c.PendingOff == bestOff) { lock (c) c.Offset = bestOff; c.PendingOff = long.MinValue; }
                     else c.PendingOff = bestOff;
@@ -730,12 +752,17 @@ namespace MinimalEQHelper
                 rc = (IAudioRenderClient)so;
 
                 int rate = f.Rate, chs = f.Channels, bytesPer = f.Container / 8;
-                var mix = new float[frames * 2]; var x = new float[frames * 2]; var bytes = new byte[frames * f.BlockAlign];
+                var bytes = new byte[frames * f.BlockAlign];
                 var outF = f.Float ? new float[frames * chs] : null;
-                // anticipo rispetto all'ultimo pacchetto di TUTTO, misurato come media (~1 s): TUTTO arriva a
-                // pacchetti da 10 ms con ritardi variabili. Si corregge solo la deriva lenta tra gli orologi.
-                int Lead = rate * 25 / 1000, Band = rate * 3 / 1000, Max = rate * 90 / 1000;
-                long play = -1; double avg = Lead; int sinceAdj = 0, sinceVol = 1000;
+                int cap = frames + 16;
+                var mix = new float[cap * 2]; var x = new float[cap * 2];  // sorgente appena mescolata
+                var fifo = new float[cap * 4]; int fifoLen = 0;            // sorgente pronta, non ancora suonata
+                var outb = new float[frames * 2];                           // blocco che va all'uscita
+                // Deriva tra gli orologi (CABLE/TUTTO e uscita vera): invece di saltare o ripetere un campione
+                // (a scatti = suono granuloso, "robotico") si ricampiona di continuo con un rapporto vicinissimo
+                // a 1 (al massimo ±0,2%), regolato in modo morbido su quanto si è avanti rispetto a TUTTO.
+                int Lead = rate * 25 / 1000, Max = rate * 90 / 1000;
+                long src = -1; double frac = 0, avg = Lead; int sinceVol = 1000;
                 float gain = 1;
                 IntPtr d0; if (rc.GetBuffer(frames, out d0) == 0) rc.ReleaseBuffer(frames, 2); // primo buffer muto
                 cl.Start();
@@ -753,45 +780,63 @@ namespace MinimalEQHelper
                     }
                     var p = plan;
                     long head = master.Head;
-                    int take = frames;
                     bool silent = head < 0 || p == null;
+                    double ratio = 1;
                     if (!silent)
                     {
-                        if (play < 0) { play = head - Lead; avg = Lead; }
-                        long ahead = head - play;
-                        if (ahead < frames || ahead > Max) { Interlocked.Increment(ref underruns); play = head - Lead; avg = Lead; silent = true; }
+                        if (src < 0) { src = head - Lead; fifoLen = 0; frac = 0; avg = Lead; }
+                        double ahead = head - src + fifoLen - frac;
+                        if (ahead < frames || ahead > Max) { Interlocked.Increment(ref underruns); src = head - Lead; fifoLen = 0; frac = 0; avg = Lead; silent = true; }
                         else
                         {
                             avg += (ahead - avg) * 0.005;
-                            sinceAdj++;
-                            if (sinceAdj >= 10 && avg > Lead + Band) { play += 1; avg -= 1; sinceAdj = 0; }
-                            else if (sinceAdj >= 10 && avg < Lead - Band) { take = frames - 1; avg += 1; sinceAdj = 0; }
+                            // 1 ms di troppo (48 campioni) = +0,01%: si recupera in ~10 s senza che si senta
+                            ratio = 1 + Math.Max(-0.002, Math.Min(0.002, (avg - Lead) * 2e-6 * 48000 / rate));
                         }
                     }
-                    if (silent) Array.Clear(mix, 0, frames * 2);
+                    if (silent) Array.Clear(outb, 0, frames * 2);
                     else
                     {
-                        master.Read(play, mix, take);
-                        List<LoopCap> list; lock (gate) list = apps.Values.ToList();
-                        foreach (var c in list)
+                        // quanta sorgente serve per questo blocco (interpolazione lineare: anche il campione dopo)
+                        int need = (int)Math.Floor(frac + (frames - 1) * ratio) + 2;
+                        int take = Math.Min(need - fifoLen, cap);
+                        if (take > 0)
                         {
-                            FilterSet cf; var ch = c.Channel;
-                            if (ch == null || c.Head < 0 || !p.Corr.TryGetValue(ch.Name, out cf)) continue;
-                            c.Read(play, x, take);
-                            for (int i = 0; i < take * 2; i++) mix[i] -= x[i];   // via l'originale...
-                            c.Corr.Run(cf, x, take);
-                            for (int i = 0; i < take * 2; i++) mix[i] += x[i];   // ...dentro la versione col suo EQ
+                            master.Read(src, mix, take);
+                            List<LoopCap> list; lock (gate) list = apps.Values.ToList();
+                            foreach (var c in list)
+                            {
+                                FilterSet cf; var ch = c.Channel;
+                                if (ch == null || c.Head < 0 || !p.Corr.TryGetValue(ch.Name, out cf)) continue;
+                                if (cf.Identity || !c.Trusted) { c.Corr.Reset(); continue; } // togliere e rimettere lo stesso audio: niente da fare
+                                c.Read(src, x, take);
+                                for (int i = 0; i < take * 2; i++) mix[i] -= x[i];   // via l'originale...
+                                c.Corr.Run(cf, x, take);
+                                for (int i = 0; i < take * 2; i++) mix[i] += x[i];   // ...dentro la versione col suo EQ
+                            }
+                            baseEq.Run(p.Base, mix, take);
+                            Array.Copy(mix, 0, fifo, fifoLen * 2, take * 2);
+                            fifoLen += take; src += take;
                         }
-                        baseEq.Run(p.Base, mix, take);
-                        if (take < frames) { mix[take * 2] = mix[take * 2 - 2]; mix[take * 2 + 1] = mix[take * 2 - 1]; } // ripete l'ultimo
-                        play += take;
+                        for (int i = 0; i < frames; i++)
+                        {
+                            double pos = frac + i * ratio;
+                            int k = (int)pos; float t = (float)(pos - k);
+                            if (k + 1 >= fifoLen) { k = fifoLen - 2; t = 1; }
+                            outb[i * 2] = fifo[k * 2] + (fifo[k * 2 + 2] - fifo[k * 2]) * t;
+                            outb[i * 2 + 1] = fifo[k * 2 + 1] + (fifo[k * 2 + 3] - fifo[k * 2 + 1]) * t;
+                        }
+                        frac += frames * ratio;
+                        int used = Math.Min((int)frac, fifoLen);
+                        Array.Copy(fifo, used * 2, fifo, 0, (fifoLen - used) * 2);
+                        fifoLen -= used; frac -= used;
                     }
                     var sp = SpectrumCapture.Current;
-                    if (sp != null) sp.Feed(mix, frames, rate);
+                    if (sp != null) sp.Feed(outb, frames, rate);
                     // float -> formato dell'uscita; stereo sui primi due canali (mono: media)
                     for (int fr = 0; fr < frames; fr++)
                     {
-                        float l = mix[fr * 2] * gain, r = mix[fr * 2 + 1] * gain;
+                        float l = outb[fr * 2] * gain, r = outb[fr * 2 + 1] * gain;
                         for (int c = 0; c < chs; c++)
                         {
                             float v = chs == 1 ? (l + r) * 0.5f : c == 0 ? l : c == 1 ? r : 0;
