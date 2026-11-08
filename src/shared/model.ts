@@ -165,6 +165,49 @@ export function cleanPreamp(v: unknown): number | null {
   return Math.round(clamp(v, LIMITS.preampMin, LIMITS.preampMax) * 10) / 10;
 }
 
+// ---------- file .meq (condividere un profilo) ----------
+// JSON leggibile, con la versione del formato: { "MinimalEQ": 1, "Name", "Preamp", "AutoPreamp", "Bands", "Apps" }
+
+export const PROFILE_FILE_EXT = 'meq';
+export const PROFILE_FILE_MAX = 64 * 1024; // un profilo vero pesa ~1 KB: oltre è un file sbagliato
+
+export function profileFile(p: Profile): string {
+  return JSON.stringify({
+    MinimalEQ: 1,
+    Name: p.Name,
+    Preamp: p.Preamp,
+    AutoPreamp: p.AutoPreamp,
+    Bands: p.Bands.map(b => ({ Freq: b.Freq, Gain: b.Gain, Q: b.Q })),
+    Apps: [...p.Apps],
+  }, null, 2) + '\n';
+}
+
+// null = non è un profilo di MinimalEQ (o è rovinato). Valori fuori misura vengono riportati nei limiti.
+export function parseProfileFile(text: string): Profile | null {
+  let raw: unknown;
+  try { raw = JSON.parse(text); } catch { return null; }
+  if (typeof raw !== 'object' || raw === null) return null;
+  const r = raw as Record<string, unknown>;
+  if (r.MinimalEQ !== 1) return null;
+  const name = cleanName(r.Name);
+  const bands = cleanBands(r.Bands);
+  if (!name || !bands) return null;
+  const apps: string[] = [];
+  if (Array.isArray(r.Apps)) {
+    for (const a of r.Apps.slice(0, LIMITS.maxApps)) {
+      const app = cleanApp(a);
+      if (app && !apps.includes(app)) apps.push(app);
+    }
+  }
+  return {
+    Name: name,
+    Preamp: cleanPreamp(r.Preamp) ?? 0,
+    AutoPreamp: typeof r.AutoPreamp === 'boolean' ? r.AutoPreamp : true,
+    Bands: bands,
+    Apps: apps,
+  };
+}
+
 export function sanitizeSettings(raw: unknown): Settings {
   const r = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
   const s: Settings = {

@@ -8,6 +8,8 @@ export const CH = {
   select: 'meq:select',
   create: 'meq:create',
   duplicate: 'meq:duplicate',
+  exportProfile: 'meq:export-profile',
+  importProfiles: 'meq:import-profiles',
   rename: 'meq:rename',
   remove: 'meq:remove',
   setDefault: 'meq:set-default',
@@ -165,6 +167,9 @@ export interface MeqApi {
   select(name: string): Promise<void>;
   create(): Promise<string>;
   duplicate(name: string): Promise<void>;
+  // file .meq: le finestre di scelta del file le apre il processo principale
+  exportProfile(name: string): Promise<void>;
+  importProfiles(): Promise<void>;
   rename(from: string, to: string): Promise<boolean>;
   remove(name: string): Promise<void>;
   setDefault(name: string): Promise<void>;

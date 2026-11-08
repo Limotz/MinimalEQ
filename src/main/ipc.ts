@@ -1,9 +1,14 @@
 // Gestori IPC. Ogni canale: (1) controlla che il messaggio arrivi dalla nostra pagina,
 // (2) valida tipi e valori degli argomenti, (3) chiama il motore. Nessun canale generico
 // tipo "esegui questo" o "leggi questo file": solo azioni precise.
-import { dialog, ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
+import { readFile, stat, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { app, dialog, ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
 import { CH, type AppState, type DialogRequest, type EditPatch, type SetupActionId } from '../shared/api';
-import { cleanApp, cleanBands, cleanName, cleanPreamp, LIMITS, WAVES } from '../shared/model';
+import {
+  cleanApp, cleanBands, cleanName, cleanPreamp, findProfile, LIMITS, parseProfileFile, profileFile,
+  PROFILE_FILE_EXT, PROFILE_FILE_MAX, WAVES,
+} from '../shared/model';
 import type { Engine } from './engine';
 import type { Platform } from './platform/types';
 import type { SetupManager } from './setup';
@@ -75,6 +80,46 @@ export function registerIpc(d: Deps): void {
   handle(CH.select, (name: unknown) => engine.select(str(name)));
   handle(CH.create, () => engine.create());
   handle(CH.duplicate, (name: unknown) => engine.duplicate(str(name)));
+
+  // Condividere un profilo: file .meq (JSON). Il percorso lo sceglie l'utente nella finestra di
+  // Windows; la pagina non vede né passa mai percorsi. Il predefinito non si esporta.
+  const meqFilter = [{ name: 'Profilo MinimalEQ', extensions: [PROFILE_FILE_EXT] }];
+  handle(CH.exportProfile, async (name: unknown) => {
+    const p = findProfile(engine.s, str(name));
+    if (!p || p.Name === engine.s.DefaultProfile) return;
+    const w = d.getWindow();
+    const opts: Electron.SaveDialogOptions = {
+      title: `Esporta "${p.Name}"`,
+      defaultPath: path.join(app.getPath('documents'), `${p.Name.replace(/[<>:"/\\|?*]/g, '_')}.${PROFILE_FILE_EXT}`),
+      filters: meqFilter,
+    };
+    const r = w ? await dialog.showSaveDialog(w, opts) : await dialog.showSaveDialog(opts);
+    if (r.canceled || !r.filePath) return;
+    try { await writeFile(r.filePath, profileFile(p), 'utf8'); }
+    catch { await box('Esportazione non riuscita', 'Non è stato possibile scrivere il file in quella cartella. Prova a salvarlo altrove.'); }
+  });
+
+  handle(CH.importProfiles, async () => {
+    const w = d.getWindow();
+    const opts: Electron.OpenDialogOptions = { title: 'Importa profili', properties: ['openFile', 'multiSelections'], filters: meqFilter };
+    const r = w ? await dialog.showOpenDialog(w, opts) : await dialog.showOpenDialog(opts);
+    if (r.canceled) return;
+    const bad: string[] = [], notes: string[] = [];
+    for (const file of r.filePaths.slice(0, 50)) {
+      const label = path.basename(file);
+      let p = null;
+      try {
+        if ((await stat(file)).size <= PROFILE_FILE_MAX) p = parseProfileFile(await readFile(file, 'utf8'));
+      } catch { /* illeggibile: vale come non valido */ }
+      if (!p) { bad.push(label); continue; }
+      const res = engine.importProfile(p);
+      if (!res) { notes.push(`"${p.Name}": hai già il numero massimo di profili.`); break; }
+      if (res.name !== p.Name) notes.push(`"${p.Name}" esisteva già: importato come "${res.name}".`);
+      if (res.skipped.length) notes.push(`"${res.name}": ${res.skipped.join(', ')} ${res.skipped.length > 1 ? 'sono già collegate' : 'è già collegata'} a un tuo profilo e non ${res.skipped.length > 1 ? 'sono state spostate' : 'è stata spostata'}.`);
+    }
+    if (bad.length) notes.push(`${bad.length > 1 ? 'Questi file non sono profili' : 'Questo file non è un profilo'} di MinimalEQ validi: ${bad.join(', ')}.`);
+    if (notes.length) await box(bad.length && bad.length === r.filePaths.length ? 'Nessun profilo importato' : 'Profili importati', notes.join('\n'));
+  });
   handle(CH.setDefault, (name: unknown) => engine.setDefault(str(name)));
   handle(CH.setProfileOn, (name: unknown, on: unknown) => engine.setProfileOn(str(name), bool(on)));
 

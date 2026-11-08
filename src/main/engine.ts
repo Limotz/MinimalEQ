@@ -2,7 +2,7 @@
 // e lo applica all'audio tramite il backend del sistema operativo. Nessuna dipendenza da finestre.
 import { EventEmitter } from 'node:events';
 import {
-  isListenableApp, cloneProfile, findProfile, flatProfile, uniqueName,
+  isListenableApp, cloneProfile, findProfile, flatProfile, uniqueName, LIMITS,
   type Profile, type Settings,
 } from '../shared/model';
 import type { BackendStatus, EditPatch, PerAppState } from '../shared/api';
@@ -300,6 +300,21 @@ export class Engine extends EventEmitter<{ change: []; applyError: [string] }> {
     this.s.Profiles.splice(this.s.Profiles.indexOf(p) + 1, 0, copy);
     this.select(copy.Name);
     this.save();
+  }
+
+  // Profilo da un file .meq: nome libero (con " 2" se c'è già), mai sovrascritto niente. Le app già
+  // collegate a un altro profilo restano dove sono (restituite in skipped).
+  importProfile(p: Profile): { name: string; skipped: string[] } | null {
+    if (this.s.Profiles.length >= LIMITS.maxProfiles) return null;
+    const used = new Set(this.s.Profiles.flatMap(x => x.Apps));
+    const apps = p.Apps.filter(a => !used.has(a));
+    const skipped = p.Apps.filter(a => used.has(a));
+    const np: Profile = { ...cloneProfile(p, uniqueName(this.s, p.Name)), Apps: apps };
+    this.s.Profiles.push(np);
+    if (apps.length > 0) { this.pushEngine(); this.lastAutoTarget = null; this.watchApps(); this.evaluate(false); }
+    this.select(np.Name);
+    this.save();
+    return { name: np.Name, skipped };
   }
 
   // 'exists' = c'è già un profilo con quel nome

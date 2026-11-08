@@ -31,6 +31,8 @@ const ICONS = {
   pen: 'M4 20h4L19 9l-4-4L4 16zM14 6l4 4',
   copy: 'M9 9h10v10H9zM5 15V5h10',
   x: 'M6 6l12 12M18 6L6 18',
+  share: 'M12 15V4M8 8l4-4 4 4M5 14v5h14v-5',   // esporta: freccia che esce dal vassoio
+  load: 'M12 4v11M8 11l4 4 4-4M5 14v5h14v-5',   // importa: freccia che entra nel vassoio
 };
 
 let st: AppState;
@@ -373,6 +375,7 @@ function buildProfilePanel(renameAfter?: string): void {
     };
     if (p.Name !== def) mk(ICONS.pen, 'Rinomina', () => startPanelRename(row, p.Name));
     mk(ICONS.copy, 'Duplica', () => void meq.duplicate(p.Name));
+    if (p.Name !== def) mk(ICONS.share, 'Esporta in un file .meq da condividere', () => void meq.exportProfile(p.Name));
     if (p.Name !== def) mk(ICONS.x, 'Elimina', () => void meq.remove(p.Name));
     row.append(dot, label, tag, icons);
     const pick = () => { void meq.select(p.Name); closeProfilePanel(); };
@@ -388,7 +391,13 @@ function buildProfilePanel(renameAfter?: string): void {
     // lo stato aggiornato arriva subito dopo: si ricostruisce e si apre la rinomina
     setTimeout(() => buildProfilePanel(name), 40);
   });
-  panel.appendChild(add);
+  const imp = el('button', 'add-row');
+  imp.title = 'Importa uno o più profili da file .meq';
+  imp.append(svgIcon(ICONS.load), document.createTextNode('Importa profilo'));
+  imp.addEventListener('click', () => { closeProfilePanel(); void meq.importProfiles(); });
+  const pair = el('div', 'add-pair');
+  pair.append(add, imp);
+  panel.appendChild(pair);
 }
 
 function startPanelRename(row: HTMLElement, name: string): void {
