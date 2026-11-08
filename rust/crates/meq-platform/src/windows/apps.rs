@@ -60,6 +60,11 @@ impl AppWatcher {
         self.wake.notify_all();
     }
 
+    /// app che hanno suonato negli ultimi secondi
+    pub fn playing(&self) -> std::collections::BTreeSet<String> {
+        self.heard.lock().playing(Instant::now())
+    }
+
     /// ultimo processo che ha suonato per quell'app (chi ascoltare per l'analisi)
     pub fn pid_of(&self, exe: &str) -> Option<u32> {
         self.heard.lock().pid_of(&exe.to_lowercase())
@@ -142,7 +147,7 @@ fn exe_name(pid: u32, procs: &HashMap<u32, String>) -> Option<String> {
 }
 
 /// pid -> eseguibile (minuscolo) di tutti i processi aperti
-fn processes() -> HashMap<u32, String> {
+pub(crate) fn processes() -> HashMap<u32, String> {
     let mut r = HashMap::new();
     unsafe {
         let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return r };
@@ -174,4 +179,9 @@ fn foreground(own: u32, procs: &HashMap<u32, String>) -> Option<String> {
         let exe = if pid != 0 { exe_name(pid, procs) } else { None };
         apps::foreground(&class, pid, own, exe.as_deref())
     }
+}
+
+/// eseguibili aperti (minuscoli)
+pub(crate) fn process_names() -> HashSet<String> {
+    processes().into_values().collect()
 }

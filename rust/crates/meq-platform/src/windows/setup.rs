@@ -59,12 +59,14 @@ fn latest_cable_url() -> String {
 pub struct WindowsSetup {
     helper_exe: PathBuf,
     helper: Arc<Helper>,
+    /// stato della configurazione, letto in Rust ogni 2 secondi
+    sys: Arc<super::sysinfo::SysWatcher>,
     temp: PathBuf,
 }
 
 impl WindowsSetup {
     pub fn new(helper_exe: PathBuf, helper: Arc<Helper>, temp: PathBuf) -> Self {
-        Self { helper_exe, helper, temp: temp.join("MinimalEQ-setup") }
+        Self { helper_exe, helper, sys: super::sysinfo::SysWatcher::new(), temp: temp.join("MinimalEQ-setup") }
     }
 
     fn apo_file(&self) -> PathBuf {
@@ -78,7 +80,7 @@ impl WindowsSetup {
 
 impl SetupProvider for WindowsSetup {
     fn on_sys(&self, cb: SysCb) {
-        self.helper.on_sys_cb(cb);
+        self.sys.on_sys(cb);
     }
 
     fn on_fail(&self, cb: FailCb) {

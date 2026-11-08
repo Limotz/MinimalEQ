@@ -2059,6 +2059,7 @@ dependencies = [
  "md5",
  "meq-core",
  "parking_lot",
+ "png",
  "serde",
  "serde_json",
  "ureq",

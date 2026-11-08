@@ -8,6 +8,8 @@ pub mod excl;
 pub mod helper;
 pub mod setup;
 pub mod spectrum;
+pub mod sysinfo;
+pub mod catalog;
 
 use crate::run::run;
 use meq_core::platform::{
@@ -85,8 +87,8 @@ pub fn create_windows_platform(paths: WindowsPaths) -> Platform {
         per_app: Some(router as Arc<dyn PerAppEngine>),
         setup: Some(Arc::new(setup) as Arc<dyn SetupProvider>),
         spectrum: Some(Arc::new(spectrum::SpectrumHandle(spectrum::Spectrum::new())) as Arc<dyn SpectrumSource>),
-        analysis: Some(Arc::new(analysis::AnalysisHandle(analysis::Analysis::new(watcher))) as Arc<dyn AnalysisSource>),
-        catalog: Some(Arc::clone(&helper) as Arc<dyn AppCatalogSource>),
+        analysis: Some(Arc::new(analysis::AnalysisHandle(analysis::Analysis::new(Arc::clone(&watcher)))) as Arc<dyn AnalysisSource>),
+        catalog: Some(catalog::Catalog::new(Arc::clone(&watcher)) as Arc<dyn AppCatalogSource>),
         app_filters: vec![("Programmi".to_string(), vec!["exe".to_string()])],
         app_hint: "file .exe".to_string(),
     }

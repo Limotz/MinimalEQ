@@ -160,3 +160,9 @@ impl AppMonitor for Monitor {
         AppMonitor::dispose(&*self.helper);
     }
 }
+
+/// COM nel thread corrente (per le prove in `examples/`)
+#[doc(hidden)]
+pub fn com_init() -> impl Drop {
+    wasapi::Com::init()
+}

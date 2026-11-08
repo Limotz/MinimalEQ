@@ -10,6 +10,7 @@
 
 pub mod analysis;
 pub mod apps;
+pub mod catalog;
 pub mod download;
 pub mod excl;
 pub mod run;
