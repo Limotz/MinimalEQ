@@ -61,7 +61,7 @@ cd rust
 cargo run                  # avvia in sviluppo   <- l'equivalente di "npm start"
 node scripts/prepare.mjs   # ricompila helper e interfaccia (serve se tocchi src/renderer, src/shared, ui/ o native/windows/)
 node scripts/helper.mjs --force   # ricompila solo l'helper, anche se sembra aggiornato
-cargo test                 # 40 prove su dati, DSP, motore, salvataggio e configurazione guidata
+cargo test --workspace     # 40 prove su dati, DSP, motore, salvataggio e configurazione guidata
 cargo build --release      # eseguibile ottimizzato in target/release/minimaleq.exe
 ```
 
