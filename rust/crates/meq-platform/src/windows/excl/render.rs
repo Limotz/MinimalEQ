@@ -186,9 +186,9 @@ fn sync_volume(cab: &IAudioEndpointVolume, dac: &IAudioEndpointVolume, last: &mu
         // quella che stavi già sentendo, altrimenti CABLE: il volume non salta all'accensione
         let (vol_from_dac, mute_from_dac) = match *last {
             None => (dac_first, dac_first),
-            Some((lv, lm)) => ((dv - lv).abs() > 0.001 && (cv - lv).abs() <= 0.001, dm != lm && cm == lm),
+            Some((lv, lm)) => ((dv - lv).abs() > 0.005 && (cv - lv).abs() <= 0.005, dm != lm && cm == lm),
         };
-        if (cv - dv).abs() > 0.001 {
+        if (cv - dv).abs() > 0.005 {
             if vol_from_dac {
                 log::add(format!("volume: CABLE {}% -> {}% (dall'uscita)", (cv * 100.0).round(), (dv * 100.0).round()));
                 let _ = cab.SetMasterVolumeLevelScalar(dv, std::ptr::null());
@@ -319,6 +319,23 @@ fn run(sh: &Shared, master: &Track, out_id: &str, cable_id: Option<&str>, f: Out
     }
 }
 
+/// correzione di un'app nel thread d'uscita
+struct AppCorr {
+    pid: u32,
+    eq: EqState,
+    /// quanto è accesa la correzione (0..1, in dissolvenza)
+    w: f32,
+    /// quanto dell'app c'è davvero in TUTTO (1 = tutta; meno durante una chiamata)
+    level: f32,
+    ducked: bool,
+}
+
+impl AppCorr {
+    fn new(pid: u32) -> Self {
+        Self { pid, eq: EqState::new(), w: 0.0, level: 1.0, ducked: false }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 unsafe fn mix_loop(
     sh: &Shared,
@@ -340,18 +357,22 @@ unsafe fn mix_loop(
     let mut outb = vec![0f32; frames * 2];
     let mut rs = Resampler::new(frames);
     let mut base_eq = EqState::new();
-    let mut corr: Vec<(u32, EqState)> = Vec::with_capacity(32);
+    // per app: stato del suo EQ e quanto è accesa la correzione (0..1, in dissolvenza)
+    let mut corr: Vec<AppCorr> = Vec::with_capacity(32);
+    let fade_step = 100.0 / rate as f32;
     let mut plan = Arc::clone(&sh.plan.lock());
     let mut apps = Arc::clone(&sh.apps.lock());
 
     // Anticipo su TUTTO (= ritardo aggiunto): TUTTO arriva a pacchetti da 10 ms con pochi ms di
-    // variazione, ma ogni tanto Windows lo consegna più tardi: si parte da 15 ms. Se arriva tardi
-    // (scatto) si allarga di 5 ms, fino a 30; dopo 2 minuti senza scatti si stringe di 1 ms.
-    let lead_min = rate * 15 / 1000;
-    let lead_max = rate * 30 / 1000;
-    let max_ahead = rate * 90 / 1000;
+    // variazione, ma ogni tanto Windows lo consegna più tardi (con 15 ms gli scatti erano di
+    // continuo): si parte da 25 ms, o da quanto era servito prima del riavvio dell'uscita. Se arriva
+    // tardi (scatto) si allarga di 5 ms, fino a 40; dopo 10 minuti senza scatti si stringe di 1 ms,
+    // non sotto 20.
+    let lead_min = rate * 20 / 1000;
+    let lead_max = rate * 40 / 1000;
+    let max_ahead = rate * 100 / 1000;
     let last = sh.last_lead.load(Ordering::Relaxed);
-    let mut lead = (if last > 0 { last } else { lead_min }).clamp(lead_min, lead_max);
+    let mut lead = (if last > 0 { last } else { rate * 25 / 1000 }).clamp(lead_min, lead_max);
     let mut calm_since = Instant::now();
     let mut src: i64 = -1;
     let mut avg = lead as f64;
@@ -411,7 +432,7 @@ unsafe fn mix_loop(
         if let Some(a) = sh.apps.try_lock() {
             if !Arc::ptr_eq(&a, &apps) {
                 apps = Arc::clone(&a);
-                corr.retain(|(pid, _)| apps.iter().any(|t| t.pid == *pid));
+                corr.retain(|a| apps.iter().any(|t| t.pid == a.pid));
             }
         }
 
@@ -441,7 +462,7 @@ unsafe fn mix_loop(
                 silent = true;
             } else {
                 avg += (ahead - avg) * 0.005;
-                if lead > lead_min && calm_since.elapsed().as_secs() > 120 {
+                if lead > lead_min && calm_since.elapsed().as_secs() > 600 {
                     lead -= rate / 1000;
                     sh.last_lead.store(lead, Ordering::Relaxed);
                     calm_since = Instant::now();
@@ -464,31 +485,86 @@ unsafe fn mix_loop(
                 let mix = rs.input(take);
                 let take = mix.len() / 2;
                 master.read(src, mix, take, Some(0));
+                // campioni persi da TUTTO (le catture delle app li hanno): il buco si riempie con
+                // le app allineate, così la musica non si interrompe; manca solo il resto del PC
+                let (holes, nh) = master.holes_in(src, src + take as i64);
+                for &(a, b) in &holes[..nh] {
+                    let off = (a - src) as usize;
+                    let len = (b - a) as usize;
+                    for c in apps.iter() {
+                        if c.head() >= 0 && c.trusted.load(Ordering::Acquire) {
+                            // al volume a cui l'app sta nel mix (abbassata durante una chiamata)
+                            let lv = corr.iter().find(|x| x.pid == c.pid).map_or(1.0, |x| x.level);
+                            c.read_add(a, &mut mix[off * 2..(off + len) * 2], len, lv);
+                        }
+                    }
+                }
                 for c in apps.iter() {
                     if c.head() < 0 {
                         continue;
                     }
                     let Some(cf) = plan.corr.get(&c.exe) else { continue };
-                    let slot = match corr.iter().position(|(p, _)| *p == c.pid) {
+                    let slot = match corr.iter().position(|a| a.pid == c.pid) {
                         Some(i) => i,
                         None => {
-                            corr.push((c.pid, EqState::new()));
+                            corr.push(AppCorr::new(c.pid));
                             corr.len() - 1
                         }
                     };
-                    let st = &mut corr[slot].1;
-                    if cf.identity() || !c.trusted.load(Ordering::Acquire) {
-                        st.reset(); // togliere e rimettere lo stesso audio: niente da fare
+                    let ac = &mut corr[slot];
+                    // si corregge solo con l'allineamento confermato (anche dopo un buco di TUTTO)
+                    let on = !cf.identity() && c.usable(master, src + take as i64);
+                    if !on && ac.w <= 0.0 {
+                        ac.eq.reset(); // togliere e rimettere lo stesso audio: niente da fare
+                        ac.level = 1.0;
                         continue;
                     }
                     c.read(src, &mut x[..take * 2], take, None);
-                    for (m, v) in mix.iter_mut().zip(x[..take * 2].iter()) {
-                        *m -= *v; // via l'originale...
+                    // Quanto dell'app c'è davvero in TUTTO: durante una chiamata Windows (o Discord)
+                    // abbassa le altre app, e la cattura dell'app può non saperlo. Sottrarla per
+                    // intero lascerebbe l'originale in controfase (suono distorto): si misura il
+                    // rapporto (minimi quadrati sul blocco) e si sottrae quella quantità.
+                    let (mut num, mut den) = (0f64, 0f64);
+                    for (m, v) in mix.iter().zip(x[..take * 2].iter()) {
+                        num += (*m as f64) * (*v as f64);
+                        den += (*v as f64) * (*v as f64);
                     }
-                    st.run(cf, &mut x[..take * 2], take);
-                    for (m, v) in mix.iter_mut().zip(x[..take * 2].iter()) {
-                        *m += *v; // ...dentro la versione col suo EQ
+                    if den > 1e-4 {
+                        let est = (num / den).clamp(0.0, 1.2) as f32;
+                        ac.level += (est - ac.level) * 0.1;
                     }
+                    let lv = ac.level;
+                    let low = lv < 0.85;
+                    if low != ac.ducked && (low || lv > 0.95) {
+                        ac.ducked = low;
+                        log::add(if low {
+                            format!("{}: abbassata nel mix ({}%), la correzione segue il volume", c.exe, (lv * 100.0).round())
+                        } else {
+                            format!("{}: di nuovo a volume pieno nel mix", c.exe)
+                        });
+                    }
+                    // accensione e spegnimento della correzione in 10 ms: un passaggio netto tra
+                    // audio corretto e originale sarebbe uno scatto
+                    let w0 = ac.w;
+                    let k = |f: usize| -> f32 {
+                        lv * if on {
+                            (w0 + fade_step * (f + 1) as f32).min(1.0)
+                        } else {
+                            (w0 - fade_step * (f + 1) as f32).max(0.0)
+                        }
+                    };
+                    for f in 0..take {
+                        let g = k(f);
+                        mix[f * 2] -= x[f * 2] * g; // via l'originale...
+                        mix[f * 2 + 1] -= x[f * 2 + 1] * g;
+                    }
+                    ac.eq.run(cf, &mut x[..take * 2], take);
+                    for f in 0..take {
+                        let g = k(f);
+                        mix[f * 2] += x[f * 2] * g; // ...dentro la versione col suo EQ
+                        mix[f * 2 + 1] += x[f * 2 + 1] * g;
+                    }
+                    ac.w = if on { (w0 + fade_step * take as f32).min(1.0) } else { (w0 - fade_step * take as f32).max(0.0) };
                 }
                 base_eq.run(&plan.base, mix, take);
                 rs.commit(take);
@@ -511,8 +587,10 @@ unsafe fn mix_loop(
         if !last_l.is_finite() || !last_r.is_finite() {
             log::add("audio non valido in uscita (NaN): filtri azzerati".into());
             base_eq.reset();
-            for (_, s) in corr.iter_mut() {
-                s.reset();
+            for a in corr.iter_mut() {
+                a.w = 0.0;
+                a.level = 1.0;
+                a.eq.reset();
             }
             rs.reset();
             src = -1;

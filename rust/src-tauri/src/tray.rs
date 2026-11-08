@@ -34,7 +34,13 @@ fn tray_image(app: &AppHandle, wave: &str) -> Option<tauri::image::Image<'static
     None
 }
 
+/// L'icona la crea solo questo codice (niente "trayIcon" in tauri.conf.json: sarebbe una seconda
+/// icona con lo stesso id, vuota e invisibile nell'area di notifica)
 pub fn create(app: &AppHandle, shared: &Shared) {
+    if app.tray_by_id(TRAY_ID).is_some() {
+        update(app, shared);
+        return;
+    }
     let Ok(tray) = TrayIconBuilder::with_id(TRAY_ID)
         .icon_as_template(false)
         .on_tray_icon_event(|tray, event| {

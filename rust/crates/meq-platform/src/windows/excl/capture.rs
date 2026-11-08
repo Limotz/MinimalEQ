@@ -121,6 +121,7 @@ fn run(track: &Arc<Track>, master: Option<Arc<Track>>, exclude: bool) -> Result<
             cl.Start().map_err(|_| "cattura non avviata".to_string())?;
             let mut w = Writer::new(Arc::clone(track), master);
             let mut tmp = vec![0f32; track.rate as usize * 2];
+            let mut first = true;
             while !track.stop.load(Ordering::Acquire) {
                 WaitForSingleObject(ev, 50);
                 while !track.stop.load(Ordering::Acquire) {
@@ -130,8 +131,8 @@ fn run(track: &Arc<Track>, master: Option<Arc<Track>>, exclude: bool) -> Result<
                     };
                     let _ = n;
                     let mut data: *mut u8 = std::ptr::null_mut();
-                    let (mut fr, mut fl, mut qpc) = (0u32, 0u32, 0u64);
-                    if cap.GetBuffer(&mut data, &mut fr, &mut fl, None, Some(&mut qpc)).is_err() {
+                    let (mut fr, mut fl, mut qpc, mut pos) = (0u32, 0u32, 0u64, 0u64);
+                    if cap.GetBuffer(&mut data, &mut fr, &mut fl, Some(&mut pos), Some(&mut qpc)).is_err() {
                         break;
                     }
                     let frames = fr as usize;
@@ -143,7 +144,10 @@ fn run(track: &Arc<Track>, master: Option<Arc<Track>>, exclude: bool) -> Result<
                     }
                     let _ = cap.ReleaseBuffer(fr);
                     let q = if qpc != 0 { qpc as i64 } else { wasapi::now_hns() };
-                    w.write(&tmp[..frames * 2], frames, fl, q);
+                    // posizione 0 dopo il primo pacchetto = Windows non la dà: si usa l'orario
+                    let p = (pos != 0 || first).then_some(pos);
+                    first = false;
+                    w.write_at(&tmp[..frames * 2], frames, fl, q, p);
                 }
             }
             let _ = cl.Stop();

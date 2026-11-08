@@ -57,43 +57,58 @@ impl Aligner {
         self.x.resize(n * 2, 0.0);
         master.read(end - n as i64, &mut self.a, n, Some(0));
         let total: f64 = self.a.iter().map(|v| (*v as f64) * (*v as f64)).sum();
+        let ws = end - n as i64;
+        // buco recente di TUTTO: il tratto controllato deve stare tutto dopo (buco compreso)
+        let gap = master.gap_at.load(Ordering::Acquire);
         for c in apps {
             if c.head() < 0 {
                 continue;
             }
+            let pending = c.pending(master);
+            if pending && ws <= gap + rate / 10 {
+                continue; // si riprova tra poco, quando il tratto è tutto dopo il buco
+            }
             let mut tm = self.timers.get(&c.pid).copied().unwrap_or_default();
             let keep = c.offset.load(Ordering::Acquire);
-            let (mut keep_res, mut energy) = (0.0f64, 0.0f64);
+            let mut keep_res = 0.0f64;
             let (mut best_res, mut second_res, mut best_off) = (f64::MAX, f64::MAX, keep);
+            let (mut best_g, mut best_xx) = (1.0f64, 0.0f64);
             for off in [keep, keep - pk, keep + pk, keep - 2 * pk, keep + 2 * pk, keep - 3 * pk, keep + 3 * pk] {
                 c.read(end - n as i64, &mut self.x, n, Some(off));
-                let (mut res, mut e) = (0.0f64, 0.0f64);
+                let (mut ax, mut xx) = (0.0f64, 0.0f64);
                 for (a, x) in self.a.iter().zip(self.x.iter()) {
-                    let d = (*a - *x) as f64;
-                    res += d * d;
-                    e += (*x as f64) * (*x as f64);
+                    ax += (*a as f64) * (*x as f64);
+                    xx += (*x as f64) * (*x as f64);
                 }
+                // l'app può stare nel tutto più bassa (durante una chiamata Windows o Discord la
+                // abbassano): si confronta con la quantità che ci sta davvero (minimi quadrati)
+                let g = if xx > 0.0 { (ax / xx).clamp(0.0, 1.2) } else { 1.0 };
+                let res = (total - 2.0 * g * ax + g * g * xx).max(0.0);
                 if off == keep {
                     keep_res = res;
-                    energy = e;
                 }
                 if res < best_res {
                     second_res = best_res;
                     best_res = res;
                     best_off = off;
+                    best_g = g;
+                    best_xx = xx;
                 } else if res < second_res {
                     second_res = res;
                 }
             }
-            if energy < 1e-3 {
+            if best_xx < 1e-3 {
                 continue; // app in silenzio: niente da confrontare
             }
             // App molto più bassa del resto (oltre 20 dB sotto, es. una scheda quasi muta mentre
             // suona Spotify): il confronto è dominato dall'altro audio e darebbe spostamenti a caso.
             // Non si decide niente: resta com'era finché non si sente abbastanza.
-            if energy < total * 0.01 {
+            if best_xx < total * 0.01 {
                 continue;
             }
+            // energia dell'app dentro il tutto; se non c'è quasi per niente si misura sulla sua
+            // (così risulta "non si ritrova")
+            let energy = if best_g >= 0.1 { best_xx * best_g * best_g } else { best_xx };
             let db = |r: f64| 10.0 * (energy / r.max(1e-12)).log10();
             // L'app si trova davvero nel tutto solo se uno spostamento spicca sugli altri (allineata
             // toglie la sua energia, gli altri la aggiungono), o se il migliore la toglie quasi
@@ -138,7 +153,20 @@ impl Aligner {
                     if better { format!(" (spostata di {} ms)", (best_off - keep) * 1000 / rate) } else { String::new() },
                     c.last_cancel().round()
                 ));
+                c.verified.store(ws, Ordering::Release);
                 c.trusted.store(true, Ordering::Release);
+            } else if better && pending {
+                // dopo un buco di TUTTO che non era una perdita vera: lo spostamento giusto si
+                // prende subito (intanto l'app era già senza correzione)
+                c.offset.store(best_off, Ordering::Release);
+                c.set_last_cancel(db(best_res));
+                c.verified.store(ws, Ordering::Release);
+                log::add(format!(
+                    "{}: riallineata dopo un buco di tutto (spostata di {} ms), annullamento {} dB",
+                    c.exe,
+                    (best_off - keep) * 1000 / rate,
+                    c.last_cancel().round()
+                ));
             } else if better {
                 // sembra sfasata: da subito non si corregge più (suona com'è) invece di sottrarre
                 // sfasato; al prossimo controllo si prende lo spostamento giusto
@@ -152,6 +180,7 @@ impl Aligner {
             } else {
                 // allineata a pacchetti interi ma l'app non sparisce del tutto: resto udibile.
                 // Succede quando è spostata di una frazione di pacchetto: si cerca campione per campione.
+                c.verified.store(ws, Ordering::Release);
                 let mut fixed = false;
                 if c.last_cancel() < 40.0 && older(tm.fine, now, 5_000) {
                     fixed = self.fine(c, end, n, pk, keep, keep_res, energy, rate);
@@ -204,6 +233,7 @@ impl Aligner {
             return false;
         }
         c.offset.store(keep + best_d, Ordering::Release);
+        c.verified.store(end - n as i64, Ordering::Release);
         let db = 10.0 * (energy / best_res.max(1e-12)).log10();
         c.set_last_cancel(db);
         log::add(format!(
@@ -234,6 +264,11 @@ mod tests {
 
     /// TUTTO = app spostata di `shift` campioni + `other`; l'app è scritta senza spostamento
     fn setup(shift: usize, other: f32) -> (Arc<Track>, Arc<Track>) {
+        setup_scaled(shift, other, 1.0)
+    }
+
+    /// come `setup`, con l'app nel tutto a volume `scale` (abbassata durante una chiamata)
+    fn setup_scaled(shift: usize, other: f32, scale: f32) -> (Arc<Track>, Arc<Track>) {
         let rate = 48000u32;
         let frames = rate as usize * 2;
         let app_sig = signal(frames, 7);
@@ -243,7 +278,7 @@ mod tests {
         let mut all = vec![0f32; frames * 2];
         for f in 0..frames {
             for ch in 0..2 {
-                let src = if f >= shift { app_sig[(f - shift) * 2 + ch] } else { 0.0 };
+                let src = if f >= shift { app_sig[(f - shift) * 2 + ch] * scale } else { 0.0 };
                 all[f * 2 + ch] = src + noise[f * 2 + ch] * other;
             }
         }
@@ -265,6 +300,36 @@ mod tests {
         al.check(&m, &[Arc::clone(&a)], 0, &|_| String::new());
         assert!(a.trusted.load(Ordering::Acquire));
         assert!(a.last_cancel() > 60.0);
+    }
+
+    #[test]
+    fn after_a_false_gap_the_app_is_realigned_at_once() {
+        // TUTTO ha lasciato un buco ma il pacchetto non era perso: l'app risulta 10 ms indietro
+        let (m, a) = setup(480, 0.5);
+        a.trusted.store(true, Ordering::Release);
+        m.gap_at.store(1000, Ordering::Release);
+        // prima del buco si corregge, dopo no finché non è ricontrollata
+        assert!(a.usable(&m, 900));
+        assert!(!a.usable(&m, 2000));
+        assert!(a.pending(&m));
+        let mut al = Aligner::new();
+        al.check(&m, &[Arc::clone(&a)], 0, &|_| String::new());
+        assert_eq!(a.offset.load(Ordering::Acquire), 480);
+        assert!(a.trusted.load(Ordering::Acquire));
+        assert!(!a.pending(&m));
+        assert!(a.usable(&m, m.head()));
+    }
+
+    #[test]
+    fn app_turned_down_during_a_call_is_still_found() {
+        // Windows la abbassa dell'80% nel tutto, la sua cattura è a volume pieno
+        let (m, a) = setup_scaled(480, 0.1, 0.2);
+        let mut al = Aligner::new();
+        al.check(&m, &[Arc::clone(&a)], 0, &|_| String::new());
+        assert_eq!(a.offset.load(Ordering::Acquire), 480);
+        assert!(a.trusted.load(Ordering::Acquire));
+        al.check(&m, &[Arc::clone(&a)], 1000, &|_| String::new());
+        assert!(a.trusted.load(Ordering::Acquire));
     }
 
     #[test]

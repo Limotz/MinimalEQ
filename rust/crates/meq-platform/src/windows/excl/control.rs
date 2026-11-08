@@ -138,14 +138,25 @@ impl NativeEngine {
             // un'uscita predefinita rimasta su CABLE da una chiusura brusca torna com'era
             restore_defaults(&me.helper);
             let mut ctl = Control::new(me.helper.clone());
+            let mut last_tick = Instant::now();
             loop {
+                // dopo un buco di TUTTO le app si ricontrollano ogni 100 ms (sono senza correzione
+                // finché non tornano confermate); il giro completo resta una volta al secondo
+                let quick = ctl.align_pending();
                 let (cfg, shutdown, reset, changed) = {
                     let mut w = me.want.lock();
                     if !w.changed && !w.shutdown {
-                        me.wake.wait_for(&mut w, Duration::from_millis(1000));
+                        let full = Duration::from_millis(1000).saturating_sub(last_tick.elapsed());
+                        let wait = if quick { full.min(Duration::from_millis(100)) } else { full };
+                        me.wake.wait_for(&mut w, wait);
                     }
                     (w.cfg.clone(), w.shutdown, std::mem::take(&mut w.reset), std::mem::take(&mut w.changed))
                 };
+                if !changed && !reset && !shutdown && last_tick.elapsed() < Duration::from_millis(950) {
+                    ctl.align_quick();
+                    continue;
+                }
+                last_tick = Instant::now();
                 if reset {
                     ctl.stop_all();
                     *me.failed.lock() = None;
@@ -273,6 +284,8 @@ struct Control {
     render: Option<JoinHandle<()>>,
     apps: HashMap<u32, Cap>,
     vol_from_dac: bool,
+    /// anticipo raggiunto dall'uscita (ms): si riparte da lì quando si riapre
+    lead_ms: i64,
     restart_wait: u32,
     pinned: Vec<String>,
     pin_ticks: HashMap<String, u32>,
@@ -302,6 +315,7 @@ impl Control {
             render: None,
             apps: HashMap::new(),
             vol_from_dac: false,
+            lead_ms: 0,
             restart_wait: 0,
             pinned: Vec::new(),
             pin_ticks: HashMap::new(),
@@ -317,6 +331,23 @@ impl Control {
     /// c'è ancora qualcosa acceso (uscita, catture o uscita predefinita su CABLE)
     fn busy(&self) -> bool {
         self.render.is_some() || self.master.is_some() || self.saved.is_some()
+    }
+
+    /// qualche app aspetta di essere ricontrollata dopo un buco di TUTTO
+    fn align_pending(&self) -> bool {
+        let Some(m) = &self.master else { return false };
+        self.apps.values().any(|c| c.track.pending(&m.track))
+    }
+
+    /// solo il controllo dell'allineamento (tra un giro completo e l'altro)
+    fn align_quick(&mut self) {
+        let Some(m) = self.master.as_ref().map(|m| Arc::clone(&m.track)) else { return };
+        if !self.apps.values().any(|c| c.track.pending(&m)) {
+            return;
+        }
+        let tracks: Vec<Arc<Track>> = self.apps.values().map(|c| Arc::clone(&c.track)).collect();
+        let now = self.started_at.elapsed().as_millis() as u64;
+        self.aligner.check(&m, &tracks, now, &|_| "controllo dopo un buco di tutto".to_string());
     }
 
     fn name(&self, id: &str) -> String {
@@ -364,8 +395,28 @@ impl Control {
         let master = Track::new(self.own_pid, "tutto", f.rate, true);
         let mh = capture::start(Arc::clone(&master), None, true);
         self.master = Some(Cap { track: Arc::clone(&master), handle: mh });
+        log::add(format!(
+            "EQ all'avvio: {} · per app: {}",
+            match &self.cfg.base {
+                Some(b) => format!("profilo di base {} filtri, preamp {} dB", b.filters.len(), b.gain),
+                None => "nessun profilo di base".into(),
+            },
+            if self.cfg.channels.is_empty() {
+                "nessuna".into()
+            } else {
+                self.cfg
+                    .channels
+                    .iter()
+                    .map(|c| format!("{} ({} filtri, {} dB)", c.name, c.filters.len(), c.gain))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }
+        ));
         let sh = Shared::new(self.plan(f.rate));
         sh.vol_from_dac.store(self.vol_from_dac, Ordering::Release);
+        if self.lead_ms > 0 {
+            sh.last_lead.store(self.lead_ms * f.rate as i64 / 1000, Ordering::Relaxed);
+        }
         self.vol_from_dac = false;
         self.render = render::start(Arc::clone(&sh), master, id, self.cable_id.clone(), f);
         self.shared = Some(sh);
@@ -383,6 +434,12 @@ impl Control {
         }
         if let Some(m) = self.master.take() {
             stop_cap(m);
+        }
+        if let (Some(sh), Some(f)) = (&self.shared, &self.format) {
+            let l = sh.last_lead.load(Ordering::Relaxed);
+            if l > 0 {
+                self.lead_ms = l * 1000 / f.rate as i64;
+            }
         }
         self.shared = None;
         self.format = None;
