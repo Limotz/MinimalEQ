@@ -1,0 +1,36 @@
+[package]
+name = "minimaleq"
+description = "Equalizzatore a profili con cambio automatico per app e giochi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+default-run = "minimaleq"
+
+[lib]
+name = "minimaleq_lib"
+path = "src/lib.rs"
+
+[[bin]]
+name = "minimaleq"
+path = "src/main.rs"
+
+[features]
+default = []
+lite = ["meq-core/lite", "meq-platform/lite"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+meq-core.workspace = true
+meq-platform.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+parking_lot.workspace = true
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-notification = "2"

@@ -1,0 +1,1202 @@
+//! Motore di MinimalEQ: tiene le impostazioni, decide quale profilo è attivo (cambio automatico)
+//! e lo applica all'audio tramite il backend del sistema operativo. Nessuna dipendenza dalle
+//! finestre. Porta fedele di `src/main/engine.ts`.
+//!
+//! I timer di `setTimeout` diventano scadenze controllate da `tick()`, che l'applicazione chiama
+//! ogni ~16 ms: stesso comportamento, nessuna closure che si richiama da sola.
+
+use crate::api::{
+    BackendStatus, EngineMode, EditPatch, PerAppApp, PerAppState, SkippedApp,
+};
+use crate::apply::Applier;
+use crate::dsp::effective_preamp;
+use crate::model::{
+    clone_profile, find_index, flat_profile, is_listenable_app, limits, unique_name, Band, Profile,
+    Settings,
+};
+use crate::platform::{
+    AppSnapshot, EngineBase, EngineChannel, EngineConfig, EngineStatus, Platform,
+};
+use crate::store::Store;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// durante il trascinamento: al massimo un'applicazione ogni 60 ms
+const APPLY_SOON: Duration = Duration::from_millis(60);
+/// raggruppa i cambi ravvicinati verso l'helper: al massimo un invio ogni 50 ms
+const PUSH_ENGINE: Duration = Duration::from_millis(50);
+
+pub struct ImportOutcome {
+    pub name: String,
+    pub skipped: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RenameOutcome {
+    Ok,
+    Same,
+    Exists,
+}
+
+pub struct Engine {
+    pub s: Settings,
+    pub selected: String,
+    pub active: String,
+    pub backend_status: BackendStatus,
+    pub autostart: bool,
+    /// la finestra è in primo piano: l'editor non deve saltare al profilo attivo mentre ci lavori
+    pub window_focused: bool,
+
+    platform: Platform,
+    store: Option<Arc<Store>>,
+    applier: Applier,
+
+    last_auto_target: Option<String>,
+    /// scelto dal menu dell'icona...
+    picked_profile: Option<String>,
+    /// ...e profilo automatico di quel momento
+    picked_base: Option<String>,
+    snap: AppSnapshot,
+    playing_key: String,
+    apply_at: Option<Instant>,
+    push_at: Option<Instant>,
+    engine_status: Option<EngineStatus>,
+    engine_key: String,
+    /// Le modifiche all'EQ si sentono subito ma restano "in prova" finché non premi Salva:
+    /// qui c'è la copia salvata di ogni profilo modificato (chiave = nome del profilo).
+    saved: BTreeMap<String, Profile>,
+    changed: bool,
+}
+
+impl Engine {
+    pub fn new(s: Settings, platform: Platform, store: Option<Arc<Store>>) -> Self {
+        let selected = find_index(&s, s.manual_profile.as_deref())
+            .or_else(|| find_index(&s, Some(&s.default_profile)))
+            .map(|i| s.profiles[i].name.clone())
+            .unwrap_or_else(|| s.profiles[0].name.clone());
+        let applier = Applier::new(Arc::clone(&platform.backend));
+        Self {
+            s,
+            selected,
+            active: String::new(),
+            backend_status: BackendStatus::unsupported(),
+            autostart: false,
+            window_focused: false,
+            platform,
+            store,
+            applier,
+            last_auto_target: None,
+            picked_profile: None,
+            picked_base: None,
+            snap: AppSnapshot::default(),
+            playing_key: String::new(),
+            apply_at: None,
+            push_at: None,
+            engine_status: None,
+            engine_key: String::new(),
+            saved: BTreeMap::new(),
+            changed: false,
+        }
+    }
+
+    pub fn attach_store(&mut self, store: Arc<Store>) {
+        self.store = Some(store);
+    }
+
+    pub fn platform(&self) -> &Platform {
+        &self.platform
+    }
+
+    /// L'applicazione la chiama appena il motore è pronto a ricevere le istantanee delle app.
+    pub fn start(&mut self) {
+        self.watch_apps();
+        self.evaluate(true);
+        self.push_engine();
+    }
+
+    // ---------- avvisi all'interfaccia ----------
+
+    fn mark_changed(&mut self) {
+        self.changed = true;
+    }
+
+    /// `true` una volta sola per ogni gruppo di modifiche: l'applicazione invia lo stato.
+    pub fn take_changed(&mut self) -> bool {
+        std::mem::take(&mut self.changed)
+    }
+
+    pub fn take_apply_errors(&self) -> Vec<String> {
+        self.applier.take_errors()
+    }
+
+    // ---------- timer ----------
+
+    /// Da chiamare ogni ~16 ms: fa scattare le scadenze (applicazione e invio all'helper).
+    pub fn tick(&mut self) {
+        let now = Instant::now();
+        if matches!(self.push_at, Some(t) if t <= now) {
+            self.push_at = None;
+            if let Some(p) = self.platform.per_app.clone() {
+                p.configure(&self.engine_config());
+            }
+        }
+        if matches!(self.apply_at, Some(t) if t <= now) {
+            self.apply_now();
+        }
+    }
+
+    // ---------- EQ per app ----------
+
+    pub fn per_app(&self) -> PerAppState {
+        let st = self.engine_status.as_ref();
+        PerAppState {
+            supported: self.platform.per_app.is_some(),
+            devices: st.map(|x| x.devices.clone()).unwrap_or_default(),
+            running: st.map(|x| x.running).unwrap_or(false),
+            latency_ms: st.and_then(|x| x.latency_ms),
+            error: st.and_then(|x| x.error.clone()),
+            apps: st
+                .map(|x| {
+                    x.apps
+                        .iter()
+                        .map(|a| PerAppApp { app: a.app.clone(), channel: a.channel.clone() })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            skipped: st
+                .map(|x| {
+                    x.skipped
+                        .iter()
+                        .map(|a| SkippedApp { app: a.app.clone(), why: a.why })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            mode: st.map(|x| x.mode).unwrap_or(EngineMode::Shared),
+            output: st.map(|x| x.output.clone()).unwrap_or_default(),
+            format: st.map(|x| x.format.clone()).unwrap_or_default(),
+            hw_volume: st.map(|x| x.hw_volume).unwrap_or(false),
+            fallback: st.and_then(|x| x.fallback.clone()),
+            pinned: st
+                .map(|x| {
+                    x.pinned
+                        .iter()
+                        .filter(|a| a.as_str() != "minimaleq.exe")
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default(),
+        }
+    }
+
+    pub fn on_engine_status(&mut self, st: EngineStatus) {
+        self.engine_status = Some(st);
+        // si aggiorna l'interfaccia solo se cambia qualcosa di visibile (i livelli cambiano sempre: esclusi)
+        let key = serde_json::to_string(&self.per_app()).unwrap_or_default();
+        if key != self.engine_key {
+            self.engine_key = key;
+            self.mark_changed();
+        }
+        // l'uscita di parcheggio la sceglie MinimalEQ: VB-CABLE quando c'è (l'utente non deve pensarci)
+        if self.per_app_on() {
+            let cable = self
+                .engine_status
+                .as_ref()
+                .and_then(|st| {
+                    st.devices
+                        .iter()
+                        .find(|d| !d.default && d.name.to_lowercase().contains("cable input"))
+                })
+                .map(|d| d.id.clone());
+            if let Some(id) = cable {
+                if Some(&id) != self.s.park_device.as_ref() {
+                    self.s.park_device = Some(id);
+                    self.save(false);
+                    self.push_engine();
+                }
+            }
+        }
+    }
+
+    /// Ogni profilo (tranne il predefinito) con app collegate è un canale. Il suo audio passa anche
+    /// da Equalizer APO, che applica il profilo predefinito a tutta l'uscita: il canale applica
+    /// quindi il suo EQ più l'inverso di quello di APO (un filtro peaking con guadagno opposto lo
+    /// annulla esattamente).
+    pub fn engine_config(&self) -> EngineConfig {
+        let s = &self.s;
+        let exclusive = s.new_engine;
+        if !self.per_app_on() {
+            return EngineConfig {
+                on: false,
+                park: s.park_device.clone(),
+                channels: Vec::new(),
+                exclusive,
+                base: None,
+            };
+        }
+        // un profilo spento vale come piatto: il canale annulla solo l'EQ di APO (audio originale)
+        let active_p = find_index(s, Some(&self.active)).map(|i| &s.profiles[i]);
+        let base: Option<&Profile> = match active_p {
+            Some(p) if !s.bypass && !p.off => Some(p),
+            _ => None,
+        };
+        let base_pre = base.map(effective_preamp).unwrap_or(0.0);
+        let channels = s
+            .profiles
+            .iter()
+            .filter(|p| !p.apps.is_empty() && p.name != s.default_profile)
+            .map(|p| EngineChannel {
+                name: p.name.clone(),
+                apps: p.apps.clone(),
+                gain: if s.bypass {
+                    0.0
+                } else {
+                    let own = if p.off { 0.0 } else { effective_preamp(p) };
+                    ((own - base_pre) * 100.0).round() / 100.0
+                },
+                filters: if s.bypass {
+                    Vec::new()
+                } else {
+                    let own = if p.off { &[][..] } else { &p.bands[..] };
+                    own.iter()
+                        .filter(|b| b.gain.abs() >= 0.05)
+                        .map(|b| [b.freq, b.gain, b.q])
+                        .chain(
+                            base.map(|b| &b.bands[..])
+                                .unwrap_or(&[])
+                                .iter()
+                                .filter(|b| b.gain.abs() >= 0.05)
+                                .map(|b| [b.freq, -b.gain, b.q]),
+                        )
+                        .collect()
+                },
+            })
+            .collect();
+        // motore nuovo: tutto passa dal motore, che applica anche il profilo di base (prima delle uscite)
+        let base_cfg = match base {
+            Some(b) if !s.bypass => Some(EngineBase {
+                gain: (effective_preamp(b) * 100.0).round() / 100.0,
+                filters: b
+                    .bands
+                    .iter()
+                    .filter(|x| x.gain.abs() >= 0.05)
+                    .map(|x| [x.freq, x.gain, x.q])
+                    .collect(),
+            }),
+            _ => None,
+        };
+        EngineConfig {
+            on: true,
+            park: s.park_device.clone(),
+            channels,
+            exclusive,
+            base: base_cfg,
+        }
+    }
+
+    fn push_engine(&mut self) {
+        if self.platform.per_app.is_none() || self.push_at.is_some() {
+            return;
+        }
+        self.push_at = Some(Instant::now() + PUSH_ENGINE);
+    }
+
+    pub fn set_per_app(&mut self, on: bool) {
+        self.s.per_app = on && self.platform.per_app.is_some();
+        self.last_auto_target = None;
+        self.picked_profile = None;
+        self.picked_base = None;
+        self.evaluate(true);
+        self.push_engine();
+        self.save(true);
+        self.mark_changed();
+    }
+
+    pub fn set_new_engine(&mut self, on: bool) {
+        self.s.new_engine = on;
+        self.push_engine();
+        self.save(true);
+        self.mark_changed();
+    }
+
+    pub fn set_park_device(&mut self, id: String) {
+        self.s.park_device = Some(id);
+        self.push_engine();
+        self.save(false);
+        self.mark_changed();
+    }
+
+    pub fn refresh_backend(&mut self) {
+        let st = self.platform.backend.status();
+        if st != self.backend_status {
+            self.backend_status = st;
+            self.mark_changed();
+        }
+    }
+
+    // ---------- helper ----------
+
+    fn save(&mut self, now: bool) {
+        if let Some(store) = self.store.clone() {
+            store.schedule(&self.persistable(), if now { 0 } else { 600 });
+        }
+    }
+
+    fn watch_apps(&self) {
+        let apps: Vec<String> = self
+            .s
+            .profiles
+            .iter()
+            .flat_map(|p| p.apps.iter().cloned())
+            .collect();
+        self.platform.monitor.watch(&apps);
+    }
+
+    /// EQ per app davvero in uso: l'impostazione può restare accesa da una Pro anche nella Lite
+    pub fn per_app_on(&self) -> bool {
+        self.s.per_app && self.platform.per_app.is_some()
+    }
+
+    pub fn selected_profile(&self) -> &Profile {
+        find_index(&self.s, Some(&self.selected))
+            .map(|i| &self.s.profiles[i])
+            .unwrap_or(&self.s.profiles[0])
+    }
+
+    pub fn status_text(&self) -> String {
+        if self.s.bypass {
+            return "EQ spento: audio originale".to_string();
+        }
+        let active_off = find_index(&self.s, Some(&self.active))
+            .map(|i| self.s.profiles[i].off)
+            .unwrap_or(false);
+        if !self.per_app_on() && active_off {
+            return format!("Attivo ora:  {} (spento: audio originale)", self.active);
+        }
+        if self.per_app_on() {
+            let st = self.per_app();
+            if let Some(e) = st.error {
+                return format!("EQ per app: {e}");
+            }
+            let apps: Vec<String> = st
+                .apps
+                .iter()
+                .map(|a| format!("{} \u{2190} {}", a.channel, a.app))
+                .collect();
+            let out = if st.mode == EngineMode::Exclusive && !st.output.is_empty() {
+                format!("   \u{b7}   uscita: {}", st.output)
+            } else {
+                String::new()
+            };
+            let tail = if apps.is_empty() {
+                String::new()
+            } else {
+                format!("   \u{b7}   {}", apps.join("   \u{b7}   "))
+            };
+            return format!(
+                "EQ per app{out}   \u{b7}   altre app: {}{tail}",
+                self.active
+            );
+        }
+        let mode = if !self.s.auto_switch {
+            "manuale"
+        } else if Some(&self.active) == self.picked_profile.as_ref() {
+            "scelto a mano, poi cambio automatico"
+        } else {
+            "cambio automatico"
+        };
+        format!("Attivo ora:  {}   \u{b7}   {mode}", self.active)
+    }
+
+    // ---------- quale profilo è attivo ----------
+
+    pub fn on_snapshot(&mut self, snap: AppSnapshot) {
+        self.snap = snap;
+        // chi sta suonando serve all'interfaccia (spettro del profilo): si avvisa solo quando cambia
+        let key = self.playing().join("|");
+        if key != self.playing_key {
+            self.playing_key = key;
+            self.mark_changed();
+        }
+        self.evaluate(false);
+    }
+
+    fn any_app_running(&self, p: &Profile) -> bool {
+        p.apps.iter().any(|a| self.snap.running.contains(a))
+    }
+
+    fn auto_target(&mut self) -> String {
+        let s = &self.s;
+        // '' = desktop o MinimalEQ stesso: non è un'app da seguire
+        let exe = self.snap.foreground.as_deref().unwrap_or("");
+        // 1) l'app collegata in primo piano (es. un gioco); 2) un'app collegata che sta suonando
+        // (es. Spotify); 3) il profilo dell'ultima app collegata usata, finché resta aperta;
+        // 4) se non ce n'è una recente, un'app collegata già aperta
+        let mut found: Option<String> = None;
+        if !exe.is_empty() {
+            found = s
+                .profiles
+                .iter()
+                .find(|p| p.apps.iter().any(|a| a == exe))
+                .map(|p| p.name.clone());
+        }
+        if found.is_none() {
+            found = s
+                .profiles
+                .iter()
+                .find(|p| p.apps.iter().any(|a| self.snap.playing.contains(a)))
+                .map(|p| p.name.clone());
+        }
+        if found.is_none() {
+            if let Some(i) = find_index(s, self.last_auto_target.as_deref()) {
+                let last = &s.profiles[i];
+                if last.name != s.default_profile && self.any_app_running(last) {
+                    found = Some(last.name.clone());
+                }
+            }
+        }
+        if found.is_none()
+            && (self.last_auto_target.is_none()
+                || self.last_auto_target.as_deref() == Some(s.default_profile.as_str()))
+        {
+            found = s
+                .profiles
+                .iter()
+                .find(|p| p.name != s.default_profile && self.any_app_running(p))
+                .map(|p| p.name.clone());
+        }
+        let target = found.unwrap_or_else(|| s.default_profile.clone());
+        self.last_auto_target = Some(target.clone());
+        target
+    }
+
+    fn compute_target(&mut self) -> String {
+        // con l'EQ per app, Equalizer APO tiene sempre il profilo predefinito (per le app senza profilo)
+        if self.s.per_app && self.platform.per_app.is_some() {
+            return self.s.default_profile.clone();
+        }
+        if !self.s.auto_switch {
+            return match find_index(&self.s, self.s.manual_profile.as_deref()) {
+                Some(_) => self.s.manual_profile.clone().unwrap(),
+                None => self.s.default_profile.clone(),
+            };
+        }
+        let auto = self.auto_target();
+        // profilo scelto dal menu dell'icona: resta finché il cambio automatico non vorrebbe passare ad altro
+        if let Some(picked) = self.picked_profile.clone() {
+            if find_index(&self.s, Some(&picked)).is_some()
+                && Some(&auto) == self.picked_base.as_ref()
+            {
+                return picked;
+            }
+            self.picked_profile = None;
+            self.picked_base = None;
+        }
+        auto
+    }
+
+    pub fn evaluate(&mut self, force: bool) {
+        let target = self.compute_target();
+        let name = find_index(&self.s, Some(&target))
+            .map(|i| self.s.profiles[i].name.clone())
+            .unwrap_or_else(|| self.s.profiles[0].name.clone());
+        let changed = name.to_lowercase() != self.active.to_lowercase();
+        if force || changed {
+            self.active = name;
+            self.apply_now();
+        }
+        // col cambio automatico l'editor segue il profilo attivo, se non ci stai lavorando
+        if changed && self.s.auto_switch && !self.window_focused {
+            self.selected = self.active.clone();
+        }
+        if force || changed {
+            self.mark_changed();
+        }
+    }
+
+    // ---------- applicazione all'audio ----------
+
+    fn apply_now(&mut self) {
+        self.push_engine();
+        self.apply_at = None;
+        let Some(i) = find_index(&self.s, Some(&self.active)) else { return };
+        let p = self.s.profiles[i].clone();
+        let bypass = self.s.bypass || p.off;
+        self.applier.apply(p, bypass);
+    }
+
+    fn apply_soon(&mut self) {
+        if self.apply_at.is_some() {
+            return;
+        }
+        self.apply_at = Some(Instant::now() + APPLY_SOON);
+    }
+
+    // ---------- azioni ----------
+
+    pub fn select(&mut self, name: &str) {
+        let Some(i) = find_index(&self.s, Some(name)) else { return };
+        let real = self.s.profiles[i].name.clone();
+        self.selected = real.clone();
+        if !self.s.auto_switch && self.s.manual_profile.as_ref() != Some(&real) {
+            self.s.manual_profile = Some(real);
+            self.evaluate(true);
+            self.save(false);
+        }
+        self.mark_changed();
+    }
+
+    /// scelta dal menu dell'icona nell'area di notifica
+    pub fn pick_from_tray(&mut self, name: &str) {
+        let Some(i) = find_index(&self.s, Some(name)) else { return };
+        let real = self.s.profiles[i].name.clone();
+        if self.s.auto_switch {
+            // il cambio automatico resta acceso: la scelta vale fino al prossimo cambio automatico
+            let base = self.auto_target();
+            self.picked_base = Some(base.clone());
+            self.picked_profile = if real == base { None } else { Some(real.clone()) };
+        } else {
+            self.s.manual_profile = Some(real.clone());
+            self.save(false);
+        }
+        self.selected = real;
+        self.evaluate(true);
+    }
+
+    pub fn create(&mut self) -> String {
+        let p = flat_profile(&unique_name(&self.s, "Nuovo profilo"));
+        let name = p.name.clone();
+        self.s.profiles.push(p);
+        self.select(&name);
+        self.save(false);
+        name
+    }
+
+    pub fn duplicate(&mut self, name: &str) {
+        let Some(i) = find_index(&self.s, Some(name)) else { return };
+        let base = self.s.profiles[i].clone();
+        let mut label = format!("{} copia", base.name);
+        label = label.chars().take(64).collect();
+        let copy = clone_profile(&base, &unique_name(&self.s, &label));
+        let copy_name = copy.name.clone();
+        self.s.profiles.insert(i + 1, copy);
+        self.select(&copy_name);
+        self.save(false);
+    }
+
+    /// Profilo da un file .meq: nome libero (con " 2" se c'è già), mai sovrascritto niente.
+    /// Le app già collegate a un altro profilo restano dove sono (restituite in `skipped`).
+    pub fn import_profile(&mut self, p: &Profile) -> Option<ImportOutcome> {
+        if self.s.profiles.len() >= limits::MAX_PROFILES {
+            return None;
+        }
+        let used: Vec<String> = self
+            .s
+            .profiles
+            .iter()
+            .flat_map(|x| x.apps.iter().cloned())
+            .collect();
+        let apps: Vec<String> = p.apps.iter().filter(|a| !used.contains(a)).cloned().collect();
+        let skipped: Vec<String> = p.apps.iter().filter(|a| used.contains(a)).cloned().collect();
+        let mut np = clone_profile(p, &unique_name(&self.s, &p.name));
+        np.apps = apps.clone();
+        let name = np.name.clone();
+        self.s.profiles.push(np);
+        if !apps.is_empty() {
+            self.push_engine();
+            self.last_auto_target = None;
+            self.watch_apps();
+            self.evaluate(false);
+        }
+        self.select(&name);
+        self.save(false);
+        Some(ImportOutcome { name, skipped })
+    }
+
+    pub fn rename(&mut self, from: &str, to: &str) -> RenameOutcome {
+        let Some(i) = find_index(&self.s, Some(from)) else { return RenameOutcome::Same };
+        let old = self.s.profiles[i].name.clone();
+        if to == old {
+            return RenameOutcome::Same;
+        }
+        if let Some(j) = find_index(&self.s, Some(to)) {
+            if j != i {
+                return RenameOutcome::Exists;
+            }
+        }
+        self.s.profiles[i].name = to.to_string();
+        if let Some(mut orig) = self.saved.remove(&old) {
+            orig.name = to.to_string();
+            self.saved.insert(to.to_string(), orig);
+        }
+        let swap = |v: &mut Option<String>| {
+            if v.as_deref() == Some(old.as_str()) {
+                *v = Some(to.to_string());
+            }
+        };
+        if self.s.default_profile == old {
+            self.s.default_profile = to.to_string();
+        }
+        swap(&mut self.s.manual_profile);
+        swap(&mut self.last_auto_target);
+        swap(&mut self.picked_profile);
+        swap(&mut self.picked_base);
+        if self.selected == old {
+            self.selected = to.to_string();
+        }
+        if self.active == old {
+            self.active = to.to_string();
+            self.apply_now();
+        }
+        self.push_engine();
+        self.save(false);
+        self.mark_changed();
+        RenameOutcome::Ok
+    }
+
+    /// Il profilo predefinito non si elimina: vale per tutto l'audio senza un profilo dedicato.
+    pub fn can_remove(&self, name: &str) -> bool {
+        match find_index(&self.s, Some(name)) {
+            Some(i) => self.s.profiles[i].name != self.s.default_profile && self.s.profiles.len() > 1,
+            None => false,
+        }
+    }
+
+    pub fn remove(&mut self, name: &str) {
+        let Some(i) = find_index(&self.s, Some(name)) else { return };
+        let real = self.s.profiles[i].name.clone();
+        if !self.can_remove(&real) {
+            return;
+        }
+        let was_selected = real == self.selected;
+        self.s.profiles.remove(i);
+        self.saved.remove(&real);
+        if find_index(&self.s, self.s.manual_profile.as_deref()).is_none() {
+            self.s.manual_profile = Some(self.s.default_profile.clone());
+        }
+        self.last_auto_target = None;
+        if was_selected {
+            self.selected = self.s.default_profile.clone();
+        }
+        self.watch_apps();
+        self.push_engine();
+        self.evaluate(true);
+        self.save(false);
+    }
+
+    pub fn set_default(&mut self, name: &str) {
+        let Some(i) = find_index(&self.s, Some(name)) else { return };
+        self.s.default_profile = self.s.profiles[i].name.clone();
+        self.push_engine();
+        self.evaluate(false);
+        self.save(false);
+        self.mark_changed();
+    }
+
+    // ---------- modifiche, salvataggio e ripristino ----------
+
+    pub fn dirty(&self) -> Vec<String> {
+        self.saved.keys().cloned().collect()
+    }
+
+    /// quello che finisce su disco: i profili in prova vengono scritti nella versione salvata
+    pub fn persistable(&self) -> Settings {
+        if self.saved.is_empty() {
+            return self.s.clone();
+        }
+        let mut out = self.s.clone();
+        for p in out.profiles.iter_mut() {
+            // dalla copia salvata solo l'EQ: app collegate e ON/OFF restano quelli di adesso
+            if let Some(o) = self.saved.get(&p.name) {
+                p.preamp = o.preamp;
+                p.auto_preamp = o.auto_preamp;
+                p.bands = o.bands.clone();
+            }
+        }
+        out
+    }
+
+    fn same_eq(a: &Profile, b: &Profile) -> bool {
+        a.auto_preamp == b.auto_preamp && a.preamp == b.preamp && a.bands == b.bands
+    }
+
+    pub fn edit(&mut self, name: &str, patch: EditPatch, final_edit: bool) {
+        let Some(i) = find_index(&self.s, Some(name)) else { return };
+        let pname = self.s.profiles[i].name.clone();
+        let was_dirty = self.saved.contains_key(&pname);
+        if !was_dirty {
+            let snapshot = clone_profile(&self.s.profiles[i], &pname);
+            self.saved.insert(pname.clone(), snapshot);
+        }
+        {
+            let p = &mut self.s.profiles[i];
+            if let Some(b) = patch.bands {
+                p.bands = b;
+            }
+            if let Some(ap) = patch.auto_preamp {
+                p.auto_preamp = ap;
+            }
+            if let Some(pre) = patch.preamp {
+                p.preamp = pre;
+            }
+        }
+        // tornato esattamente com'era salvato: non c'è più niente da salvare
+        if let Some(orig) = self.saved.get(&pname) {
+            if Self::same_eq(&self.s.profiles[i], orig) {
+                self.saved.remove(&pname);
+            }
+        }
+        self.push_engine();
+        if pname == self.active {
+            if final_edit {
+                self.apply_now();
+            } else {
+                self.apply_soon();
+            }
+        }
+        if final_edit || was_dirty != self.saved.contains_key(&pname) {
+            self.mark_changed();
+        }
+    }
+
+    pub fn save_profile(&mut self, name: &str) {
+        let Some(i) = find_index(&self.s, Some(name)) else { return };
+        let pname = self.s.profiles[i].name.clone();
+        if self.saved.remove(&pname).is_none() {
+            return;
+        }
+        self.save(true);
+        self.mark_changed();
+    }
+
+    pub fn revert_profile(&mut self, name: &str) {
+        let Some(i) = find_index(&self.s, Some(name)) else { return };
+        let pname = self.s.profiles[i].name.clone();
+        let Some(orig) = self.saved.remove(&pname) else { return };
+        {
+            let p = &mut self.s.profiles[i];
+            p.bands = orig.bands;
+            p.preamp = orig.preamp;
+            p.auto_preamp = orig.auto_preamp;
+        }
+        self.push_engine();
+        if pname == self.active {
+            self.apply_now();
+        }
+        self.mark_changed();
+    }
+
+    /// tutte le app che stanno suonando adesso (nomi dei file, in ordine)
+    pub fn playing(&self) -> Vec<String> {
+        self.snap.playing.iter().cloned().collect()
+    }
+
+    /// app che si possono ascoltare con l'analisi intelligente
+    pub fn playing_apps(&self) -> Vec<String> {
+        self.playing()
+            .into_iter()
+            .filter(|a| is_listenable_app(a))
+            .collect()
+    }
+
+    /// Profilo proposto dall'analisi: nuovo, già salvato, collegato all'app ascoltata e mostrato nell'editor
+    pub fn create_from_analysis(&mut self, name: &str, bands: Vec<Band>, exe: &str) -> String {
+        let mut p = flat_profile(&unique_name(&self.s, name));
+        p.bands = bands;
+        let pname = p.name.clone();
+        self.s.profiles.push(p);
+        self.add_app(&pname, exe);
+        self.select(&pname);
+        self.save(true);
+        pname
+    }
+
+    /// Collega un'app a un profilo; restituisce il profilo da cui è stata spostata (se c'era).
+    pub fn add_app(&mut self, name: &str, exe: &str) -> Option<String> {
+        let Some(i) = find_index(&self.s, Some(name)) else { return None };
+        let mut moved_from: Option<String> = None;
+        for (j, other) in self.s.profiles.iter_mut().enumerate() {
+            if j == i {
+                continue;
+            }
+            if let Some(k) = other.apps.iter().position(|a| a == exe) {
+                other.apps.remove(k);
+                moved_from = Some(other.name.clone());
+            }
+        }
+        let p = &mut self.s.profiles[i];
+        if !p.apps.iter().any(|a| a == exe) {
+            p.apps.push(exe.to_string());
+        }
+        self.after_apps_changed();
+        moved_from
+    }
+
+    pub fn remove_app(&mut self, name: &str, exe: &str) {
+        let Some(i) = find_index(&self.s, Some(name)) else { return };
+        self.s.profiles[i].apps.retain(|a| a != exe);
+        self.after_apps_changed();
+    }
+
+    fn after_apps_changed(&mut self) {
+        self.push_engine();
+        self.last_auto_target = None;
+        self.watch_apps();
+        self.evaluate(false);
+        self.save(false);
+        self.mark_changed();
+    }
+
+    pub fn set_auto_switch(&mut self, on: bool) {
+        self.s.auto_switch = on;
+        if !on {
+            self.s.manual_profile = Some(self.selected_profile().name.clone());
+        }
+        self.last_auto_target = None;
+        self.picked_profile = None;
+        self.picked_base = None;
+        self.evaluate(true);
+        if on {
+            // mostra subito il profilo trovato
+            self.selected = self.active.clone();
+        }
+        self.save(true);
+        self.mark_changed();
+    }
+
+    /// ON/OFF di un solo profilo (gli altri non cambiano); si salva subito
+    pub fn set_profile_on(&mut self, name: &str, on: bool) {
+        let Some(i) = find_index(&self.s, Some(name)) else { return };
+        if !self.s.profiles[i].off == on {
+            return;
+        }
+        self.s.profiles[i].off = !on;
+        self.apply_now();
+        self.save(true);
+        self.mark_changed();
+    }
+
+    pub fn set_bypass(&mut self, on: bool) {
+        self.s.bypass = on;
+        self.evaluate(true);
+        self.save(true);
+    }
+
+    pub fn set_spectrum(&mut self, on: bool) {
+        self.s.spectrum = on;
+        self.save(false);
+        self.mark_changed();
+    }
+
+    pub fn set_look(&mut self, light: bool, oled: bool, wave: &str) {
+        self.s.light = light;
+        self.s.oled = oled;
+        self.s.wave = Some(wave.to_string());
+        self.save(false);
+        self.mark_changed();
+    }
+
+    pub fn dispose(&mut self) {
+        self.push_at = None;
+        // l'helper riporta le app spostate all'uscita normale prima di chiudersi (va atteso)
+        self.platform.monitor.dispose();
+        // le modifiche in prova non salvate tornano alla versione salvata
+        let active = self.active.clone();
+        if self.saved.contains_key(&active) {
+            self.revert_profile(&active);
+        }
+        self.apply_at = None;
+        self.applier.wait_idle(Duration::from_millis(1500));
+        // poi il backend lascia l'audio senza filtri finché MinimalEQ non riparte
+        self.applier.dispose();
+        self.applier.wait_idle(Duration::from_millis(1500));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::{AppCatalog, BackendStatus};
+    use crate::model::{sanitize_settings, DEFAULT_PROFILE_NAME};
+    use crate::platform::*;
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct FakeBackend {
+        pub applied: Mutex<Vec<(String, bool)>>,
+    }
+
+    impl AudioBackend for FakeBackend {
+        fn status(&self) -> BackendStatus {
+            BackendStatus::unsupported()
+        }
+        fn apply(&self, p: &Profile, bypass: bool) -> Result<(), String> {
+            self.applied.lock().unwrap().push((p.name.clone(), bypass));
+            Ok(())
+        }
+        fn link(&self) -> bool {
+            false
+        }
+        fn dispose(&self) {}
+    }
+
+    struct NoMonitor;
+    impl AppMonitor for NoMonitor {
+        fn start(&self, _cb: SnapshotCb) {}
+        fn watch(&self, _apps: &[String]) {}
+        fn dispose(&self) {}
+    }
+
+    struct NoAutostart;
+    impl Autostart for NoAutostart {
+        fn get(&self) -> bool {
+            false
+        }
+        fn set(&self, _on: bool) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    struct FakePerApp(Mutex<Option<EngineConfig>>);
+    impl PerAppEngine for FakePerApp {
+        fn configure(&self, cfg: &EngineConfig) {
+            *self.0.lock().unwrap() = Some(cfg.clone());
+        }
+        fn on_status(&self, _cb: EngineStatusCb) {}
+    }
+
+    struct NoCatalog;
+    impl AppCatalogSource for NoCatalog {
+        fn list(&self) -> AppCatalog {
+            AppCatalog { supported: false, apps: vec![], error: None }
+        }
+    }
+
+    fn platform(per_app: Option<Arc<FakePerApp>>) -> Platform {
+        Platform {
+            backend: Arc::new(FakeBackend::default()),
+            monitor: Arc::new(NoMonitor),
+            autostart: Arc::new(NoAutostart),
+            per_app: per_app.map(|p| p as Arc<dyn PerAppEngine>),
+            setup: None,
+            spectrum: None,
+            analysis: None,
+            catalog: Some(Arc::new(NoCatalog)),
+            app_filters: vec![],
+            app_hint: "file .exe".into(),
+        }
+    }
+
+    fn engine_with(raw: serde_json::Value) -> Engine {
+        Engine::new(sanitize_settings(Some(&raw)), platform(None), None)
+    }
+
+    #[test]
+    fn il_cambio_automatico_segue_lapp_in_primo_piano() {
+        let mut e = engine_with(serde_json::json!({
+            "Profiles": [{ "Name": "Predefinito" }, { "Name": "Gioco", "Apps": ["cs2.exe"] }],
+            "DefaultProfile": "Predefinito",
+            "AutoSwitch": true,
+        }));
+        e.start();
+        assert_eq!(e.active, "Predefinito");
+
+        let mut snap = AppSnapshot::default();
+        snap.foreground = Some("cs2.exe".into());
+        snap.running.insert("cs2.exe".into());
+        e.on_snapshot(snap);
+        assert_eq!(e.active, "Gioco");
+
+        // chiuso il gioco si torna al predefinito
+        e.on_snapshot(AppSnapshot::default());
+        assert_eq!(e.active, "Predefinito");
+    }
+
+    #[test]
+    fn unapp_che_suona_vince_sul_desktop() {
+        let mut e = engine_with(serde_json::json!({
+            "Profiles": [{ "Name": "Predefinito" }, { "Name": "Musica", "Apps": ["spotify.exe"] }],
+            "DefaultProfile": "Predefinito",
+        }));
+        e.start();
+        let mut snap = AppSnapshot::default();
+        snap.foreground = Some("".into());
+        snap.playing.insert("spotify.exe".into());
+        snap.running.insert("spotify.exe".into());
+        e.on_snapshot(snap);
+        assert_eq!(e.active, "Musica");
+    }
+
+    #[test]
+    fn senza_cambio_automatico_resta_il_profilo_scelto() {
+        let mut e = engine_with(serde_json::json!({
+            "Profiles": [{ "Name": "Predefinito" }, { "Name": "Gioco", "Apps": ["cs2.exe"] }],
+            "DefaultProfile": "Predefinito",
+            "AutoSwitch": false,
+        }));
+        e.start();
+        e.select("Gioco");
+        assert_eq!(e.active, "Gioco");
+        let mut snap = AppSnapshot::default();
+        snap.foreground = Some("altro.exe".into());
+        e.on_snapshot(snap);
+        assert_eq!(e.active, "Gioco");
+    }
+
+    #[test]
+    fn salva_e_annulla_le_modifiche_in_prova() {
+        let mut e = engine_with(serde_json::json!({ "Profiles": [{ "Name": "Predefinito" }] }));
+        e.start();
+        let mut bands = e.selected_profile().bands.clone();
+        bands[0].gain = 5.0;
+        e.edit("Predefinito", EditPatch { bands: Some(bands), ..Default::default() }, true);
+        assert_eq!(e.dirty(), vec!["Predefinito".to_string()]);
+        // su disco va ancora la versione salvata (piatta)
+        assert_eq!(e.persistable().profiles[0].bands[0].gain, 0.0);
+        e.revert_profile("Predefinito");
+        assert!(e.dirty().is_empty());
+        assert_eq!(e.s.profiles[0].bands[0].gain, 0.0);
+    }
+
+    #[test]
+    fn salvare_fissa_le_modifiche() {
+        let mut e = engine_with(serde_json::json!({ "Profiles": [{ "Name": "Predefinito" }] }));
+        e.start();
+        let mut bands = e.selected_profile().bands.clone();
+        bands[3].gain = -2.5;
+        e.edit("Predefinito", EditPatch { bands: Some(bands), ..Default::default() }, true);
+        e.save_profile("Predefinito");
+        assert!(e.dirty().is_empty());
+        assert_eq!(e.persistable().profiles[0].bands[3].gain, -2.5);
+    }
+
+    #[test]
+    fn tornare_al_valore_salvato_non_lascia_modifiche_in_sospeso() {
+        let mut e = engine_with(serde_json::json!({ "Profiles": [{ "Name": "Predefinito" }] }));
+        e.start();
+        let orig = e.selected_profile().bands.clone();
+        let mut bands = orig.clone();
+        bands[0].gain = 3.0;
+        e.edit("Predefinito", EditPatch { bands: Some(bands), ..Default::default() }, false);
+        assert_eq!(e.dirty().len(), 1);
+        e.edit("Predefinito", EditPatch { bands: Some(orig), ..Default::default() }, true);
+        assert!(e.dirty().is_empty());
+    }
+
+    #[test]
+    fn il_predefinito_non_si_elimina() {
+        let mut e = engine_with(serde_json::json!({
+            "Profiles": [{ "Name": "Predefinito" }, { "Name": "Altro" }],
+            "DefaultProfile": "Predefinito",
+        }));
+        assert!(!e.can_remove("Predefinito"));
+        assert!(e.can_remove("Altro"));
+        e.remove("Predefinito");
+        assert_eq!(e.s.profiles.len(), 2);
+        e.remove("Altro");
+        assert_eq!(e.s.profiles.len(), 1);
+    }
+
+    #[test]
+    fn unapp_si_sposta_da_un_profilo_allaltro() {
+        let mut e = engine_with(serde_json::json!({
+            "Profiles": [{ "Name": "Predefinito" }, { "Name": "A", "Apps": ["x.exe"] }, { "Name": "B" }],
+        }));
+        let moved = e.add_app("B", "x.exe");
+        assert_eq!(moved.as_deref(), Some("A"));
+        assert!(e.s.profiles[1].apps.is_empty());
+        assert_eq!(e.s.profiles[2].apps, vec!["x.exe"]);
+    }
+
+    #[test]
+    fn rinominare_aggiorna_ogni_riferimento() {
+        let mut e = engine_with(serde_json::json!({
+            "Profiles": [{ "Name": "Predefinito" }, { "Name": "Vecchio" }],
+            "DefaultProfile": "Vecchio",
+            "AutoSwitch": false,
+            "ManualProfile": "Vecchio",
+        }));
+        e.start();
+        assert_eq!(e.rename("Vecchio", "Nuovo"), RenameOutcome::Ok);
+        assert_eq!(e.s.default_profile, "Nuovo");
+        assert_eq!(e.s.manual_profile.as_deref(), Some("Nuovo"));
+        assert_eq!(e.active, "Nuovo");
+        assert_eq!(e.rename("Nuovo", "Predefinito"), RenameOutcome::Exists);
+    }
+
+    #[test]
+    fn i_canali_annullano_leq_di_apo() {
+        let per_app = Arc::new(FakePerApp(Mutex::new(None)));
+        let raw = serde_json::json!({
+            "Profiles": [
+                { "Name": "Predefinito", "Bands": [{ "Freq": 1000, "Gain": 3, "Q": 1 }] },
+                { "Name": "Gioco", "Apps": ["cs2.exe"], "Bands": [{ "Freq": 100, "Gain": 2, "Q": 1 }] },
+            ],
+            "DefaultProfile": "Predefinito",
+            "PerApp": true,
+        });
+        let mut e = Engine::new(
+            sanitize_settings(Some(&raw)),
+            platform(Some(Arc::clone(&per_app))),
+            None,
+        );
+        e.start();
+        let cfg = e.engine_config();
+        assert!(cfg.on);
+        assert_eq!(cfg.channels.len(), 1);
+        let f = &cfg.channels[0].filters;
+        // il filtro del canale, poi l'inverso di quello di APO
+        assert_eq!(f[0], [100.0, 2.0, 1.0]);
+        assert_eq!(f[1], [1000.0, -3.0, 1.0]);
+    }
+
+    #[test]
+    fn con_leq_per_app_apo_tiene_il_predefinito() {
+        let per_app = Arc::new(FakePerApp(Mutex::new(None)));
+        let raw = serde_json::json!({
+            "Profiles": [{ "Name": "Predefinito" }, { "Name": "Gioco", "Apps": ["cs2.exe"] }],
+            "DefaultProfile": "Predefinito",
+            "PerApp": true,
+            "AutoSwitch": true,
+        });
+        let mut e = Engine::new(sanitize_settings(Some(&raw)), platform(Some(per_app)), None);
+        e.start();
+        let mut snap = AppSnapshot::default();
+        snap.foreground = Some("cs2.exe".into());
+        snap.running.insert("cs2.exe".into());
+        e.on_snapshot(snap);
+        assert_eq!(e.active, DEFAULT_PROFILE_NAME);
+    }
+
+    #[test]
+    fn bypass_spegne_tutto() {
+        let mut e = engine_with(serde_json::json!({ "Profiles": [{ "Name": "Predefinito" }] }));
+        e.start();
+        e.set_bypass(true);
+        assert_eq!(e.status_text(), "EQ spento: audio originale");
+    }
+
+    #[test]
+    fn un_profilo_spento_lascia_laudio_originale() {
+        let mut e = engine_with(serde_json::json!({ "Profiles": [{ "Name": "Predefinito" }] }));
+        e.start();
+        e.set_profile_on("Predefinito", false);
+        assert!(e.s.profiles[0].off);
+        assert!(e.status_text().contains("spento: audio originale"));
+        e.set_profile_on("Predefinito", true);
+        assert!(!e.s.profiles[0].off);
+    }
+
+    #[test]
+    fn importare_non_sovrascrive_mai() {
+        let mut e = engine_with(serde_json::json!({
+            "Profiles": [{ "Name": "Predefinito" }, { "Name": "Gioco", "Apps": ["cs2.exe"] }],
+        }));
+        let mut p = flat_profile("Gioco");
+        p.apps = vec!["cs2.exe".into(), "altro.exe".into()];
+        let out = e.import_profile(&p).unwrap();
+        assert_eq!(out.name, "Gioco 2");
+        assert_eq!(out.skipped, vec!["cs2.exe".to_string()]);
+        assert_eq!(e.s.profiles[2].apps, vec!["altro.exe"]);
+    }
+}

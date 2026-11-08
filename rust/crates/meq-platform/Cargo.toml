@@ -1,0 +1,20 @@
+[package]
+name = "meq-platform"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+lite = ["meq-core/lite"]
+
+[dependencies]
+meq-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# download dei componenti esterni (Equalizer APO, VB-CABLE): solo https, con rustls
+ureq = { version = "2.12", default-features = false, features = ["tls", "gzip"] }
+md5 = "0.7"
+base64 = "0.22"

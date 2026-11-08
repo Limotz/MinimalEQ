@@ -1,0 +1,6 @@
+# compilazione di Rust
+/target/
+# interfaccia generata da ui/build.mjs (si rigenera, non va versionata)
+/ui/dist/
+# file generati da Tauri
+/src-tauri/gen/

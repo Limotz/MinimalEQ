@@ -1,0 +1,27 @@
+[workspace]
+members = ["crates/meq-core", "crates/meq-platform", "src-tauri"]
+# così `cargo run` e `cargo build` dalla cartella rust/ fanno l'app, senza dover scrivere -p
+default-members = ["src-tauri"]
+resolver = "2"
+
+[workspace.package]
+version = "2.0.0"
+edition = "2021"
+rust-version = "1.82"
+license = "UNLICENSED"
+publish = false
+
+[workspace.dependencies]
+meq-core = { path = "crates/meq-core" }
+meq-platform = { path = "crates/meq-platform" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+parking_lot = "0.12"
+
+# Il profilo di rilascio punta al piccolo e al veloce: un solo eseguibile nativo.
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

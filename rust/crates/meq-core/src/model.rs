@@ -1,0 +1,509 @@
+//! Dati di MinimalEQ. Il formato JSON è lo stesso della versione 1.x e della 2.0 Electron
+//! (chiavi in PascalCase), così lo stesso `settings.json` viene letto senza conversioni.
+//! Porta fedele di `src/shared/model.ts`.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::HashSet;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "PascalCase")]
+pub struct Band {
+    pub freq: f64,
+    pub gain: f64,
+    pub q: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "PascalCase")]
+pub struct Profile {
+    pub name: String,
+    pub preamp: f64,
+    pub auto_preamp: bool,
+    pub bands: Vec<Band>,
+    pub apps: Vec<String>,
+    /// profilo spento (interruttore ON/OFF): le sue app sentono l'audio originale
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub off: bool,
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct Settings {
+    pub profiles: Vec<Profile>,
+    pub default_profile: String,
+    pub manual_profile: Option<String>,
+    pub auto_switch: bool,
+    pub bypass: bool,
+    pub light: bool,
+    pub oled: bool,
+    pub wave: Option<String>,
+    /// EQ per app: ogni profilo con app collegate diventa un canale con il suo EQ
+    pub per_app: bool,
+    /// uscita "di parcheggio" (es. VB-CABLE) dove vengono spostate le app
+    pub park_device: Option<String>,
+    /// spettro audio dal vivo dietro la curva
+    pub spectrum: bool,
+    /// motore nuovo: uscita vera in modalità esclusiva (docs/motore-esclusivo.md)
+    #[serde(rename = "NewEngine")]
+    pub new_engine: bool,
+}
+
+pub const DEFAULT_FREQS: [f64; 10] = [
+    31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0,
+];
+pub const DEFAULT_Q: f64 = 1.41;
+pub const DEFAULT_PROFILE_NAME: &str = "Predefinito";
+
+/// App di chiamata: MinimalEQ non ne cattura mai l'audio (né EQ per app né Analisi intelligente),
+/// altrimenti il loro microfono smette di funzionare. Stesso elenco in native/windows/Engine.cs.
+pub const CALL_APPS: &[&str] = &[
+    "discord.exe",
+    "discordptb.exe",
+    "discordcanary.exe",
+    "teams.exe",
+    "ms-teams.exe",
+    "zoom.exe",
+    "skype.exe",
+    "slack.exe",
+    "whatsapp.exe",
+    "telegram.exe",
+    "signal.exe",
+    "webex.exe",
+    "ciscocollabhost.exe",
+    "mumble.exe",
+    "teamspeak.exe",
+    "ts3client_win64.exe",
+    "element.exe",
+];
+
+/// App che si possono ascoltare/collegare dall'elenco "sta suonando": niente MinimalEQ stesso
+/// e niente app di chiamata.
+pub fn is_listenable_app(exe: &str) -> bool {
+    let own = matches!(
+        exe,
+        "minimaleq.exe" | "minimaleqhelper.exe" | "electron.exe"
+    );
+    !own && !CALL_APPS.contains(&exe)
+}
+
+pub mod limits {
+    pub const GAIN: f64 = 12.0; // il grafico va da -12 a +12 dB
+    pub const PREAMP_MIN: f64 = -24.0;
+    pub const PREAMP_MAX: f64 = 12.0;
+    pub const Q_MIN: f64 = 0.3;
+    pub const Q_MAX: f64 = 8.0;
+    pub const FREQ_MIN: f64 = 10.0;
+    pub const FREQ_MAX: f64 = 24000.0;
+    pub const MAX_BANDS: usize = 31;
+    pub const MAX_PROFILES: usize = 200;
+    pub const MAX_NAME: usize = 64;
+    pub const MAX_APPS: usize = 100;
+    pub const MAX_APP: usize = 260;
+}
+
+pub struct Wave {
+    pub name: &'static str,
+    pub rgb: (u8, u8, u8),
+}
+
+pub const WAVES: &[Wave] = &[
+    Wave { name: "Arancione", rgb: (255, 106, 61) },
+    Wave { name: "Rosso", rgb: (235, 64, 80) },
+    Wave { name: "Rosa", rgb: (236, 72, 153) },
+    Wave { name: "Viola", rgb: (139, 92, 246) },
+    Wave { name: "Blu", rgb: (59, 130, 246) },
+    Wave { name: "Ciano", rgb: (20, 184, 206) },
+    Wave { name: "Verde", rgb: (34, 197, 94) },
+    Wave { name: "Giallo", rgb: (234, 179, 8) },
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThemeName {
+    Dark,
+    Light,
+    Oled,
+}
+
+impl ThemeName {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ThemeName::Dark => "dark",
+            ThemeName::Light => "light",
+            ThemeName::Oled => "oled",
+        }
+    }
+
+    /// colore di fondo della finestra (stessi valori del CSS)
+    pub fn bg(self) -> &'static str {
+        match self {
+            ThemeName::Dark => "#121214",
+            ThemeName::Light => "#f6f6f8",
+            ThemeName::Oled => "#000000",
+        }
+    }
+}
+
+pub fn theme_of(s: &Settings) -> ThemeName {
+    if s.oled {
+        ThemeName::Oled
+    } else if s.light {
+        ThemeName::Light
+    } else {
+        ThemeName::Dark
+    }
+}
+
+pub fn wave_of(s: &Settings) -> &str {
+    match s.wave.as_deref() {
+        Some(w) if WAVES.iter().any(|x| x.name == w) => w,
+        _ => WAVES[0].name,
+    }
+}
+
+pub fn flat_profile(name: &str) -> Profile {
+    Profile {
+        name: name.to_string(),
+        preamp: 0.0,
+        auto_preamp: true,
+        bands: DEFAULT_FREQS
+            .iter()
+            .map(|f| Band { freq: *f, gain: 0.0, q: DEFAULT_Q })
+            .collect(),
+        apps: Vec::new(),
+        off: false,
+    }
+}
+
+/// Le app non vengono copiate: un'app appartiene a un solo profilo.
+pub fn clone_profile(p: &Profile, name: &str) -> Profile {
+    Profile {
+        name: name.to_string(),
+        preamp: p.preamp,
+        auto_preamp: p.auto_preamp,
+        bands: p.bands.clone(),
+        apps: Vec::new(),
+        off: false,
+    }
+}
+
+pub fn find_index(s: &Settings, name: Option<&str>) -> Option<usize> {
+    let n = name?.to_lowercase();
+    s.profiles.iter().position(|p| p.name.to_lowercase() == n)
+}
+
+pub fn find_profile<'a>(s: &'a Settings, name: Option<&str>) -> Option<&'a Profile> {
+    find_index(s, name).map(|i| &s.profiles[i])
+}
+
+pub fn find_profile_mut<'a>(s: &'a mut Settings, name: Option<&str>) -> Option<&'a mut Profile> {
+    find_index(s, name).map(|i| &mut s.profiles[i])
+}
+
+pub fn unique_name(s: &Settings, base: &str) -> String {
+    if find_index(s, Some(base)).is_none() {
+        return base.to_string();
+    }
+    for i in 2.. {
+        let candidate = format!("{base} {i}");
+        if find_index(s, Some(&candidate)).is_none() {
+            return candidate;
+        }
+    }
+    unreachable!()
+}
+
+// ---------- validazione ----------
+// Tutto ciò che arriva da disco o dall'interfaccia passa da qui: tipi controllati e valori nei limiti.
+
+fn clamp(v: f64, lo: f64, hi: f64) -> f64 {
+    v.max(lo).min(hi)
+}
+
+fn round_to(v: f64, places: i32) -> f64 {
+    let f = 10f64.powi(places);
+    (v * f).round() / f
+}
+
+fn as_num(v: Option<&Value>) -> Option<f64> {
+    match v {
+        Some(Value::Number(n)) => n.as_f64().filter(|x| x.is_finite()),
+        _ => None,
+    }
+}
+
+fn as_bool(v: Option<&Value>) -> Option<bool> {
+    match v {
+        Some(Value::Bool(b)) => Some(*b),
+        _ => None,
+    }
+}
+
+fn as_str(v: Option<&Value>) -> Option<&str> {
+    match v {
+        Some(Value::String(s)) => Some(s),
+        _ => None,
+    }
+}
+
+/// niente caratteri di controllo: il nome finisce in file di testo e menu
+pub fn clean_name(v: &str) -> Option<String> {
+    let n: String = v
+        .chars()
+        .filter(|c| !(*c <= '\u{1f}' || *c == '\u{7f}'))
+        .collect();
+    let n = n.trim();
+    let n: String = n.chars().take(limits::MAX_NAME).collect();
+    if n.is_empty() {
+        None
+    } else {
+        Some(n)
+    }
+}
+
+pub fn clean_app(v: &str) -> Option<String> {
+    let base = v.rsplit(['\\', '/']).next().unwrap_or("");
+    let a: String = base
+        .chars()
+        .filter(|c| !(*c <= '\u{1f}' || *c == '\u{7f}' || *c == '"'))
+        .collect();
+    let a = a.trim().to_lowercase();
+    let a: String = a.chars().take(limits::MAX_APP).collect();
+    if a.is_empty() {
+        None
+    } else {
+        Some(a)
+    }
+}
+
+pub fn clean_band(v: &Value) -> Option<Band> {
+    let o = v.as_object()?;
+    let freq = as_num(o.get("Freq"))?;
+    let mut q = as_num(o.get("Q")).unwrap_or(DEFAULT_Q);
+    if q <= 0.0 {
+        q = DEFAULT_Q;
+    }
+    Some(Band {
+        freq: clamp(freq, limits::FREQ_MIN, limits::FREQ_MAX),
+        gain: round_to(
+            clamp(as_num(o.get("Gain")).unwrap_or(0.0), -limits::GAIN, limits::GAIN),
+            2,
+        ),
+        q: round_to(clamp(q, limits::Q_MIN, limits::Q_MAX), 2),
+    })
+}
+
+pub fn clean_bands(v: &Value) -> Option<Vec<Band>> {
+    let arr = v.as_array()?;
+    if arr.is_empty() || arr.len() > limits::MAX_BANDS {
+        return None;
+    }
+    let mut out = Vec::with_capacity(arr.len());
+    for x in arr {
+        out.push(clean_band(x)?);
+    }
+    Some(out)
+}
+
+pub fn clean_preamp(v: &Value) -> Option<f64> {
+    let n = as_num(Some(v))?;
+    Some(round_to(clamp(n, limits::PREAMP_MIN, limits::PREAMP_MAX), 1))
+}
+
+// ---------- file .meq (condividere un profilo) ----------
+
+pub const PROFILE_FILE_EXT: &str = "meq";
+/// un profilo vero pesa ~1 KB: oltre è un file sbagliato
+pub const PROFILE_FILE_MAX: u64 = 64 * 1024;
+
+pub fn profile_file(p: &Profile) -> String {
+    let v = serde_json::json!({
+        "MinimalEQ": 1,
+        "Name": p.name,
+        "Preamp": p.preamp,
+        "AutoPreamp": p.auto_preamp,
+        "Bands": p.bands.iter().map(|b| serde_json::json!({ "Freq": b.freq, "Gain": b.gain, "Q": b.q })).collect::<Vec<_>>(),
+        "Apps": p.apps,
+    });
+    serde_json::to_string_pretty(&v).unwrap_or_default() + "\n"
+}
+
+/// `None` = non è un profilo di MinimalEQ (o è rovinato). Valori fuori misura vengono riportati nei limiti.
+pub fn parse_profile_file(text: &str) -> Option<Profile> {
+    let raw: Value = serde_json::from_str(text).ok()?;
+    let r = raw.as_object()?;
+    if r.get("MinimalEQ") != Some(&Value::from(1)) {
+        return None;
+    }
+    let name = clean_name(as_str(r.get("Name"))?)?;
+    let bands = clean_bands(r.get("Bands")?)?;
+    let mut apps: Vec<String> = Vec::new();
+    if let Some(Value::Array(list)) = r.get("Apps") {
+        for a in list.iter().take(limits::MAX_APPS) {
+            if let Some(app) = as_str(Some(a)).and_then(clean_app) {
+                if !apps.contains(&app) {
+                    apps.push(app);
+                }
+            }
+        }
+    }
+    Some(Profile {
+        name,
+        preamp: r.get("Preamp").and_then(clean_preamp).unwrap_or(0.0),
+        auto_preamp: as_bool(r.get("AutoPreamp")).unwrap_or(true),
+        bands,
+        apps,
+        off: false,
+    })
+}
+
+/// Porta fedele di `sanitizeSettings`: qualsiasi JSON (o niente) diventa impostazioni valide.
+pub fn sanitize_settings(raw: Option<&Value>) -> Settings {
+    let empty = serde_json::Map::new();
+    let r = raw.and_then(|v| v.as_object()).unwrap_or(&empty);
+
+    let mut s = Settings {
+        profiles: Vec::new(),
+        default_profile: String::new(),
+        manual_profile: as_str(r.get("ManualProfile")).map(|x| x.to_string()),
+        auto_switch: as_bool(r.get("AutoSwitch")).unwrap_or(true),
+        bypass: r.get("Bypass") == Some(&Value::Bool(true)),
+        light: r.get("Light") == Some(&Value::Bool(true)),
+        oled: r.get("Oled") == Some(&Value::Bool(true)),
+        wave: as_str(r.get("Wave")).map(|x| x.to_string()),
+        per_app: r.get("PerApp") == Some(&Value::Bool(true)),
+        park_device: as_str(r.get("ParkDevice"))
+            .filter(|x| x.len() < 300)
+            .map(|x| x.to_string()),
+        // spento di serie: lo accendi tu (MinimalEQ è pensato anche per giocare: zero lavoro inutile)
+        spectrum: r.get("Spectrum") == Some(&Value::Bool(true)),
+        new_engine: r.get("NewEngine") == Some(&Value::Bool(true)),
+    };
+
+    let mut seen_apps: HashSet<String> = HashSet::new();
+    let list: Vec<&Value> = match r.get("Profiles") {
+        Some(Value::Array(a)) => a.iter().take(limits::MAX_PROFILES).collect(),
+        _ => Vec::new(),
+    };
+    for item in list {
+        let Some(p) = item.as_object() else { continue };
+        let Some(name) = as_str(p.get("Name")).and_then(clean_name) else { continue };
+        if find_index(&s, Some(&name)).is_some() {
+            continue;
+        }
+        let mut apps: Vec<String> = Vec::new();
+        if let Some(Value::Array(a)) = p.get("Apps") {
+            for x in a.iter().take(limits::MAX_APPS) {
+                if let Some(app) = as_str(Some(x)).and_then(clean_app) {
+                    if seen_apps.insert(app.clone()) {
+                        apps.push(app);
+                    }
+                }
+            }
+        }
+        let bands = p
+            .get("Bands")
+            .and_then(clean_bands)
+            .unwrap_or_else(|| flat_profile(&name).bands);
+        s.profiles.push(Profile {
+            name,
+            preamp: p.get("Preamp").and_then(clean_preamp).unwrap_or(0.0),
+            auto_preamp: as_bool(p.get("AutoPreamp")).unwrap_or(true),
+            bands,
+            apps,
+            off: p.get("Off") == Some(&Value::Bool(true)),
+        });
+    }
+    if s.profiles.is_empty() {
+        s.profiles.push(flat_profile(DEFAULT_PROFILE_NAME));
+    }
+
+    let def_name = as_str(r.get("DefaultProfile"))
+        .and_then(|n| find_index(&s, Some(n)))
+        .map(|i| s.profiles[i].name.clone())
+        .unwrap_or_else(|| s.profiles[0].name.clone());
+    // Le versioni precedenti chiamavano il profilo di base "Flat": diventa "Predefinito"
+    let def_name = if def_name.to_lowercase() == "flat"
+        && find_index(&s, Some(DEFAULT_PROFILE_NAME)).is_none()
+    {
+        if s.manual_profile.as_deref().map(|x| x.to_lowercase()) == Some("flat".into()) {
+            s.manual_profile = Some(DEFAULT_PROFILE_NAME.to_string());
+        }
+        let i = find_index(&s, Some(&def_name)).unwrap();
+        s.profiles[i].name = DEFAULT_PROFILE_NAME.to_string();
+        DEFAULT_PROFILE_NAME.to_string()
+    } else {
+        def_name
+    };
+    s.default_profile = def_name;
+    s.manual_profile = s
+        .manual_profile
+        .as_deref()
+        .and_then(|n| find_index(&s, Some(n)))
+        .map(|i| s.profiles[i].name.clone());
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_vuote_danno_il_profilo_predefinito() {
+        let s = sanitize_settings(None);
+        assert_eq!(s.profiles.len(), 1);
+        assert_eq!(s.default_profile, DEFAULT_PROFILE_NAME);
+        assert_eq!(s.profiles[0].bands.len(), 10);
+        assert!(s.auto_switch);
+    }
+
+    #[test]
+    fn flat_diventa_predefinito() {
+        let raw = serde_json::json!({
+            "Profiles": [{ "Name": "Flat", "Bands": [{ "Freq": 100, "Gain": 1, "Q": 1 }] }],
+            "DefaultProfile": "Flat",
+            "ManualProfile": "flat",
+        });
+        let s = sanitize_settings(Some(&raw));
+        assert_eq!(s.default_profile, DEFAULT_PROFILE_NAME);
+        assert_eq!(s.manual_profile.as_deref(), Some(DEFAULT_PROFILE_NAME));
+    }
+
+    #[test]
+    fn unapp_appartiene_a_un_solo_profilo() {
+        let raw = serde_json::json!({
+            "Profiles": [
+                { "Name": "A", "Apps": ["SPOTIFY.EXE", "c:\\x\\game.exe"] },
+                { "Name": "B", "Apps": ["spotify.exe"] },
+            ],
+        });
+        let s = sanitize_settings(Some(&raw));
+        assert_eq!(s.profiles[0].apps, vec!["spotify.exe", "game.exe"]);
+        assert!(s.profiles[1].apps.is_empty());
+    }
+
+    #[test]
+    fn valori_fuori_misura_rientrano_nei_limiti() {
+        let b = clean_band(&serde_json::json!({ "Freq": 999999, "Gain": 99, "Q": -1 })).unwrap();
+        assert_eq!(b.freq, limits::FREQ_MAX);
+        assert_eq!(b.gain, limits::GAIN);
+        assert_eq!(b.q, DEFAULT_Q);
+    }
+
+    #[test]
+    fn file_meq_va_e_torna() {
+        let mut p = flat_profile("Test");
+        p.bands[0].gain = 3.5;
+        p.apps.push("cs2.exe".into());
+        let round = parse_profile_file(&profile_file(&p)).unwrap();
+        assert_eq!(round.name, "Test");
+        assert_eq!(round.bands[0].gain, 3.5);
+        assert_eq!(round.apps, vec!["cs2.exe"]);
+        assert!(parse_profile_file("{\"MinimalEQ\":2}").is_none());
+        assert!(parse_profile_file("non json").is_none());
+    }
+}
