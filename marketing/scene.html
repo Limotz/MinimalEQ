@@ -1,0 +1,559 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>MinimalEQ — Product Reveal</title>
+<link rel="stylesheet" href="assets.css">
+<style>
+  :root{
+    --bg:#0a0a0b; --card:#202025; --side:#18181b; --win:#121214; --line:#2c2c33; --hover:#2e2e36;
+    --text:#ededf0; --sub:#8b8b95; --ok:#3ddc84; --wave:#ff6a3d;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{width:1920px;height:1080px;overflow:hidden;background:#000}
+  body{font:500 20px/1.35 "Quicksand",system-ui,sans-serif;color:var(--text);-webkit-font-smoothing:antialiased}
+  #stage{position:relative;width:1920px;height:1080px;background:var(--bg);overflow:hidden}
+
+  /* ---------- ambient (neutral, no coloured bloom) ---------- */
+  #glow{position:absolute;inset:0;background:radial-gradient(58% 58% at 50% 42%, rgba(255,255,255,.045), transparent 72%)}
+  #vignette{position:absolute;inset:0;pointer-events:none;
+    background:radial-gradient(74% 74% at 50% 50%, transparent 42%, rgba(0,0,0,.6) 100%)}
+
+  /* ---------- hero ---------- */
+  #hero{position:absolute;inset:0;display:grid;place-items:center}
+  #heroInner{position:relative;width:1100px;display:flex;flex-direction:column;align-items:center}
+  #sigWrap{position:relative;width:1100px;height:290px}
+  #sig{position:absolute;inset:0}
+  #markWrap{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:412px;height:386px}
+  #mark{width:100%;height:100%;object-fit:contain}
+  #playhead{position:absolute;top:50%;width:2px;height:280px;transform:translateY(-50%);
+    background:linear-gradient(to bottom,transparent,#ffd2bd,#fff,#ffd2bd,transparent)}
+  #word{margin-top:14px;font-size:106px;font-weight:700;letter-spacing:-2.5px;line-height:1}
+  #word b{font-weight:700;color:var(--wave)}
+  #rule{margin-top:30px;height:1px;background:linear-gradient(to right,transparent,#45454f,transparent);width:640px}
+  #tag{margin-top:26px;font-size:31px;color:var(--sub);font-weight:500}
+
+  /* ---------- captions ---------- */
+  .cap{position:absolute;will-change:opacity,transform}
+  .eyebrow{font-size:19px;font-weight:700;letter-spacing:4.5px;color:var(--wave);margin-bottom:20px}
+  .ctitle{font-size:62px;font-weight:700;line-height:1.08;letter-spacing:-1.4px}
+  .csub{margin-top:24px;font-size:24px;line-height:1.5;color:var(--sub);font-weight:500}
+  .cbar{width:56px;height:4px;border-radius:2px;background:var(--wave);margin-bottom:24px}
+  .cap.mid{text-align:center}
+  .cap.mid .cbar{margin-left:auto;margin-right:auto}
+  .cap.mid .ctitle{font-size:70px}
+  .cap.mid .csub{margin-left:auto;margin-right:auto;max-width:860px}
+
+  /* ---------- app window ---------- */
+  #win{position:absolute;left:0;top:0;width:1162px;height:856px;transform-origin:0 0;
+    background:var(--win);border:1px solid var(--line);border-radius:16px;overflow:hidden;
+    box-shadow:0 50px 110px rgba(0,0,0,.72), 0 0 0 1px rgba(255,255,255,.03) inset;
+    will-change:opacity,transform}
+  #winDim{position:absolute;inset:0;background:#07070a;opacity:0;z-index:5}
+  .tbar{height:58px;display:flex;align-items:center;gap:14px;padding:0 22px;color:var(--sub);font-size:19px}
+  .tbar svg{width:28px;height:28px}
+  .tbar .lbg{fill:#202025}
+  .tbar .lwv{fill:none;stroke:var(--wave);stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+  .topbar{height:104px;display:flex;align-items:center;padding:0 42px 0 32px;border-bottom:1px solid var(--line)}
+  .gear{width:62px;height:62px;border-radius:50%;display:grid;place-items:center}
+  .gear svg{width:34px;height:34px;fill:none;stroke:var(--text);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  .sp{flex:1}
+  .acts{display:flex;gap:10px;margin-right:22px}
+  .ibtn{width:58px;height:58px;border-radius:10px;display:grid;place-items:center;background:transparent}
+  .ibtn svg{width:30px;height:30px;fill:none;stroke:var(--text);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  .ibtn.smart svg{stroke:var(--wave)}
+  .pbtn{width:420px;height:58px;border-radius:12px;background:var(--card);display:flex;align-items:center;gap:12px;padding:0 20px}
+  .pdot{width:12px;height:12px;border-radius:50%;background:var(--sub);flex:none}
+  .psmall{color:var(--sub);font-size:18px}
+  .pname{flex:1;font-weight:700;font-size:21px}
+  .chev{width:18px;height:12px;fill:none;stroke:var(--text);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+
+  .content{padding:32px 42px 0}
+  .head{display:flex;align-items:center;gap:26px}
+  #nameBox{flex:1;font-size:36px;font-weight:700;white-space:nowrap}
+  .toggles{display:flex;align-items:center;gap:26px;flex:none}
+  .tg{display:flex;align-items:center;gap:11px;font-size:19px;white-space:nowrap}
+  .track{width:52px;height:28px;border-radius:14px;background:#3a3a44;position:relative;flex:none}
+  .track i{position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;display:block}
+
+  .gcard{margin-top:26px;height:300px;background:var(--card);border-radius:14px;position:relative;overflow:hidden}
+  #graph{position:absolute;inset:0}
+  .hint{margin-top:16px;font-size:17px;color:var(--sub);text-align:center}
+  .prerow{margin-top:20px;display:flex;align-items:center;gap:24px;font-size:19px}
+  .prerow .pl{color:var(--sub)}
+  .num{margin-left:auto;width:132px;height:46px;border-radius:10px;background:var(--card);display:flex;align-items:center;padding:0 14px;font-size:19px}
+  .caps2{font-size:16px;letter-spacing:2.2px;color:var(--sub);font-weight:700}
+  .appsrow{margin-top:24px;display:flex;align-items:center;gap:20px}
+  .btn{height:44px;padding:0 18px;border-radius:10px;background:var(--card);font-size:18px;display:grid;place-items:center}
+  #chips{margin-top:18px;display:flex;gap:14px}
+  .chip{height:52px;padding:0 20px;border-radius:26px;background:var(--card);border:1px solid var(--line);
+    display:flex;align-items:center;gap:12px;font-size:19px;font-weight:600;white-space:nowrap;will-change:opacity,transform}
+  .chip i{width:12px;height:12px;border-radius:50%;display:block}
+
+  #cursor{position:absolute;left:0;top:0;width:34px;height:34px;pointer-events:none;z-index:6;
+    filter:drop-shadow(0 3px 7px rgba(0,0,0,.8));will-change:transform,opacity}
+
+  /* ---------- smart-analysis dialog ---------- */
+  #dlg{position:absolute;left:0;top:0;width:812px;min-height:716px;display:flex;flex-direction:column;transform-origin:0 0;z-index:8;
+    background:var(--side);border:1px solid var(--line);border-radius:22px;padding:34px 34px 26px;
+    box-shadow:0 46px 100px rgba(0,0,0,.7);will-change:opacity,transform}
+  .dhead{display:flex;gap:20px;align-items:flex-start;margin-bottom:22px}
+  .dlogo{width:58px;height:58px;flex:none;display:grid;place-items:center;border-radius:16px;
+    color:var(--wave);background:rgba(255,106,61,.16)}
+  .dlogo svg{width:34px;height:34px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+  .dhead h2{font-size:27px;font-weight:700;margin-bottom:5px}
+  .dhead p{color:var(--sub);font-size:17px;line-height:1.45}
+  .dblock{display:flex;flex-direction:column;gap:9px;margin-bottom:18px}
+  .dlist{display:flex;flex-direction:column;gap:3px;padding:6px;border-radius:15px;background:var(--card)}
+  .dopt{height:52px;display:flex;align-items:center;gap:16px;padding:0 16px;border-radius:11px;font-size:19px}
+  .dopt .radio{width:19px;height:19px;flex:none;border-radius:50%;border:2.5px solid var(--sub)}
+  .dopt.sel{background:var(--hover)}
+  .dopt.sel .radio{border-color:var(--wave);box-shadow:inset 0 0 0 4px var(--card),inset 0 0 0 9px var(--wave)}
+  .dopt b{font-weight:600}
+  .dopt s{margin-left:auto;color:var(--sub);font-size:16px;text-decoration:none}
+  #dBars{height:188px;background:var(--card);border-radius:15px;display:block;width:100%}
+  #dResult{display:flex;flex-direction:column;gap:11px}
+  #dRec{font-weight:700;font-size:19px}
+  #dRec em{color:var(--wave);font-style:normal}
+  .dgraph{height:158px;background:var(--card);border-radius:15px;position:relative;overflow:hidden}
+  #dName{height:50px;border-radius:11px;background:var(--card);border:1px solid var(--wave);
+    display:flex;align-items:center;padding:0 16px;font-size:19px}
+  .dfoot{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-top:auto;padding-top:22px}
+  .dfoot .btn.primary{background:var(--wave);color:#fff;font-weight:700}
+  .dstatus{color:var(--sub);font-size:17px}
+
+  /* ---------- outro ---------- */
+  #outro{position:absolute;inset:0;display:grid;place-items:center}
+  #oInner{display:flex;flex-direction:column;align-items:center}
+  #oMark{width:214px;height:200px;object-fit:contain}
+  #oWord{margin-top:12px;font-size:96px;font-weight:700;letter-spacing:-2.5px;line-height:1}
+  #oWord b{color:var(--wave)}
+  #oTag{margin-top:26px;font-size:30px;color:var(--text);font-weight:600;text-align:center}
+  #oSub{margin-top:14px;font-size:23px;color:var(--sub);font-weight:500;text-align:center}
+  #oCta{margin-top:42px;height:68px;padding:0 42px;border-radius:34px;background:var(--wave);color:#fff;
+    font-size:25px;font-weight:700;display:grid;place-items:center}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="glow"></div>
+
+  <!-- HERO -->
+  <div id="hero">
+    <div id="heroInner">
+      <div id="sigWrap">
+        <svg id="sig" viewBox="0 0 1100 290" preserveAspectRatio="none">
+          <path id="sigPath" fill="none" stroke="#ff6a3d" stroke-width="4" stroke-linecap="round"/>
+        </svg>
+        <div id="markWrap"><img id="mark" alt=""></div>
+        <div id="playhead"></div>
+      </div>
+      <div id="word">Minimal<b>EQ</b></div>
+      <div id="rule"></div>
+      <div id="tag">Il suono giusto, senza pensarci.</div>
+    </div>
+  </div>
+
+  <!-- CAPTIONS -->
+  <div id="caps"></div>
+
+  <!-- APP WINDOW -->
+  <div id="win">
+    <div class="tbar">
+      <svg viewBox="0 0 32 32"><rect x="1" y="1" width="30" height="30" rx="8" class="lbg"/><path class="lwv" d="M5 19 C7.5 15.5 8 12 10 12 S13 21 15 21 S19 9 21 9 S25 14 27 16"/></svg>
+      <span>MinimalEQ</span>
+    </div>
+    <div class="topbar">
+      <div class="gear"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></div>
+      <div class="sp"></div>
+      <div class="acts">
+        <div class="ibtn"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></div>
+        <div class="ibtn"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></div>
+        <div class="ibtn"><svg viewBox="0 0 24 24"><path d="M5 3h11l4 4v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8V3"/><path d="M7 21v-7h10v7"/></svg></div>
+        <div class="ibtn smart" id="smartBtn"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M8.6 12h1.3l1-2.4 1.8 4.8 1-2.4h1.7"/><path d="M9.5 3v3M14.5 3v3M9.5 18v3M14.5 18v3M3 9.5h3M3 14.5h3M18 9.5h3M18 14.5h3"/></svg></div>
+      </div>
+      <div class="pbtn">
+        <span class="pdot" id="pdot"></span>
+        <span class="psmall">Profilo:</span>
+        <span class="pname" id="pname">Musica</span>
+        <svg class="chev" viewBox="0 0 12 8"><path d="M1 1.5 6 6.5 11 1.5"/></svg>
+      </div>
+    </div>
+    <div class="content">
+      <div class="head">
+        <div id="nameBox">Musica</div>
+        <div class="toggles">
+          <div class="tg"><span class="track" id="tgA"><i></i></span>EQ per app</div>
+          <div class="tg"><span class="track" id="tgB"><i></i></span>Cambio automatico</div>
+          <div class="tg"><span class="track" id="tgC"><i></i></span><span>ON</span></div>
+        </div>
+      </div>
+      <div class="gcard"><svg id="graph" viewBox="0 0 1078 300" preserveAspectRatio="none"></svg></div>
+      <div class="hint">Trascina i punti per alzare/abbassare &nbsp;·&nbsp; Ctrl = passi fini &nbsp;·&nbsp; rotella = larghezza (Q)</div>
+      <div class="prerow">
+        <span class="pl">Preamp</span>
+        <div class="tg"><span class="track" id="tgD"><i></i></span>Preamp automatico</div>
+        <div class="num" id="preNum">−2.5 dB</div>
+      </div>
+      <div class="appsrow">
+        <span class="caps2">APP COLLEGATE A QUESTO PROFILO</span>
+        <div class="btn">Aggiungi app</div>
+      </div>
+      <div id="chips"></div>
+    </div>
+    <svg id="cursor" viewBox="0 0 24 24"><path d="M5 2 19 12.5 12.2 13.4 8.6 20.4Z" fill="#fff" stroke="#111" stroke-width="1.1" stroke-linejoin="round"/></svg>
+    <div id="winDim"></div>
+  </div>
+
+  <!-- SMART ANALYSIS DIALOG -->
+  <div id="dlg">
+    <div class="dhead">
+      <span class="dlogo"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M8.6 12h1.3l1-2.4 1.8 4.8 1-2.4h1.7"/><path d="M9.5 3v3M14.5 3v3M9.5 18v3M14.5 18v3M3 9.5h3M3 14.5h3M18 9.5h3M18 14.5h3"/></svg></span>
+      <div><h2>Analisi intelligente</h2><p id="dSub">Scegli l'app e l'obiettivo: al resto pensa MinimalEQ.</p></div>
+    </div>
+    <div class="dblock" id="dChoose">
+      <span class="caps2">APP DA ASCOLTARE</span>
+      <div class="dlist">
+        <div class="dopt sel"><span class="radio"></span><b>Spotify</b><s>in riproduzione</s></div>
+        <div class="dopt"><span class="radio"></span><b>Valorant</b><s>in esecuzione</s></div>
+      </div>
+    </div>
+    <div class="dblock" id="dGoal">
+      <span class="caps2">OBIETTIVO</span>
+      <div class="dlist">
+        <div class="dopt"><span class="radio"></span><b>Più bassi</b></div>
+        <div class="dopt" id="dG2"><span class="radio"></span><b>Voce in evidenza</b></div>
+      </div>
+    </div>
+    <div class="dblock" id="dListen"><svg id="dBars" viewBox="0 0 744 188" preserveAspectRatio="none"></svg></div>
+    <div class="dblock" id="dResult">
+      <div id="dRec">Riconosciuto: <em>musica acustica, voce centrale</em></div>
+      <div class="dgraph"><svg id="dGraph" viewBox="0 0 744 158" preserveAspectRatio="none"></svg></div>
+      <span class="caps2">NOME DEL PROFILO</span>
+      <div id="dName">Spotify — Voce in evidenza</div>
+    </div>
+    <div class="dfoot"><span class="dstatus" id="dStatus">Sto ascoltando…</span><div class="btn primary" id="dBtn">Ascolta</div></div>
+  </div>
+
+  <!-- OUTRO -->
+  <div id="outro">
+    <div id="oInner">
+      <img id="oMark" alt="">
+      <div id="oWord">Minimal<b>EQ</b></div>
+      <div id="oTag">L'equalizzatore per Windows che si regola da solo.</div>
+      <div id="oSub">Un profilo per ogni app. Tu ascolti, a tutto il resto pensa lui.</div>
+      <div id="oCta">Scarica MinimalEQ</div>
+    </div>
+  </div>
+
+  <div id="vignette"></div>
+</div>
+
+<script src="assets.js"></script>
+<script>
+/* ============================ helpers ============================ */
+const E = id => document.getElementById(id);
+const clamp = (v,a,b) => v<a?a:v>b?b:v;
+const lerp  = (a,b,p) => a+(b-a)*p;
+const seg   = (t,a,b) => clamp((t-a)/(b-a),0,1);
+const eOut  = p => 1-Math.pow(1-p,3);
+const eExpo = p => p>=1?1:1-Math.pow(2,-9*p);
+const eIO   = p => p<.5 ? 4*p*p*p : 1-Math.pow(-2*p+2,3)/2;
+const eBack = p => { const c=2.70158, s=1.70158; return 1+c*Math.pow(p-1,3)+s*Math.pow(p-1,2); };
+const win4  = (t,a,b,c,d) => Math.min(seg(t,a,b), 1-seg(t,c,d));
+const st = (el,o,tr) => { el.style.opacity=o; if(tr!==undefined) el.style.transform=tr; };
+
+E('mark').src = window.LOGO; E('oMark').src = window.LOGO;
+
+/* ============================ EQ model ============================ */
+const FR = [32,64,160,400,1000,2500,6300,16000];
+const P_FLAT   = [0,0,0,0,0,0,0,0];
+const P_MUSICA = [3.6,2.4,-1.2,-2.0,0.4,1.8,3.2,2.6];
+const P_GAMING = [-1.8,-0.8,-3.2,0.2,2.0,5.4,4.0,1.2];
+const P_VOICE  = [-2.6,-1.4,-0.6,1.8,4.2,3.0,1.0,-0.8];
+const LMIN = Math.log10(20), LMAX = Math.log10(20000), LSP = LMAX-LMIN;
+const GW = 1078, GH = 300, GPX = 42, GPY = 30;
+const gx = f => GPX + (Math.log10(f)-LMIN)/LSP * (GW-2*GPX);
+const gy = db => GH/2 - (db/13) * (GH/2-GPY);
+const dbAt = (l,g) => { let s=0; for(let b=0;b<8;b++){ const d=(l-Math.log10(FR[b]))/0.30; s+=g[b]*Math.exp(-d*d);} return s; };
+
+function curvePath(g, W=GW, H=GH, PX=GPX, PY=GPY){
+  let d='';
+  for(let i=0;i<=180;i++){
+    const x=i/180, s=dbAt(LMIN+x*LSP, g);
+    d += (i?'L':'M') + (PX+x*(W-2*PX)).toFixed(2) + ' ' + (H/2-(s/13)*(H/2-PY)).toFixed(2);
+  }
+  return d;
+}
+const mixP = (A,B,p) => A.map((v,i)=>lerp(v,B[i],p));
+function spec(i,t){
+  const a = Math.sin(i*0.7+t*5.3)*0.5 + Math.sin(i*0.23-t*3.1)*0.3 + Math.sin(i*1.9+t*8.7)*0.2;
+  return clamp((a*0.5+0.5)*(Math.exp(-Math.pow((i-18)/34,2))*0.75+0.25), 0.03, 1);
+}
+
+/* ============================ graph chrome ============================ */
+const NS='http://www.w3.org/2000/svg';
+const mk=(n,at,parent)=>{const e=document.createElementNS(NS,n);for(const k in at)e.setAttribute(k,at[k]);parent.appendChild(e);return e;};
+const G=E('graph'); let gFill,gCurve,gGhosts=[],gPts=[],gBars=[];
+(function(){
+  [31.5,63,125,250,500,1000,2000,4000,8000,16000].forEach(f=>mk('line',{x1:gx(f),y1:GPY-12,x2:gx(f),y2:GH-GPY+12,stroke:'#32323a','stroke-width':1},G));
+  [-12,-6,0,6,12].forEach(db=>mk('line',{x1:GPX-16,y1:gy(db),x2:GW-GPX+16,y2:gy(db),stroke:db===0?'#3d3d46':'#2a2a31','stroke-width':1},G));
+  const bw=(GW-2*GPX)/96;
+  for(let i=0;i<96;i++) gBars.push(mk('rect',{x:(GPX+i*bw+0.7).toFixed(2),width:(bw-1.4).toFixed(2),y:GH-GPY,height:0,fill:'#ff6a3d',opacity:0,rx:1},G));
+  ['#5ad1ff','#a98bff','#3ddc84'].forEach(c=>gGhosts.push(mk('path',{fill:'none',stroke:c,'stroke-width':3.5,'stroke-linecap':'round',opacity:0},G)));
+  const defs=mk('defs',{},G), lg=mk('linearGradient',{id:'fg',x1:0,y1:0,x2:0,y2:1},defs);
+  mk('stop',{offset:0,'stop-color':'#ff6a3d','stop-opacity':0.30},lg);
+  mk('stop',{offset:1,'stop-color':'#ff6a3d','stop-opacity':0},lg);
+  gFill=mk('path',{fill:'url(#fg)',opacity:0},G);
+  gCurve=mk('path',{fill:'none',stroke:'#ff6a3d','stroke-width':5,'stroke-linecap':'round','stroke-linejoin':'round'},G);
+  for(let i=0;i<8;i++) gPts.push(mk('circle',{r:9,fill:'#fff',stroke:'#121214','stroke-width':3,opacity:0},G));
+})();
+
+const DB=E('dBars'), dBars=[];
+(function(){ const n=30, w=744/n; for(let i=0;i<n;i++) dBars.push(mk('rect',{x:(i*w+4).toFixed(1),width:(w-8).toFixed(1),y:188,height:0,rx:3,fill:'#ff6a3d',opacity:.85},DB)); })();
+const DG=E('dGraph');
+const dFill=mk('path',{fill:'rgba(255,106,61,.18)'},DG);
+const dCurve=mk('path',{fill:'none',stroke:'#ff6a3d','stroke-width':4,'stroke-linecap':'round'},DG);
+
+/* ============================ copy + layouts ============================ */
+const CAPS = [
+  { a:4.30, b:7.35, pos:'left',
+    eye:'IL TUO SUONO', t:'Alza i bassi.<br>Senti la differenza.',
+    s:'Trascini un punto e l’audio cambia mentre lo fai. Niente menu, niente manuale.' },
+  { a:8.05, b:10.50, pos:'right',
+    eye:'OGNI APP, LA SUA', t:'Spotify e il gioco,<br>due suoni diversi.',
+    s:'Un profilo per ogni app. Suonano insieme, ognuna come vuoi tu.' },
+  { a:11.05, b:13.80, pos:'mid',
+    eye:'SENZA PENSARCI', t:'Apri il gioco. Cambia da solo.',
+    s:'MinimalEQ riconosce l’app e mette il profilo giusto. Tu non fai niente.' },
+  { a:13.95, b:17.20, pos:'left',
+    eye:'ANALISI INTELLIGENTE', t:'Non sai<br>cosa toccare?',
+    s:'Ascolta l’app mentre la usi e ti costruisce il profilo su misura.' },
+];
+const LAY = {
+  left : { left:118,  top:360, width:500,  from:[-46,0] },
+  right: { left:1270, top:360, width:510,  from:[ 46,0] },
+  mid  : { left:410,  top:76,  width:1100, from:[0,-38] },
+};
+const capEls = CAPS.map(c=>{
+  const d=document.createElement('div'); const L=LAY[c.pos];
+  d.className='cap'+(c.pos==='mid'?' mid':'');
+  d.style.cssText=`left:${L.left}px;top:${L.top}px;width:${L.width}px`;
+  d.innerHTML=`<div class="cbar"></div><div class="eyebrow">${c.eye}</div><div class="ctitle">${c.t}</div><div class="csub">${c.s}</div>`;
+  E('caps').appendChild(d); return d;
+});
+
+/* window pose keyframes: x, y, scale, dim */
+const POSE = [
+  { t:4.30,  x:640, y:112, s:1,    d:0 },
+  { t:7.35,  x:640, y:112, s:1,    d:0 },
+  { t:8.05,  x: 72, y:112, s:1,    d:0 },
+  { t:10.55, x: 72, y:112, s:1,    d:0 },
+  { t:11.15, x:507, y:400, s:0.78, d:0 },
+  { t:13.85, x:507, y:392, s:0.78, d:0 },
+  { t:14.55, x:700, y:150, s:0.92, d:0.76 },
+  { t:17.00, x:700, y:150, s:0.92, d:0.76 },
+];
+function pose(t){
+  if(t<=POSE[0].t) return POSE[0];
+  for(let i=0;i<POSE.length-1;i++){
+    const A=POSE[i], B=POSE[i+1];
+    if(t<=B.t){ const p=eIO(seg(t,A.t,B.t));
+      return { x:lerp(A.x,B.x,p), y:lerp(A.y,B.y,p), s:lerp(A.s,B.s,p), d:lerp(A.d,B.d,p) }; }
+  }
+  return POSE[POSE.length-1];
+}
+
+const CHIPS=[['Spotify','#3ddc84'],['Discord','#5ad1ff'],['Valorant','#ff6a3d'],['YouTube','#ff5a5a']];
+const chipEls=CHIPS.map(([n,c])=>{ const d=document.createElement('div'); d.className='chip';
+  d.innerHTML=`<i style="background:${c}"></i>${n}`; E('chips').appendChild(d); return d; });
+
+function sigD(t, amp, phase){
+  let d='';
+  for(let i=0;i<=120;i++){
+    const x=i/120*1100, env=Math.exp(-Math.pow((x-550)/430,2));
+    const y=145 + Math.sin(x/58+phase)*amp*env + Math.sin(x/19-phase*1.7)*amp*0.35*env;
+    d+=(i?'L':'M')+x.toFixed(1)+' '+y.toFixed(2);
+  }
+  return d;
+}
+
+/* ============================ render ============================ */
+function render(t){
+  E('glow').style.opacity = (0.5+0.5*seg(t,0.2,2.2)).toFixed(3);
+
+  /* ---------- HERO (0 – 4.5) ---------- */
+  const heroOut = seg(t,3.95,4.45);
+  const hero = E('hero');
+  hero.style.display = t>4.5 ? 'none' : 'grid';
+  hero.style.opacity = (1-heroOut).toFixed(4);
+  hero.style.transform = `scale(${lerp(1,1.09,eIO(heroOut))})`;
+
+  E('sigPath').setAttribute('d', sigD(t, lerp(64,2,eIO(seg(t,1.10,2.15))), t*4.2));
+  E('sigPath').setAttribute('opacity', win4(t,0.05,0.45,1.10,2.15).toFixed(3));
+  E('sigPath').setAttribute('stroke-width', lerp(4,9,seg(t,1.10,2.15)).toFixed(2));
+
+  const sw = eIO(seg(t,1.10,2.15));
+  const ph = E('playhead');
+  ph.style.opacity = win4(t,1.05,1.20,1.90,2.20).toFixed(3);
+  ph.style.left = lerp(190,1120,sw).toFixed(1)+'px';
+  const mwp = E('markWrap');
+  mwp.style.clipPath = `inset(0 ${(412-clamp(lerp(190,1120,sw)-344,0,412)).toFixed(1)}px 0 0)`;
+  mwp.style.opacity = seg(t,1.18,1.36).toFixed(3);
+  mwp.style.transform = `translate(-50%,-50%) scale(${lerp(1.05,1,eOut(seg(t,2.10,3.00)))})`;
+
+  st(E('word'), seg(t,2.35,3.00), `translateY(${lerp(32,0,eExpo(seg(t,2.35,3.20)))}px)`);
+  E('rule').style.width = (eOut(seg(t,2.75,3.60))*640).toFixed(1)+'px';
+  E('rule').style.opacity = seg(t,2.75,3.05).toFixed(3);
+  st(E('tag'), seg(t,3.05,3.65), `translateY(${lerp(20,0,eExpo(seg(t,3.05,3.85)))}px)`);
+
+  /* ---------- APP WINDOW ---------- */
+  const P = pose(t);
+  const inP = eExpo(seg(t,4.25,5.25)), outP = eIO(seg(t,17.00,17.85));
+  const w = E('win');
+  w.style.display = (t>4.2 && t<17.95) ? 'block' : 'none';
+  w.style.opacity = (seg(t,4.25,4.85) * (1-seg(t,17.00,17.70))).toFixed(4);
+  w.style.transform =
+    `translate(${(P.x+lerp(80,0,inP)).toFixed(1)}px, ${(P.y+lerp(0,-30,outP)).toFixed(1)}px) ` +
+    `scale(${(P.s*lerp(0.955,1,inP)*lerp(1,0.94,outP)).toFixed(4)})`;
+  E('winDim').style.opacity = P.d.toFixed(3);
+
+  const toGaming = eIO(seg(t,11.45,12.20));
+  const label = toGaming>0.5 ? 'Gaming' : 'Musica';
+  E('pname').textContent = label; E('nameBox').textContent = label;
+  E('nameBox').style.opacity = (1-0.85*Math.sin(Math.PI*seg(t,11.45,12.20))).toFixed(3);
+  E('pdot').style.background = t>5.0 ? '#3ddc84' : '#8b8b95';
+
+  const setTg=(el,k)=>{ k=clamp(k,0,1);
+    el.style.background = k>0.02 ? `rgba(255,106,61,${(0.25+0.75*k).toFixed(3)})` : '#3a3a44';
+    el.querySelector('i').style.transform = `translateX(${(k*24).toFixed(1)}px)`; };
+  setTg(E('tgA'), eIO(seg(t,8.35,8.80)));
+  setTg(E('tgB'), eIO(seg(t,10.90,11.35)));
+  setTg(E('tgC'), eIO(seg(t,4.85,5.30)));
+  setTg(E('tgD'), eIO(seg(t,5.45,5.85)));
+  E('smartBtn').style.opacity = (0.5 + 0.5*Math.abs(Math.sin(t*4))*win4(t,13.55,13.70,14.30,14.55)).toFixed(3);
+
+  let gains = mixP(P_FLAT, P_MUSICA, eIO(seg(t,5.35,6.25)));
+  gains[6] += 4.6*eOut(seg(t,5.95,6.65)) - 1.4*seg(t,6.65,7.05)
+            + 0.9*Math.sin(Math.PI*clamp((t-5.95)/1.15,0,1));
+  gains = mixP(gains, P_GAMING, toGaming);
+  E('preNum').textContent = (toGaming>0.5 ? '−4.0' : '−2.5') + ' dB';
+
+  gCurve.setAttribute('d', curvePath(gains));
+  const LEN=2600;
+  gCurve.setAttribute('stroke-dasharray', LEN);
+  gCurve.setAttribute('stroke-dashoffset', (LEN*(1-eIO(seg(t,5.05,6.05)))).toFixed(1));
+  gFill.setAttribute('d', curvePath(gains)+`L${GW-GPX} ${GH-GPY}L${GPX} ${GH-GPY}Z`);
+  gFill.setAttribute('opacity', (0.9*seg(t,5.90,6.45)).toFixed(3));
+
+  for(let i=0;i<8;i++){
+    const s = dbAt(Math.log10(FR[i]), gains);
+    const app = eBack(seg(t, 5.55+i*0.042, 5.95+i*0.042));
+    const hot = (i===6) ? seg(t,5.90,6.05)*(1-seg(t,7.30,7.60)) : 0;
+    gPts[i].setAttribute('cx', gx(FR[i]).toFixed(2));
+    gPts[i].setAttribute('cy', gy(s).toFixed(2));
+    gPts[i].setAttribute('r', (9*clamp(app,0,1.15)+3.5*hot).toFixed(2));
+    gPts[i].setAttribute('opacity', clamp(app,0,1).toFixed(3));
+    gPts[i].setAttribute('fill', hot>0.5 ? '#ff6a3d' : '#fff');
+  }
+
+  const ghostOn = win4(t,9.05,9.70,10.30,10.80);
+  [P_GAMING,[2.4,3.4,0.6,-1.2,-2.4,1.0,1.4,0.6],[-0.6,0.4,2.6,3.2,2.2,-0.6,-1.8,-2.4]].forEach((p,i)=>{
+    gGhosts[i].setAttribute('d', curvePath(p.map(v=>v*0.85)));
+    gGhosts[i].setAttribute('opacity', (ghostOn*0.72).toFixed(3));
+    gGhosts[i].setAttribute('stroke-dasharray', 2600);
+    gGhosts[i].setAttribute('stroke-dashoffset', (2600*(1-eIO(seg(t,9.05+i*0.16,9.85+i*0.16)))).toFixed(1));
+  });
+
+  const specOn = seg(t,12.35,13.05)*(1-seg(t,13.60,13.95));
+  for(let i=0;i<96;i++){
+    const h = spec(i,t)*(GH-2*GPY)*0.72*specOn*(0.35+0.65*seg(t,12.35+i*0.005,12.85+i*0.005));
+    gBars[i].setAttribute('height', h.toFixed(2));
+    gBars[i].setAttribute('y', (GH-GPY-h).toFixed(2));
+    gBars[i].setAttribute('opacity', (0.30*specOn).toFixed(3));
+  }
+
+  chipEls.forEach((c,i)=>{
+    const a=8.55+i*0.16;
+    c.style.opacity = clamp(seg(t,a,a+0.28)*(1-seg(t,17.0,17.4)),0,1).toFixed(3);
+    c.style.transform = `translateY(${lerp(26,0,clamp(eBack(seg(t,a,a+0.52)),0,1.1)).toFixed(1)}px)`;
+    const hl = (i===2) ? seg(t,11.45,11.80)*(1-seg(t,13.20,13.60)) : 0;
+    c.style.borderColor = hl>0.3 ? '#ff6a3d' : '#2c2c33';
+    c.style.background  = hl>0.3 ? 'rgba(255,106,61,.14)' : '#202025';
+  });
+
+  const cur=E('cursor'), cOn=win4(t,5.50,5.80,7.00,7.30);
+  cur.style.opacity = cOn.toFixed(3);
+  if(cOn>0.001){
+    const cardX=42, cardY=58+104+32+49+26;
+    const s = dbAt(Math.log10(FR[6]), gains);
+    const g = eOut(seg(t,5.50,5.95));
+    cur.style.transform =
+      `translate(${(cardX+gx(FR[6])+lerp(90,2,g)).toFixed(1)}px, ${(cardY+gy(s)+lerp(70,4,g)).toFixed(1)}px) ` +
+      `scale(${lerp(1,0.88,win4(t,5.95,6.05,6.95,7.15)).toFixed(3)})`;
+  }
+
+  /* ---------- SMART-ANALYSIS DIALOG ---------- */
+  const d = E('dlg');
+  const dShow = t>14.05 && t<17.5;
+  d.style.display = dShow ? 'block' : 'none';
+  if(dShow){
+    const dIn = clamp(eBack(seg(t,14.25,14.95)),0,1.06), dOut = eIO(seg(t,17.00,17.45));
+    d.style.opacity = (seg(t,14.25,14.70)*(1-seg(t,17.00,17.35))).toFixed(4);
+    d.style.transform = `translate(${(760+70*dOut).toFixed(1)}px, ${(150+22*(1-dIn)).toFixed(1)}px) scale(${(lerp(0.93,1,dIn)*lerp(1,0.97,dOut)).toFixed(4)})`;
+
+    const listening = win4(t,14.95,15.10,15.90,16.05);
+    const done = seg(t,16.00,16.25);
+    E('dChoose').style.display = done>0.5 ? 'none' : 'flex';
+    E('dGoal').style.display   = done>0.5 ? 'none' : 'flex';
+    E('dListen').style.display = (listening>0.01 && done<0.5) ? 'flex' : 'none';
+    E('dResult').style.display = done>0.5 ? 'flex' : 'none';
+    E('dG2').className = 'dopt' + (t>14.75 ? ' sel' : '');
+    E('dStatus').textContent = done>0.5 ? 'Profilo pronto.' : (listening>0.1 ? 'Sto ascoltando…' : 'Pronto quando vuoi.');
+    E('dBtn').textContent    = done>0.5 ? 'Crea profilo' : 'Ascolta';
+    E('dSub').textContent    = done>0.5 ? 'Ecco la curva su misura per come la usi.' : 'Scegli l’app e l’obiettivo: al resto pensa MinimalEQ.';
+
+    for(let i=0;i<30;i++){
+      const h = listening>0.01 ? spec(i*3,t)*176*listening*(0.4+0.6*seg(t,14.95+i*0.012,15.35+i*0.012)) : 0;
+      dBars[i].setAttribute('height', h.toFixed(1));
+      dBars[i].setAttribute('y', (188-h).toFixed(1));
+      dBars[i].setAttribute('opacity', (0.85*listening).toFixed(3));
+    }
+    const dp = curvePath(P_VOICE, 744, 158, 26, 22);
+    dCurve.setAttribute('d', dp);
+    dCurve.setAttribute('stroke-dasharray', 1800);
+    dCurve.setAttribute('stroke-dashoffset', (1800*(1-eIO(seg(t,16.15,16.85)))).toFixed(1));
+    dFill.setAttribute('d', dp+'L718 136L26 136Z');
+    dFill.setAttribute('opacity', seg(t,16.50,16.95).toFixed(3));
+  }
+
+  /* ---------- CAPTIONS ---------- */
+  capEls.forEach((el,i)=>{
+    const c=CAPS[i], L=LAY[c.pos];
+    const o = win4(t, c.a, c.a+0.55, c.b-0.45, c.b);
+    el.style.display = o<0.001 ? 'none' : 'block';
+    el.style.opacity = o.toFixed(4);
+    const ip = eExpo(seg(t,c.a,c.a+0.85)), op = eIO(seg(t,c.b-0.45,c.b));
+    const dx = L.from[0]*(1-ip) - L.from[0]*0.55*op;
+    const dy = L.from[1]*(1-ip) - (L.from[1] || 28)*0.55*op;
+    el.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+  });
+
+  /* ---------- OUTRO ---------- */
+  const o=E('outro');
+  o.style.display = t>17.25 ? 'grid' : 'none';
+  const oIn=eExpo(seg(t,17.50,18.35));
+  o.style.opacity = seg(t,17.50,18.05).toFixed(4);
+  st(E('oMark'), seg(t,17.50,18.05), `scale(${lerp(0.87,1,oIn)}) translateY(${lerp(16,0,oIn)}px)`);
+  st(E('oWord'), seg(t,17.80,18.35), `translateY(${lerp(24,0,eExpo(seg(t,17.80,18.60)))}px)`);
+  st(E('oTag'),  seg(t,18.10,18.60), `translateY(${lerp(18,0,eExpo(seg(t,18.10,18.90)))}px)`);
+  st(E('oSub'),  seg(t,18.35,18.85), `translateY(${lerp(16,0,eExpo(seg(t,18.35,19.10)))}px)`);
+  st(E('oCta'),  seg(t,18.65,19.15), `translateY(${lerp(18,0,eExpo(seg(t,18.65,19.40)))}px) scale(${lerp(0.95,1,clamp(eBack(seg(t,18.65,19.35)),0,1.05))})`);
+}
+
+window.seek = t => render(t);
+render(0);
+document.fonts.ready.then(()=>{ render(0); window.READY = true; });
+</script>
+</body>
+</html>
