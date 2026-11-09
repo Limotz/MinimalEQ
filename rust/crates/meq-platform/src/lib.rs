@@ -4,9 +4,9 @@
 //! Su Windows il motore nuovo (esclusiva: cattura per processo, mix e uscita) è in Rust
 //! (`excl` + `windows/excl`), come la lettura delle app in primo piano, che suonano e aperte
 //! (`apps` + `windows/apps`), lo spettro (`spectrum` + `windows/spectrum`) e l'analisi
-//! intelligente (`analysis` + `windows/analysis`). Il resto (motore di oggi, catalogo,
-//! configurazione) passa ancora dal programma di supporto `MinimalEQHelper.exe`
-//! (`native/windows/*.cs`), che si porta in Rust a fasi.
+//! intelligente (`analysis` + `windows/analysis`), il catalogo delle app (`catalog` +
+//! `windows/catalog`), la configurazione guidata (`windows/sysinfo`, `windows/setup`) e le
+//! installazioni come amministratore (`windows/admin`). Il programma di supporto C# non serve più.
 
 pub mod analysis;
 pub mod apps;
@@ -35,8 +35,6 @@ pub struct Paths {
     pub user_data: PathBuf,
     /// eseguibile di MinimalEQ
     pub exe: PathBuf,
-    /// `MinimalEQHelper.exe` (solo Windows)
-    pub helper: PathBuf,
     /// cartella temporanea
     pub temp: PathBuf,
 }
@@ -57,7 +55,6 @@ pub fn load_platform(paths: Paths) -> Platform {
 #[cfg(windows)]
 fn build(paths: Paths) -> Platform {
     windows::create_windows_platform(windows::WindowsPaths {
-        helper: paths.helper,
         exe: paths.exe,
         temp: paths.temp,
     })

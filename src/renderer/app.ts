@@ -178,7 +178,9 @@ function renderEngineNote(): void {
   let msg = '';
   if (st.settings.PerApp && st.settings.NewEngine) {
     if (pa.fallback) {
-      msg = `Motore nuovo non disponibile: ${pa.fallback}. Uso il motore di sempre (nelle dirette l'audio delle app con un profilo può sentirsi doppio).`;
+      msg = pa.engineFixed
+        ? `EQ per app non disponibile: ${pa.fallback}. L'EQ su tutto l'audio resta attivo.`
+        : `Motore nuovo non disponibile: ${pa.fallback}. Uso il motore di sempre (nelle dirette l'audio delle app con un profilo può sentirsi doppio).`;
     } else if (pa.mode === 'exclusive' && pa.pinned.length) {
       const names = pa.pinned.map(a => appInfo.look(a).name);
       const list = names.length === 1 ? names[0] : names.slice(0, -1).join(', ') + ' e ' + names[names.length - 1];
@@ -490,13 +492,16 @@ function buildSettingsPanel(): void {
     const l = el('label', 'toggle');
     l.title = 'Chi guarda le tue dirette o condivisioni dello schermo (es. Discord) sente l\'audio una volta sola. '
       + 'MinimalEQ suona in esclusiva sull\'uscita scelta in Windows: tutto l\'audio del PC passa da lui.';
-    const c = el('input');
-    c.type = 'checkbox';
-    c.checked = st.settings.NewEngine;
-    c.addEventListener('change', () => void meq.setNewEngine(c.checked));
-    l.append(c, el('span', 'track'), document.createTextNode('Motore nuovo (prova)'));
-    w.appendChild(l);
-    panel.appendChild(w);
+    // versione Rust su Windows: il motore nuovo è l'unico, niente interruttore
+    if (!pa.engineFixed) {
+      const c = el('input');
+      c.type = 'checkbox';
+      c.checked = st.settings.NewEngine;
+      c.addEventListener('change', () => void meq.setNewEngine(c.checked));
+      l.append(c, el('span', 'track'), document.createTextNode('Motore nuovo (prova)'));
+      w.appendChild(l);
+      panel.appendChild(w);
+    }
     if (st.settings.NewEngine && st.settings.PerApp) {
       const info = pa.fallback ? `Non disponibile su questa uscita: ${pa.fallback}.`
         : pa.mode === 'exclusive' && pa.output

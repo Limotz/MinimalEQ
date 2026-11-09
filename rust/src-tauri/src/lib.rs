@@ -78,21 +78,6 @@ fn repo_root() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// `MinimalEQHelper.exe`: lo stesso programma di supporto nativo della versione Electron.
-fn helper_path(app: &AppHandle) -> PathBuf {
-    if let Ok(dir) = app.path().resource_dir() {
-        let packaged = dir.join("native").join("MinimalEQHelper.exe");
-        if packaged.is_file() {
-            return packaged;
-        }
-    }
-    repo_root()
-        .join("native")
-        .join("windows")
-        .join("bin")
-        .join("MinimalEQHelper.exe")
-}
-
 /// Icona della finestra nel colore delle onde scelto (barra delle applicazioni e Alt+Tab):
 /// è quello che in Electron faceva `win.setIcon(windowImage())`.
 fn window_image(app: &AppHandle, wave: &str) -> Option<tauri::image::Image<'static>> {
@@ -182,7 +167,7 @@ pub fn quit(app: &AppHandle) {
                 let shared = (*shared).clone();
                 let store = shared.lock().store.clone();
                 store.flush(Duration::from_millis(1500));
-                // l'helper riporta le app spostate all'uscita normale, poi Equalizer APO torna
+                // il motore nuovo rimette l'uscita predefinita di prima, poi Equalizer APO torna
                 // senza filtri: va atteso, ma non oltre i 3 secondi come in Electron
                 shared.lock().engine.dispose();
                 let _ = done;
@@ -216,7 +201,6 @@ pub fn run() {
             let platform = meq_platform::load_platform(meq_platform::Paths {
                 user_data: user_data_dir(),
                 exe: std::env::current_exe().unwrap_or_default(),
-                helper: helper_path(&handle),
                 temp: std::env::temp_dir(),
             });
 

@@ -214,6 +214,8 @@ pub struct PerAppState {
     pub fallback: Option<String>,
     /// app impostate direttamente sull'uscita vera: in esclusiva restano mute
     pub pinned: Vec<String>,
+    /// il motore nuovo è l'unico (versione Rust su Windows): niente interruttore, niente ripiego
+    pub engine_fixed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

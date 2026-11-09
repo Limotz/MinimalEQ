@@ -125,6 +125,7 @@ export interface PerAppState {
   hwVolume: boolean;           // il volume lo regola l'uscita stessa (hardware)
   fallback: string | null;     // il motore nuovo non può funzionare qui: si usa quello di oggi (motivo)
   pinned: string[];            // app impostate direttamente sull'uscita vera: in esclusiva restano mute
+  engineFixed?: boolean;       // il motore nuovo è l'unico (versione Rust su Windows): niente interruttore
 }
 
 export type BackendKind = 'ready' | 'needs-link' | 'missing' | 'unsupported' | 'error';

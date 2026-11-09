@@ -47,7 +47,7 @@ pub struct NativeEngine {
     /// il thread di controllo ha finito di spegnere tutto (uscita predefinita rimessa)
     off: Mutex<bool>,
     off_cv: Condvar,
-    helper: PathBuf,
+    exe: PathBuf,
     started: Mutex<bool>,
 }
 
@@ -64,7 +64,7 @@ fn is_cable(name: &str) -> bool {
 }
 
 impl NativeEngine {
-    pub fn new(helper: PathBuf) -> Arc<Self> {
+    pub fn new(exe: PathBuf) -> Arc<Self> {
         log::init(data_dir().join("engine.log"));
         Arc::new(Self {
             want: Mutex::new(Wanted { cfg: Cfg::default(), changed: false, shutdown: false, reset: false }),
@@ -73,13 +73,9 @@ impl NativeEngine {
             failed: Mutex::new(None),
             off: Mutex::new(true),
             off_cv: Condvar::new(),
-            helper,
+            exe,
             started: Mutex::new(false),
         })
-    }
-
-    pub fn failed(&self) -> Option<String> {
-        self.failed.lock().clone()
     }
 
     pub fn on_status(&self, cb: EngineStatusCb) {
@@ -123,7 +119,7 @@ impl NativeEngine {
         drop(off);
         // nel caso il thread non sia mai partito o sia bloccato: si rimette comunque
         let _com = Com::init();
-        restore_defaults(&self.helper);
+        restore_defaults(&self.exe);
     }
 
     fn ensure_thread(self: &Arc<Self>) {
@@ -136,8 +132,8 @@ impl NativeEngine {
         let _ = std::thread::Builder::new().name("motore nuovo".into()).spawn(move || {
             let _com = Com::init();
             // un'uscita predefinita rimasta su CABLE da una chiusura brusca torna com'era
-            restore_defaults(&me.helper);
-            let mut ctl = Control::new(me.helper.clone());
+            restore_defaults(&me.exe);
+            let mut ctl = Control::new(me.exe.clone());
             let mut last_tick = Instant::now();
             loop {
                 // dopo un buco di TUTTO le app si ricontrollano ogni 100 ms (sono senza correzione
@@ -192,7 +188,7 @@ impl NativeEngine {
 
 // ---------- uscita predefinita di prima ----------
 
-fn save_state(saved: &[Option<String>; 3], cable: &str, helper: &PathBuf) {
+fn save_state(saved: &[Option<String>; 3], cable: &str, exe: &PathBuf) {
     let p = state_file();
     if let Some(d) = p.parent() {
         let _ = std::fs::create_dir_all(d);
@@ -205,12 +201,12 @@ fn save_state(saved: &[Option<String>; 3], cable: &str, helper: &PathBuf) {
         cable
     );
     let _ = std::fs::write(&p, s);
-    run_once(helper, true);
+    run_once(exe, true);
 }
 
 /// Rimette le uscite predefinite di prima (anche dopo una chiusura brusca: il file è rimasto).
 /// Un ruolo si rimette solo se adesso è ancora su CABLE: se nel frattempo l'hai cambiato tu, resta.
-pub fn restore_defaults(helper: &PathBuf) {
+pub fn restore_defaults(exe: &PathBuf) {
     let p = state_file();
     if let Ok(text) = std::fs::read_to_string(&p) {
         let l: Vec<&str> = text.lines().collect();
@@ -229,20 +225,20 @@ pub fn restore_defaults(helper: &PathBuf) {
         }
         let _ = std::fs::remove_file(&p);
     }
-    run_once(helper, false);
+    run_once(exe, false);
 }
 
 /// Voce RunOnce "ripristino audio al prossimo accesso": se il PC si spegne di colpo con l'uscita
-/// predefinita su CABLE, al prossimo accesso l'helper la rimette com'era. Si toglie solo se anche
-/// il motore di oggi non ne ha bisogno (app ancora spostate).
-fn run_once(helper: &PathBuf, on: bool) {
+/// predefinita su CABLE, al prossimo accesso MinimalEQ (`--restore`, senza finestra) la rimette
+/// com'era.
+fn run_once(exe: &PathBuf, on: bool) {
     use windows::core::PCWSTR;
     use windows::Win32::System::Registry::{RegDeleteKeyValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ};
     let key = wasapi::wide(RUN_ONCE_KEY);
     let name = wasapi::wide(RUN_ONCE_NAME);
     unsafe {
         if on {
-            let v = wasapi::wide(&format!("\"{}\" restore", helper.display()));
+            let v = wasapi::wide(&format!("\"{}\" --restore", exe.display()));
             let _ = RegSetKeyValueW(
                 HKEY_CURRENT_USER,
                 PCWSTR(key.as_ptr()),
@@ -252,11 +248,7 @@ fn run_once(helper: &PathBuf, on: bool) {
                 (v.len() * 2) as u32,
             );
         } else {
-            let routed = data_dir().join("routed-apps.txt");
-            let leftovers = std::fs::read_to_string(routed).map(|s| !s.trim().is_empty()).unwrap_or(false);
-            if !leftovers {
-                let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, PCWSTR(key.as_ptr()), PCWSTR(name.as_ptr()));
-            }
+            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, PCWSTR(key.as_ptr()), PCWSTR(name.as_ptr()));
         }
     }
 }
@@ -269,7 +261,7 @@ struct Cap {
 }
 
 struct Control {
-    helper: PathBuf,
+    exe: PathBuf,
     own_pid: u32,
     en: Option<IMMDeviceEnumerator>,
     names: Vec<(String, String)>,
@@ -298,9 +290,9 @@ struct Control {
 }
 
 impl Control {
-    fn new(helper: PathBuf) -> Self {
+    fn new(exe: PathBuf) -> Self {
         Self {
-            helper,
+            exe,
             own_pid: std::process::id(),
             en: None,
             names: Vec::new(),
@@ -450,7 +442,7 @@ impl Control {
     fn stop_all(&mut self) {
         self.stop_pipeline();
         if self.saved.is_some() {
-            restore_defaults(&self.helper);
+            restore_defaults(&self.exe);
             self.saved = None;
         }
         self.out_id = None;
@@ -523,7 +515,7 @@ impl Control {
             if saved[2].is_none() {
                 saved[2] = Some(prev.clone());
             }
-            save_state(&saved, &cable, &self.helper);
+            save_state(&saved, &cable, &self.exe);
             self.saved = Some(saved);
             self.out_id = Some(prev);
         } else if def[0].as_deref() != Some(cable.as_str()) && real(self, def[0].as_deref()) && def[0] != self.out_id {
@@ -537,7 +529,7 @@ impl Control {
                     s[2] = d;
                 }
             }
-            save_state(self.saved.as_ref().unwrap(), &cable, &self.helper);
+            save_state(self.saved.as_ref().unwrap(), &cable, &self.exe);
             self.stop_pipeline();
         } else if self.out_id != self.saved.as_ref().unwrap()[0] && real(self, self.saved.as_ref().unwrap()[0].as_deref()) {
             // l'uscita scelta è tornata (DAC ricollegato, cuffie Bluetooth riconnesse): si torna lì
@@ -553,10 +545,10 @@ impl Control {
             };
             log::add(format!("uscita scelta scollegata: ripiego su {}", self.name(&o)));
         }
-        // il file può sparire (es. il programma di supporto riavviato lo ha usato): si riscrive
+        // il file può sparire (es. un ripristino `--restore` lo ha usato): si riscrive
         if !state_file().exists() {
             if let Some(s) = &self.saved {
-                save_state(s, &cable, &self.helper);
+                save_state(s, &cable, &self.exe);
             }
         }
         // tutte le app sull'uscita predefinita = CABLE

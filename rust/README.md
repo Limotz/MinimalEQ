@@ -1,4 +1,4 @@
-# MinimalEQ 2.0 — versione nativa in Rust
+| Processi | 5+ (main, GPU, renderer, utility…) | 1 (+ WebView2) |# MinimalEQ 2.0 — versione nativa in Rust
 
 Stessa app, stesse funzioni, stesso aspetto della versione Electron che sta in `../src`, ma la
 logica non gira più in Node: è un solo eseguibile nativo in Rust. Legge e scrive lo **stesso**
@@ -18,9 +18,6 @@ Su **Windows 10/11** (il sistema dove MinimalEQ fa tutto):
 | **Node.js** 18 o più nuovo | compila l'interfaccia con esbuild | [nodejs.org](https://nodejs.org) |
 | **WebView2 Runtime** | disegna l'interfaccia | già presente su Windows 11 e sui Windows 10 aggiornati; se manca: [developer.microsoft.com/microsoft-edge/webview2](https://developer.microsoft.com/microsoft-edge/webview2/) |
 
-**Non** serve installare .NET: il programma di supporto in C# si compila con il compilatore che
-Windows ha già dentro (`%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`).
-
 Equalizer APO e VB-CABLE **non** vanno installati a mano: se mancano, al primo avvio l'app li
 scarica, li verifica e li installa da sola (una sola richiesta di permessi).
 
@@ -33,21 +30,18 @@ macchina Linux vera** (vale anche per la versione Electron).
 
 ## Da zero, dopo un `git clone`
 
-Quattro cose non stanno nel repo perché si rigenerano (`node_modules/`, `native/windows/bin/`,
-`rust/target/`, `rust/ui/dist/`), quindi la prima volta:
+Tre cose non stanno nel repo perché si rigenerano (`node_modules/`, `rust/target/`,
+`rust/ui/dist/`), quindi la prima volta:
 
 ```bash
 npm install                  # esbuild, dalla radice del repo
 cd rust
-node scripts/prepare.mjs     # compila MinimalEQHelper.exe e l'interfaccia
+node scripts/prepare.mjs     # compila l'interfaccia
 cargo run                    # compila e avvia l'app
 ```
 
-`scripts/prepare.mjs` fa due cose: compila il **programma di supporto nativo**
-(`MinimalEQHelper.exe`, da `../native/windows/*.cs`) e l'**interfaccia**. L'helper non è
-facoltativo: senza di lui restano fuori uso cambio automatico, EQ per app, spettro dal vivo,
-analisi intelligente e configurazione guidata (l'app parte lo stesso e lo dice). Si ricompila da
-solo soltanto quando i sorgenti C# cambiano.
+`scripts/prepare.mjs` compila l'**interfaccia**. Non c'è più nessun programma di supporto da
+compilare: audio, catalogo, configurazione e installazioni sono tutti in Rust.
 
 `cargo run` la prima volta scarica ~480 crates e compila per qualche minuto; dopo, le
 ricompilazioni sono di pochi secondi.
@@ -59,13 +53,12 @@ ricompilazioni sono di pochi secondi.
 ```bash
 cd rust
 cargo run                  # avvia in sviluppo   <- l'equivalente di "npm start"
-node scripts/prepare.mjs   # ricompila helper e interfaccia (serve se tocchi src/renderer, src/shared, ui/ o native/windows/)
-node scripts/helper.mjs --force   # ricompila solo l'helper, anche se sembra aggiornato
+node scripts/prepare.mjs   # ricompila l'interfaccia (serve se tocchi src/renderer, src/shared o ui/)
 cargo test --workspace     # 40 prove su dati, DSP, motore, salvataggio e configurazione guidata
 cargo build --release      # eseguibile ottimizzato in target/release/minimaleq.exe
 ```
 
-Se cambi solo codice Rust basta `cargo run`: helper e interfaccia sono già compilati.
+Se cambi solo codice Rust basta `cargo run`: l'interfaccia è già compilata.
 
 Edizione Lite (senza EQ per app, Analisi intelligente e spettro):
 
@@ -83,9 +76,8 @@ cargo install tauri-cli --version "^2" --locked   # qualche minuto di compilazio
 cargo tauri build                                 # -> target/release/bundle/nsis/*.exe
 ```
 
-`cargo tauri build` lancia da solo `scripts/prepare.mjs --prod`, quindi helper e interfaccia
-vengono ricompilati prima del pacchetto: non può uscire un installer senza motore. Dentro il
-pacchetto finiscono l'eseguibile, l'interfaccia, le icone e `MinimalEQHelper.exe`.
+`cargo tauri build` lancia da solo `scripts/prepare.mjs --prod`, quindi l'interfaccia viene
+ricompilata prima del pacchetto. Dentro il pacchetto finiscono l'eseguibile e le icone.
 
 C'è anche `cargo tauri dev`, uguale a `cargo run` ma con `prepare.mjs` fatto in automatico.
 
@@ -98,6 +90,9 @@ C'è anche `cargo tauri dev`, uguale a `cargo run` ma con `prepare.mjs` fatto in
 - Un secondo avvio non apre una seconda finestra: riporta davanti quella che c'è già.
 - `minimaleq.exe --hidden` parte direttamente nell'area di notifica (è così che si avvia da solo
   con Windows).
+- `minimaleq.exe --restore` (senza finestra) rimette l'uscita predefinita di prima: lo lancia
+  Windows al primo accesso dopo un crash. `minimaleq.exe --admin …` lo usa l'app stessa per le
+  installazioni come amministratore: non va lanciato a mano.
 
 ---
 
@@ -116,8 +111,13 @@ rust/
     apply.rs            scrittura del profilo su un thread a parte
   crates/meq-platform/  tutto quello che tocca il sistema operativo
     windows/apo.rs      Equalizer APO                          (= platform/windows.ts)
-    windows/helper.rs   dialogo con MinimalEQHelper.exe
     windows/setup.rs    download e installazioni
+    windows/admin.rs    installazioni e collegamento come amministratore (--admin)
+    windows/excl/       motore nuovo: cattura per processo, mix, uscita in esclusiva
+    windows/apps.rs     app in primo piano, che suonano e aperte
+    windows/catalog.rs  catalogo delle app con icone
+    windows/sysinfo.rs  stato di Equalizer APO, uscite e VB-CABLE
+    windows/spectrum.rs + analysis.rs   spettro dal vivo e analisi intelligente
     linux.rs            PipeWire filter-chain                  (= platform/linux.ts)
     mac.rs              interfaccia pronta, audio da fare      (= platform/mac.ts)
     download.rs         https con limiti e MD5                 (= src/main/download.ts)
@@ -145,16 +145,14 @@ Tauri. Della pagina cambiano solo tre righe, generate al volo:
 
 Per questo `node ui/build.mjs` va rifatto anche quando modifichi la versione Electron.
 
-### Il motore audio resta nativo
+### Il motore audio è in Rust
 
-Il cuore audio su Windows era **già** nativo: `../native/windows/*.cs`, compilato in
-`MinimalEQHelper.exe`, che fa cattura per processo in WASAPI, mix, uscita in esclusiva, spettro
-FFT, analisi e lettura della configurazione audio. Parla con l'app su stdin/stdout.
-
-La versione Rust **riusa lo stesso helper, con lo stesso protocollo**: riscriverlo non
-cambierebbe di un campione il percorso dell'audio, e farlo a mano vorrebbe dire rifare da zero
-~250 KB di codice WASAPI già provato. Quello che è passato a Rust è tutto il resto, cioè quello
-che prima girava in Node.
+Prima l'audio su Windows lo faceva un programma di supporto in C# (`MinimalEQHelper.exe`, da
+`../native/windows/*.cs`, ancora usato dalla versione Electron). Nella versione Rust è stato
+portato tutto: cattura per processo in WASAPI, mix, uscita in esclusiva, spettro, analisi,
+catalogo, configurazione e installazioni. Il motore di oggi a VB-CABLE del C# non c'è più:
+l'EQ per app usa sempre il motore nuovo, e se non può funzionare sull'uscita scelta lo dice e
+resta spento (l'EQ su tutto l'audio continua con Equalizer APO).
 
 ---
 
@@ -164,7 +162,7 @@ che prima girava in Node.
 |---|---|---|
 | Logica, profili, DSP, IPC | Node + V8 | nativo |
 | Interfaccia | Chromium completo | WebView2 (già nel sistema) |
-| Processi | 5+ (main, GPU, renderer, utility…) | 1 + helper |
+| Processi | 5+ (main, GPU, renderer, utility…) | 1 (+ WebView2) |
 | RAM a riposo | ~150-250 MB (tipico, non misurato qui) | **34,6 MB** (misurati) |
 | Programma di installazione | **115,8 MB** (misurati) | da misurare, atteso sotto i 15 MB |
 
@@ -179,7 +177,7 @@ trasportano quasi uguali.
 
 - **Niente timer che si richiamano da soli.** I `setTimeout` di Electron sono diventati scadenze
   (`apply_at`, `push_at`) che un solo filo controlla ogni 16 ms: stessi tempi (60 ms in
-  trascinamento, 50 ms verso l'helper, 600 ms per il salvataggio), nessuna closure ricorsiva.
+  trascinamento, 50 ms verso il motore, 600 ms per il salvataggio), nessuna closure ricorsiva.
 - **Il lock non si tiene mai durante un'attesa.** Finestre di scelta file, lettura del menu Start
   (fino a 45 s), installazioni (fino a 40 minuti) e lettura del registro girano su thread di
   lavoro; il lock si prende solo per aggiornare lo stato.
@@ -191,7 +189,8 @@ trasportano quasi uguali.
 - **Sicurezza**: la pagina non ha rete (`connect-src` solo verso l'IPC), i permessi di Tauri sono
   elencati uno per uno in `src-tauri/capabilities/default.json` (niente filesystem, niente shell),
   `shell.openExternal` diventa `open_link_safe`, che apre solo i due indirizzi ufficiali, e
-  l'app non gira mai come amministratore: si eleva solo l'helper, e solo durante l'installazione.
+  l'app non gira mai come amministratore: si rilancia come amministratore (`--admin`) solo per
+  installare o collegare Equalizer APO e VB-CABLE, e quella copia esce appena ha finito.
 
 ---
 

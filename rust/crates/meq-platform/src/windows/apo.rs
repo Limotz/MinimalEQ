@@ -108,14 +108,13 @@ pub fn render_apo(p: &Profile, bypass: bool) -> String {
 }
 
 pub struct EqualizerApo {
-    helper: PathBuf,
     /// `None` = non ancora cercata
     dir: Mutex<Option<Option<PathBuf>>>,
 }
 
 impl EqualizerApo {
-    pub fn new(helper: PathBuf) -> Self {
-        Self { helper, dir: Mutex::new(None) }
+    pub fn new() -> Self {
+        Self { dir: Mutex::new(None) }
     }
 
     fn config_dir(&self, refresh: bool) -> Option<PathBuf> {
@@ -180,15 +179,11 @@ impl AudioBackend for EqualizerApo {
         }
     }
 
-    /// Il collegamento lo fa l'helper: prova direttamente e, se servono, chiede i permessi di
-    /// amministratore (finestra UAC di Windows). Così MinimalEQ non gira mai come amministratore.
+    /// Prova direttamente e, se servono, MinimalEQ si rilancia come amministratore solo per il
+    /// collegamento (finestra UAC di Windows). Così l'app non gira mai come amministratore.
     fn link(&self) -> bool {
         let Some(dir) = self.config_dir(true) else { return false };
-        run(
-            &self.helper,
-            &["link", &dir.to_string_lossy()],
-            Duration::from_secs(5 * 60),
-        );
+        super::admin::link(&dir);
         Self::linked(&dir)
     }
 

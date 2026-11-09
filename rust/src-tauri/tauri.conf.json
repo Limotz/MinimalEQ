@@ -37,8 +37,7 @@
     "icon": ["icons/icon.ico"],
     "resources": {
       "../../resources/icons/*": "resources/icons/",
-      "../../resources/icon.png": "resources/icon.png",
-      "../../native/windows/bin/MinimalEQHelper.exe": "native/MinimalEQHelper.exe"
+      "../../resources/icon.png": "resources/icon.png"
     },
     "copyright": "MinimalEQ",
     "category": "Utility",

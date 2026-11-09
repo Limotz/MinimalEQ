@@ -186,6 +186,7 @@ impl Engine {
                         .collect()
                 })
                 .unwrap_or_default(),
+            engine_fixed: cfg!(windows),
         }
     }
 
@@ -224,7 +225,7 @@ impl Engine {
     /// annulla esattamente).
     pub fn engine_config(&self) -> EngineConfig {
         let s = &self.s;
-        let exclusive = s.new_engine;
+        let exclusive = self.new_engine_on();
         if !self.per_app_on() {
             return EngineConfig {
                 on: false,
@@ -310,6 +311,11 @@ impl Engine {
         self.push_engine();
         self.save(true);
         self.mark_changed();
+    }
+
+    /// motore nuovo acceso: su Windows sempre (il motore di oggi non c'è più), altrove a scelta
+    pub fn new_engine_on(&self) -> bool {
+        self.s.new_engine || cfg!(windows)
     }
 
     pub fn set_new_engine(&mut self, on: bool) {

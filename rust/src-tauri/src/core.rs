@@ -90,6 +90,9 @@ impl Core {
             s.per_app = false;
             s
         };
+        // motore nuovo sempre acceso su Windows: l'interfaccia lo vede acceso
+        let mut settings = settings;
+        settings.new_engine = e.new_engine_on();
         AppState {
             version: env!("CARGO_PKG_VERSION").to_string(),
             platform: PLATFORM,
@@ -125,7 +128,7 @@ impl Core {
         let p = e.selected_profile();
         let st = e.per_app();
         let own = e.per_app_on()
-            && e.s.new_engine
+            && e.new_engine_on()
             && st.mode == meq_core::api::EngineMode::Exclusive
             && st.fallback.is_none()
             && !p.apps.is_empty()
@@ -136,7 +139,7 @@ impl Core {
     /// uscita che senti davvero col motore nuovo (per la configurazione guidata)
     pub fn real_output(&self) -> Option<String> {
         let e = &self.engine;
-        if e.per_app_on() && e.s.new_engine && e.per_app().fallback.is_none() {
+        if e.per_app_on() && e.new_engine_on() && e.per_app().fallback.is_none() {
             Some(e.per_app().output)
         } else {
             None
