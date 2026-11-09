@@ -1,20 +1,16 @@
 <!doctype html>
-<html lang="it">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <title>MinimalEQ — Product Reveal</title>
 <link rel="stylesheet" href="assets.css">
 <style>
-  :root{
-    --bg:#0a0a0b; --card:#202025; --side:#18181b; --win:#121214; --line:#2c2c33; --hover:#2e2e36;
-    --text:#ededf0; --sub:#8b8b95; --ok:#3ddc84; --wave:#ff6a3d;
-  }
+  :root{ --bg:#0a0a0b; --text:#ededf0; --sub:#8b8b95; --wave:#ff6a3d; }
   *{box-sizing:border-box;margin:0;padding:0}
   html,body{width:1920px;height:1080px;overflow:hidden;background:#000}
   body{font:500 20px/1.35 "Quicksand",system-ui,sans-serif;color:var(--text);-webkit-font-smoothing:antialiased}
   #stage{position:relative;width:1920px;height:1080px;background:var(--bg);overflow:hidden}
 
-  /* ---------- ambient (neutral, no coloured bloom) ---------- */
   #glow{position:absolute;inset:0;background:radial-gradient(58% 58% at 50% 42%, rgba(255,255,255,.045), transparent 72%)}
   #vignette{position:absolute;inset:0;pointer-events:none;
     background:radial-gradient(74% 74% at 50% 50%, transparent 42%, rgba(0,0,0,.6) 100%)}
@@ -35,54 +31,61 @@
 
   /* ---------- captions ---------- */
   .cap{position:absolute;will-change:opacity,transform}
-  .eyebrow{font-size:19px;font-weight:700;letter-spacing:4.5px;color:var(--wave);margin-bottom:20px}
-  .ctitle{font-size:62px;font-weight:700;line-height:1.08;letter-spacing:-1.4px}
-  .csub{margin-top:24px;font-size:24px;line-height:1.5;color:var(--sub);font-weight:500}
+  .eyebrow{font-size:18px;font-weight:700;letter-spacing:4.6px;color:var(--wave);margin-bottom:20px}
+  .ctitle{font-size:60px;font-weight:700;line-height:1.08;letter-spacing:-1.4px}
+  .csub{margin-top:24px;font-size:23px;line-height:1.52;color:var(--sub);font-weight:500}
   .cbar{width:56px;height:4px;border-radius:2px;background:var(--wave);margin-bottom:24px}
   .cap.mid{text-align:center}
   .cap.mid .cbar{margin-left:auto;margin-right:auto}
-  .cap.mid .ctitle{font-size:70px}
-  .cap.mid .csub{margin-left:auto;margin-right:auto;max-width:860px}
+  .cap.mid .ctitle{font-size:68px}
+  .cap.mid .csub{margin-left:auto;margin-right:auto;max-width:880px}
 
-  /* ---------- app window ---------- */
+  /* ---------- app window (theme-able) ---------- */
   #win{position:absolute;left:0;top:0;width:1162px;height:856px;transform-origin:0 0;
-    background:var(--win);border:1px solid var(--line);border-radius:16px;overflow:hidden;
-    box-shadow:0 50px 110px rgba(0,0,0,.72), 0 0 0 1px rgba(255,255,255,.03) inset;
-    will-change:opacity,transform}
+    --win:#121214; --card:#202025; --line:#2c2c33; --hover:#2e2e36;
+    --wtext:#ededf0; --wsub:#8b8b95; --wv:#ff6a3d; --tgoff:#3a3a44;
+    background:var(--win);border:1px solid var(--line);border-radius:16px;overflow:hidden;color:var(--wtext);
+    box-shadow:0 50px 110px rgba(0,0,0,.72);will-change:opacity,transform}
   #winDim{position:absolute;inset:0;background:#07070a;opacity:0;z-index:5}
-  .tbar{height:58px;display:flex;align-items:center;gap:14px;padding:0 22px;color:var(--sub);font-size:19px}
+  .tbar{height:58px;display:flex;align-items:center;gap:14px;padding:0 22px;color:var(--wsub);font-size:19px}
   .tbar svg{width:28px;height:28px}
-  .tbar .lbg{fill:#202025}
-  .tbar .lwv{fill:none;stroke:var(--wave);stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+  .tbar .lbg{fill:var(--card)}
+  .tbar .lwv{fill:none;stroke:var(--wv);stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
   .topbar{height:104px;display:flex;align-items:center;padding:0 42px 0 32px;border-bottom:1px solid var(--line)}
   .gear{width:62px;height:62px;border-radius:50%;display:grid;place-items:center}
-  .gear svg{width:34px;height:34px;fill:none;stroke:var(--text);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  .gear svg{width:34px;height:34px;fill:none;stroke:var(--wtext);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
   .sp{flex:1}
   .acts{display:flex;gap:10px;margin-right:22px}
-  .ibtn{width:58px;height:58px;border-radius:10px;display:grid;place-items:center;background:transparent}
-  .ibtn svg{width:30px;height:30px;fill:none;stroke:var(--text);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-  .ibtn.smart svg{stroke:var(--wave)}
+  .ibtn{width:58px;height:58px;border-radius:10px;display:grid;place-items:center}
+  .ibtn svg{width:30px;height:30px;fill:none;stroke:var(--wtext);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  .ibtn.smart svg{stroke:var(--wv)}
   .pbtn{width:420px;height:58px;border-radius:12px;background:var(--card);display:flex;align-items:center;gap:12px;padding:0 20px}
-  .pdot{width:12px;height:12px;border-radius:50%;background:var(--sub);flex:none}
-  .psmall{color:var(--sub);font-size:18px}
+  .pdot{width:12px;height:12px;border-radius:50%;background:var(--wsub);flex:none}
+  .psmall{color:var(--wsub);font-size:18px}
   .pname{flex:1;font-weight:700;font-size:21px}
-  .chev{width:18px;height:12px;fill:none;stroke:var(--text);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  .chev{width:18px;height:12px;fill:none;stroke:var(--wtext);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 
   .content{padding:32px 42px 0}
   .head{display:flex;align-items:center;gap:26px}
   #nameBox{flex:1;font-size:36px;font-weight:700;white-space:nowrap}
   .toggles{display:flex;align-items:center;gap:26px;flex:none}
   .tg{display:flex;align-items:center;gap:11px;font-size:19px;white-space:nowrap}
-  .track{width:52px;height:28px;border-radius:14px;background:#3a3a44;position:relative;flex:none}
+  .track{width:52px;height:28px;border-radius:14px;background:var(--tgoff);position:relative;flex:none}
   .track i{position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;display:block}
 
   .gcard{margin-top:26px;height:300px;background:var(--card);border-radius:14px;position:relative;overflow:hidden}
   #graph{position:absolute;inset:0}
-  .hint{margin-top:16px;font-size:17px;color:var(--sub);text-align:center}
+  #graph .gl{stroke:var(--line)}
+  #graph .gl0{stroke:var(--wsub);opacity:.4}
+  #graph .bar{fill:var(--wv)}
+  #graph .cv{stroke:var(--wv);fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-width:5}
+  #graph .pt{fill:#fff;stroke:var(--win);stroke-width:3}
+  #fg stop{stop-color:var(--wv)}
+  .hint{margin-top:16px;font-size:17px;color:var(--wsub);text-align:center}
   .prerow{margin-top:20px;display:flex;align-items:center;gap:24px;font-size:19px}
-  .prerow .pl{color:var(--sub)}
-  .num{margin-left:auto;width:132px;height:46px;border-radius:10px;background:var(--card);display:flex;align-items:center;padding:0 14px;font-size:19px}
-  .caps2{font-size:16px;letter-spacing:2.2px;color:var(--sub);font-weight:700}
+  .prerow .pl{color:var(--wsub)}
+  .num{margin-left:auto;width:140px;height:46px;border-radius:10px;background:var(--card);display:flex;align-items:center;padding:0 14px;font-size:19px}
+  .caps2{font-size:16px;letter-spacing:2.2px;color:var(--wsub);font-weight:700}
   .appsrow{margin-top:24px;display:flex;align-items:center;gap:20px}
   .btn{height:44px;padding:0 18px;border-radius:10px;background:var(--card);font-size:18px;display:grid;place-items:center}
   #chips{margin-top:18px;display:flex;gap:14px}
@@ -93,34 +96,68 @@
   #cursor{position:absolute;left:0;top:0;width:34px;height:34px;pointer-events:none;z-index:6;
     filter:drop-shadow(0 3px 7px rgba(0,0,0,.8));will-change:transform,opacity}
 
-  /* ---------- smart-analysis dialog ---------- */
-  #dlg{position:absolute;left:0;top:0;width:812px;min-height:716px;display:flex;flex-direction:column;transform-origin:0 0;z-index:8;
-    background:var(--side);border:1px solid var(--line);border-radius:22px;padding:34px 34px 26px;
-    box-shadow:0 46px 100px rgba(0,0,0,.7);will-change:opacity,transform}
+  /* look panel (theme + accent), slides out of the gear */
+  #look{position:absolute;left:32px;top:168px;width:430px;z-index:7;opacity:0;
+    background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;
+    box-shadow:0 26px 60px rgba(0,0,0,.6);will-change:opacity,transform}
+  #look .caps2{display:block;margin-bottom:12px}
+  .segs{display:flex;gap:8px;margin-bottom:20px}
+  .seg{flex:1;height:46px;border-radius:10px;background:var(--hover);display:grid;place-items:center;font-size:18px;font-weight:600}
+  .seg.on{background:var(--wv);color:#fff}
+  .dots{display:flex;gap:12px}
+  .dots i{width:34px;height:34px;border-radius:50%;display:block}
+  .dots i.on{box-shadow:0 0 0 3px var(--card),0 0 0 6px var(--wtext)}
+
+  /* ---------- dialogs ---------- */
+  .dlg{position:absolute;left:0;top:0;transform-origin:0 0;z-index:8;
+    background:#18181b;border:1px solid #2c2c33;border-radius:22px;padding:34px 34px 26px;
+    box-shadow:0 46px 100px rgba(0,0,0,.7);display:flex;flex-direction:column;will-change:opacity,transform}
+  #dlg{width:812px;min-height:716px}
+  #wiz{width:780px;min-height:560px}
   .dhead{display:flex;gap:20px;align-items:flex-start;margin-bottom:22px}
   .dlogo{width:58px;height:58px;flex:none;display:grid;place-items:center;border-radius:16px;
-    color:var(--wave);background:rgba(255,106,61,.16)}
+    color:#ff6a3d;background:rgba(255,106,61,.16)}
   .dlogo svg{width:34px;height:34px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+  .dlogo.brand svg{width:40px;height:40px;stroke-width:3;stroke-linejoin:round}
   .dhead h2{font-size:27px;font-weight:700;margin-bottom:5px}
-  .dhead p{color:var(--sub);font-size:17px;line-height:1.45}
+  .dhead p{color:#8b8b95;font-size:17px;line-height:1.45}
   .dblock{display:flex;flex-direction:column;gap:9px;margin-bottom:18px}
-  .dlist{display:flex;flex-direction:column;gap:3px;padding:6px;border-radius:15px;background:var(--card)}
+  .dlist{display:flex;flex-direction:column;gap:3px;padding:6px;border-radius:15px;background:#202025}
   .dopt{height:52px;display:flex;align-items:center;gap:16px;padding:0 16px;border-radius:11px;font-size:19px}
-  .dopt .radio{width:19px;height:19px;flex:none;border-radius:50%;border:2.5px solid var(--sub)}
-  .dopt.sel{background:var(--hover)}
-  .dopt.sel .radio{border-color:var(--wave);box-shadow:inset 0 0 0 4px var(--card),inset 0 0 0 9px var(--wave)}
+  .dopt .radio{width:19px;height:19px;flex:none;border-radius:50%;border:2.5px solid #8b8b95}
+  .dopt.sel{background:#2e2e36}
+  .dopt.sel .radio{border-color:#ff6a3d;box-shadow:inset 0 0 0 4px #202025,inset 0 0 0 9px #ff6a3d}
   .dopt b{font-weight:600}
-  .dopt s{margin-left:auto;color:var(--sub);font-size:16px;text-decoration:none}
-  #dBars{height:188px;background:var(--card);border-radius:15px;display:block;width:100%}
+  .dopt s{margin-left:auto;color:#8b8b95;font-size:16px;text-decoration:none}
+  #dBars{height:188px;background:#202025;border-radius:15px;display:block;width:100%}
   #dResult{display:flex;flex-direction:column;gap:11px}
   #dRec{font-weight:700;font-size:19px}
-  #dRec em{color:var(--wave);font-style:normal}
-  .dgraph{height:158px;background:var(--card);border-radius:15px;position:relative;overflow:hidden}
-  #dName{height:50px;border-radius:11px;background:var(--card);border:1px solid var(--wave);
+  #dRec em{color:#ff6a3d;font-style:normal}
+  .dgraph{height:158px;background:#202025;border-radius:15px;overflow:hidden}
+  #dName{height:50px;border-radius:11px;background:#202025;border:1px solid #ff6a3d;
     display:flex;align-items:center;padding:0 16px;font-size:19px}
   .dfoot{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-top:auto;padding-top:22px}
-  .dfoot .btn.primary{background:var(--wave);color:#fff;font-weight:700}
-  .dstatus{color:var(--sub);font-size:17px}
+  .dfoot .btn{background:#2e2e36}
+  .dfoot .btn.primary{background:#ff6a3d;color:#fff;font-weight:700}
+  .dstatus{color:#8b8b95;font-size:17px}
+  .dstatus.ok{color:#3ddc84}
+
+  /* wizard steps */
+  .steps{display:flex;flex-direction:column;gap:12px}
+  .sstep{display:flex;align-items:center;gap:20px;padding:20px;border-radius:15px;background:#202025;border:1px solid transparent}
+  .sstep.todo{border-color:rgba(255,106,61,.34)}
+  .badge{width:44px;height:44px;flex:none;border-radius:50%;display:grid;place-items:center;
+    font-size:19px;font-weight:700;background:#2e2e36;color:#8b8b95}
+  .badge svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;display:none}
+  .sstep.todo .badge{background:rgba(255,106,61,.2);color:#ff6a3d}
+  .sstep.done .badge{background:rgba(61,220,132,.18);color:#3ddc84}
+  .sstep.done .badge span{display:none}
+  .sstep.done .badge svg{display:block}
+  .sbody{flex:1;min-width:0}
+  .stitle{font-weight:700;font-size:20px}
+  .sdetail{margin-top:4px;color:#8b8b95;font-size:17px}
+  .sbar{margin-top:11px;height:6px;border-radius:3px;background:#2e2e36;overflow:hidden}
+  .sbar i{display:block;height:100%;width:0;background:#ff6a3d;border-radius:3px}
 
   /* ---------- outro ---------- */
   #outro{position:absolute;inset:0;display:grid;place-items:center}
@@ -128,8 +165,8 @@
   #oMark{width:214px;height:200px;object-fit:contain}
   #oWord{margin-top:12px;font-size:96px;font-weight:700;letter-spacing:-2.5px;line-height:1}
   #oWord b{color:var(--wave)}
-  #oTag{margin-top:26px;font-size:30px;color:var(--text);font-weight:600;text-align:center}
-  #oSub{margin-top:14px;font-size:23px;color:var(--sub);font-weight:500;text-align:center}
+  #oTag{margin-top:26px;font-size:31px;color:var(--text);font-weight:600;text-align:center}
+  #oSub{margin-top:15px;font-size:23px;color:var(--sub);font-weight:500;text-align:center}
   #oCta{margin-top:42px;height:68px;padding:0 42px;border-radius:34px;background:var(--wave);color:#fff;
     font-size:25px;font-weight:700;display:grid;place-items:center}
 </style>
@@ -138,7 +175,6 @@
 <div id="stage">
   <div id="glow"></div>
 
-  <!-- HERO -->
   <div id="hero">
     <div id="heroInner">
       <div id="sigWrap">
@@ -150,99 +186,112 @@
       </div>
       <div id="word">Minimal<b>EQ</b></div>
       <div id="rule"></div>
-      <div id="tag">Il suono giusto, senza pensarci.</div>
+      <div id="tag">Sound that finally fits.</div>
     </div>
   </div>
 
-  <!-- CAPTIONS -->
   <div id="caps"></div>
 
-  <!-- APP WINDOW -->
   <div id="win">
     <div class="tbar">
       <svg viewBox="0 0 32 32"><rect x="1" y="1" width="30" height="30" rx="8" class="lbg"/><path class="lwv" d="M5 19 C7.5 15.5 8 12 10 12 S13 21 15 21 S19 9 21 9 S25 14 27 16"/></svg>
       <span>MinimalEQ</span>
     </div>
     <div class="topbar">
-      <div class="gear"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></div>
+      <div class="gear" id="gear"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></div>
       <div class="sp"></div>
       <div class="acts">
         <div class="ibtn"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></div>
         <div class="ibtn"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></div>
-        <div class="ibtn"><svg viewBox="0 0 24 24"><path d="M5 3h11l4 4v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8V3"/><path d="M7 21v-7h10v7"/></svg></div>
+        <div class="ibtn" id="saveBtn"><svg viewBox="0 0 24 24"><path d="M5 3h11l4 4v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8V3"/><path d="M7 21v-7h10v7"/></svg></div>
         <div class="ibtn smart" id="smartBtn"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M8.6 12h1.3l1-2.4 1.8 4.8 1-2.4h1.7"/><path d="M9.5 3v3M14.5 3v3M9.5 18v3M14.5 18v3M3 9.5h3M3 14.5h3M18 9.5h3M18 14.5h3"/></svg></div>
       </div>
       <div class="pbtn">
         <span class="pdot" id="pdot"></span>
-        <span class="psmall">Profilo:</span>
-        <span class="pname" id="pname">Musica</span>
+        <span class="psmall">Profile:</span>
+        <span class="pname" id="pname">Music</span>
         <svg class="chev" viewBox="0 0 12 8"><path d="M1 1.5 6 6.5 11 1.5"/></svg>
       </div>
     </div>
     <div class="content">
       <div class="head">
-        <div id="nameBox">Musica</div>
+        <div id="nameBox">Music</div>
         <div class="toggles">
-          <div class="tg"><span class="track" id="tgA"><i></i></span>EQ per app</div>
-          <div class="tg"><span class="track" id="tgB"><i></i></span>Cambio automatico</div>
+          <div class="tg"><span class="track" id="tgA"><i></i></span>Per-app EQ</div>
+          <div class="tg"><span class="track" id="tgB"><i></i></span>Auto-switch</div>
           <div class="tg"><span class="track" id="tgC"><i></i></span><span>ON</span></div>
         </div>
       </div>
       <div class="gcard"><svg id="graph" viewBox="0 0 1078 300" preserveAspectRatio="none"></svg></div>
-      <div class="hint">Trascina i punti per alzare/abbassare &nbsp;·&nbsp; Ctrl = passi fini &nbsp;·&nbsp; rotella = larghezza (Q)</div>
+      <div class="hint">Drag the points to lift or cut &nbsp;·&nbsp; Ctrl for fine steps &nbsp;·&nbsp; scroll to widen (Q)</div>
       <div class="prerow">
         <span class="pl">Preamp</span>
-        <div class="tg"><span class="track" id="tgD"><i></i></span>Preamp automatico</div>
+        <div class="tg"><span class="track" id="tgD"><i></i></span>Auto preamp</div>
         <div class="num" id="preNum">−2.5 dB</div>
       </div>
       <div class="appsrow">
-        <span class="caps2">APP COLLEGATE A QUESTO PROFILO</span>
-        <div class="btn">Aggiungi app</div>
+        <span class="caps2">APPS LINKED TO THIS PROFILE</span>
+        <div class="btn">Add app</div>
       </div>
       <div id="chips"></div>
+    </div>
+    <div id="look">
+      <span class="caps2">THEME</span>
+      <div class="segs"><div class="seg" id="sgDark">Dark</div><div class="seg" id="sgLight">Light</div><div class="seg" id="sgOled">OLED</div></div>
+      <span class="caps2">ACCENT</span>
+      <div class="dots" id="dots"></div>
     </div>
     <svg id="cursor" viewBox="0 0 24 24"><path d="M5 2 19 12.5 12.2 13.4 8.6 20.4Z" fill="#fff" stroke="#111" stroke-width="1.1" stroke-linejoin="round"/></svg>
     <div id="winDim"></div>
   </div>
 
-  <!-- SMART ANALYSIS DIALOG -->
-  <div id="dlg">
+  <!-- smart analysis -->
+  <div class="dlg" id="dlg">
     <div class="dhead">
       <span class="dlogo"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M8.6 12h1.3l1-2.4 1.8 4.8 1-2.4h1.7"/><path d="M9.5 3v3M14.5 3v3M9.5 18v3M14.5 18v3M3 9.5h3M3 14.5h3M18 9.5h3M18 14.5h3"/></svg></span>
-      <div><h2>Analisi intelligente</h2><p id="dSub">Scegli l'app e l'obiettivo: al resto pensa MinimalEQ.</p></div>
+      <div><h2>Smart analysis</h2><p id="dSub">Pick the app and what you want. MinimalEQ works out the rest.</p></div>
     </div>
     <div class="dblock" id="dChoose">
-      <span class="caps2">APP DA ASCOLTARE</span>
+      <span class="caps2">APP TO LISTEN TO</span>
       <div class="dlist">
-        <div class="dopt sel"><span class="radio"></span><b>Spotify</b><s>in riproduzione</s></div>
-        <div class="dopt"><span class="radio"></span><b>Valorant</b><s>in esecuzione</s></div>
+        <div class="dopt sel"><span class="radio"></span><b>Music player</b><s>playing</s></div>
+        <div class="dopt"><span class="radio"></span><b>Game</b><s>running</s></div>
       </div>
     </div>
     <div class="dblock" id="dGoal">
-      <span class="caps2">OBIETTIVO</span>
+      <span class="caps2">WHAT YOU WANT</span>
       <div class="dlist">
-        <div class="dopt"><span class="radio"></span><b>Più bassi</b></div>
-        <div class="dopt" id="dG2"><span class="radio"></span><b>Voce in evidenza</b></div>
+        <div class="dopt"><span class="radio"></span><b>More bass</b></div>
+        <div class="dopt" id="dG2"><span class="radio"></span><b>Clearer voices</b></div>
       </div>
     </div>
     <div class="dblock" id="dListen"><svg id="dBars" viewBox="0 0 744 188" preserveAspectRatio="none"></svg></div>
     <div class="dblock" id="dResult">
-      <div id="dRec">Riconosciuto: <em>musica acustica, voce centrale</em></div>
+      <div id="dRec">Heard: <em>acoustic music, centred vocal</em></div>
       <div class="dgraph"><svg id="dGraph" viewBox="0 0 744 158" preserveAspectRatio="none"></svg></div>
-      <span class="caps2">NOME DEL PROFILO</span>
-      <div id="dName">Spotify — Voce in evidenza</div>
+      <span class="caps2">PROFILE NAME</span>
+      <div id="dName">Music — Clearer voices</div>
     </div>
-    <div class="dfoot"><span class="dstatus" id="dStatus">Sto ascoltando…</span><div class="btn primary" id="dBtn">Ascolta</div></div>
+    <div class="dfoot"><span class="dstatus" id="dStatus">Listening…</span><div class="btn primary" id="dBtn">Listen</div></div>
   </div>
 
-  <!-- OUTRO -->
+  <!-- setup wizard -->
+  <div class="dlg" id="wiz">
+    <div class="dhead">
+      <span class="dlogo brand"><svg viewBox="0 0 32 32"><path d="M5 19 C7.5 15.5 8 12 10 12 S13 21 15 21 S19 9 21 9 S25 14 27 16" fill="none" stroke="currentColor"/></svg></span>
+      <div><h2>Set up audio</h2><p>Once, at the start. It finds, checks and installs what it needs.</p></div>
+    </div>
+    <div class="steps" id="steps"></div>
+    <div class="dfoot"><span class="dstatus" id="wStatus">Checking your PC…</span><div class="btn primary" id="wBtn">Later</div></div>
+  </div>
+
   <div id="outro">
     <div id="oInner">
       <img id="oMark" alt="">
       <div id="oWord">Minimal<b>EQ</b></div>
-      <div id="oTag">L'equalizzatore per Windows che si regola da solo.</div>
-      <div id="oSub">Un profilo per ogni app. Tu ascolti, a tutto il resto pensa lui.</div>
-      <div id="oCta">Scarica MinimalEQ</div>
+      <div id="oTag">The equaliser for Windows that tunes itself.</div>
+      <div id="oSub">One profile per app. You listen — it handles the rest.</div>
+      <div id="oCta">Get MinimalEQ</div>
     </div>
   </div>
 
@@ -268,7 +317,7 @@ E('mark').src = window.LOGO; E('oMark').src = window.LOGO;
 /* ============================ EQ model ============================ */
 const FR = [32,64,160,400,1000,2500,6300,16000];
 const P_FLAT   = [0,0,0,0,0,0,0,0];
-const P_MUSICA = [3.6,2.4,-1.2,-2.0,0.4,1.8,3.2,2.6];
+const P_MUSIC  = [3.6,2.4,-1.2,-2.0,0.4,1.8,3.2,2.6];
 const P_GAMING = [-1.8,-0.8,-3.2,0.2,2.0,5.4,4.0,1.2];
 const P_VOICE  = [-2.6,-1.4,-0.6,1.8,4.2,3.0,1.0,-0.8];
 const LMIN = Math.log10(20), LMAX = Math.log10(20000), LSP = LMAX-LMIN;
@@ -276,7 +325,6 @@ const GW = 1078, GH = 300, GPX = 42, GPY = 30;
 const gx = f => GPX + (Math.log10(f)-LMIN)/LSP * (GW-2*GPX);
 const gy = db => GH/2 - (db/13) * (GH/2-GPY);
 const dbAt = (l,g) => { let s=0; for(let b=0;b<8;b++){ const d=(l-Math.log10(FR[b]))/0.30; s+=g[b]*Math.exp(-d*d);} return s; };
-
 function curvePath(g, W=GW, H=GH, PX=GPX, PY=GPY){
   let d='';
   for(let i=0;i<=180;i++){
@@ -291,68 +339,100 @@ function spec(i,t){
   return clamp((a*0.5+0.5)*(Math.exp(-Math.pow((i-18)/34,2))*0.75+0.25), 0.03, 1);
 }
 
-/* ============================ graph chrome ============================ */
+/* ============================ chrome ============================ */
 const NS='http://www.w3.org/2000/svg';
-const mk=(n,at,parent)=>{const e=document.createElementNS(NS,n);for(const k in at)e.setAttribute(k,at[k]);parent.appendChild(e);return e;};
+const mk=(n,at,p)=>{const e=document.createElementNS(NS,n);for(const k in at)e.setAttribute(k,at[k]);p.appendChild(e);return e;};
 const G=E('graph'); let gFill,gCurve,gGhosts=[],gPts=[],gBars=[];
 (function(){
-  [31.5,63,125,250,500,1000,2000,4000,8000,16000].forEach(f=>mk('line',{x1:gx(f),y1:GPY-12,x2:gx(f),y2:GH-GPY+12,stroke:'#32323a','stroke-width':1},G));
-  [-12,-6,0,6,12].forEach(db=>mk('line',{x1:GPX-16,y1:gy(db),x2:GW-GPX+16,y2:gy(db),stroke:db===0?'#3d3d46':'#2a2a31','stroke-width':1},G));
+  [31.5,63,125,250,500,1000,2000,4000,8000,16000].forEach(f=>mk('line',{class:'gl',x1:gx(f),y1:GPY-12,x2:gx(f),y2:GH-GPY+12},G));
+  [-12,-6,0,6,12].forEach(db=>mk('line',{class:db===0?'gl0':'gl',x1:GPX-16,y1:gy(db),x2:GW-GPX+16,y2:gy(db)},G));
   const bw=(GW-2*GPX)/96;
-  for(let i=0;i<96;i++) gBars.push(mk('rect',{x:(GPX+i*bw+0.7).toFixed(2),width:(bw-1.4).toFixed(2),y:GH-GPY,height:0,fill:'#ff6a3d',opacity:0,rx:1},G));
+  for(let i=0;i<96;i++) gBars.push(mk('rect',{class:'bar',x:(GPX+i*bw+0.7).toFixed(2),width:(bw-1.4).toFixed(2),y:GH-GPY,height:0,opacity:0,rx:1},G));
   ['#5ad1ff','#a98bff','#3ddc84'].forEach(c=>gGhosts.push(mk('path',{fill:'none',stroke:c,'stroke-width':3.5,'stroke-linecap':'round',opacity:0},G)));
   const defs=mk('defs',{},G), lg=mk('linearGradient',{id:'fg',x1:0,y1:0,x2:0,y2:1},defs);
-  mk('stop',{offset:0,'stop-color':'#ff6a3d','stop-opacity':0.30},lg);
-  mk('stop',{offset:1,'stop-color':'#ff6a3d','stop-opacity':0},lg);
+  mk('stop',{offset:0,'stop-opacity':0.30},lg); mk('stop',{offset:1,'stop-opacity':0},lg);
   gFill=mk('path',{fill:'url(#fg)',opacity:0},G);
-  gCurve=mk('path',{fill:'none',stroke:'#ff6a3d','stroke-width':5,'stroke-linecap':'round','stroke-linejoin':'round'},G);
-  for(let i=0;i<8;i++) gPts.push(mk('circle',{r:9,fill:'#fff',stroke:'#121214','stroke-width':3,opacity:0},G));
+  gCurve=mk('path',{class:'cv'},G);
+  for(let i=0;i<8;i++) gPts.push(mk('circle',{class:'pt',r:9,opacity:0},G));
 })();
-
 const DB=E('dBars'), dBars=[];
-(function(){ const n=30, w=744/n; for(let i=0;i<n;i++) dBars.push(mk('rect',{x:(i*w+4).toFixed(1),width:(w-8).toFixed(1),y:188,height:0,rx:3,fill:'#ff6a3d',opacity:.85},DB)); })();
+(function(){ const n=30,w=744/n; for(let i=0;i<n;i++) dBars.push(mk('rect',{x:(i*w+4).toFixed(1),width:(w-8).toFixed(1),y:188,height:0,rx:3,fill:'#ff6a3d',opacity:.85},DB)); })();
 const DG=E('dGraph');
 const dFill=mk('path',{fill:'rgba(255,106,61,.18)'},DG);
 const dCurve=mk('path',{fill:'none',stroke:'#ff6a3d','stroke-width':4,'stroke-linecap':'round'},DG);
 
-/* ============================ copy + layouts ============================ */
+/* themes + accents straight from src/shared/model.ts */
+const THEMES = {
+  dark : { win:'#121214', card:'#202025', line:'#2c2c33', hover:'#2e2e36', wtext:'#ededf0', wsub:'#8b8b95', tgoff:'#3a3a44' },
+  light: { win:'#f6f6f8', card:'#ffffff', line:'#dedee4', hover:'#d6d6de', wtext:'#18181c', wsub:'#6c6c76', tgoff:'#c4c4ce' },
+  oled : { win:'#000000', card:'#121214', line:'#1e1e22', hover:'#222228', wtext:'#ffffff', wsub:'#7a7a85', tgoff:'#2a2a32' },
+};
+const WAVES = ['#ff6a3d','#eb4050','#ec4899','#8b5cf6','#3b82f6','#14b8ce','#22c55e','#eab308'];
+const dotsEl = E('dots');
+WAVES.forEach(c=>{ const i=document.createElement('i'); i.style.background=c; dotsEl.appendChild(i); });
+
+/* wizard steps */
+const STEPS = [
+  ['Audio engine',     'Downloaded, checked, installed.'],
+  ['EQ on your output','Switched on for Speakers.'],
+  ['Per-app routing',  'Optional — for a different EQ per app.'],
+];
+const stepEls = STEPS.map(([a,b])=>{
+  const d=document.createElement('div'); d.className='sstep';
+  d.innerHTML=`<span class="badge"><span></span><svg viewBox="0 0 24 24"><path d="M4 12.5 9.5 18 20 6.5"/></svg></span>
+    <div class="sbody"><div class="stitle">${a}</div><div class="sdetail">${b}</div><div class="sbar"><i></i></div></div>`;
+  E('steps').appendChild(d); return d;
+});
+stepEls.forEach((el,i)=>el.querySelector('.badge span').textContent = i+1);
+
+/* ============================ copy + layout ============================ */
 const CAPS = [
-  { a:4.30, b:7.35, pos:'left',
-    eye:'IL TUO SUONO', t:'Alza i bassi.<br>Senti la differenza.',
-    s:'Trascini un punto e l’audio cambia mentre lo fai. Niente menu, niente manuale.' },
-  { a:8.05, b:10.50, pos:'right',
-    eye:'OGNI APP, LA SUA', t:'Spotify e il gioco,<br>due suoni diversi.',
-    s:'Un profilo per ogni app. Suonano insieme, ognuna come vuoi tu.' },
-  { a:11.05, b:13.80, pos:'mid',
-    eye:'SENZA PENSARCI', t:'Apri il gioco. Cambia da solo.',
-    s:'MinimalEQ riconosce l’app e mette il profilo giusto. Tu non fai niente.' },
-  { a:13.95, b:17.20, pos:'left',
-    eye:'ANALISI INTELLIGENTE', t:'Non sai<br>cosa toccare?',
-    s:'Ascolta l’app mentre la usi e ti costruisce il profilo su misura.' },
+  { a:5.30,  b:10.00, pos:'left',
+    eye:'SHAPE IT', t:'Drag a point.<br>Hear it move.',
+    s:'Eight bands, live. The spectrum underneath shows you exactly what you are hearing.' },
+  { a:10.75, b:14.30, pos:'right',
+    eye:'ONE EACH', t:'A profile for<br>every app.',
+    s:'Music, games, voice chat — each tuned its own way, all playing at the same time.' },
+  { a:14.90, b:18.30, pos:'mid',
+    eye:'HANDS OFF', t:'It switches itself.',
+    s:'Open the game and the right profile is already on. Close it and it steps back.' },
+  { a:18.90, b:23.00, pos:'left',
+    eye:'SMART ANALYSIS', t:'Not sure what<br>to touch?',
+    s:'It listens while you use the app, then builds the profile for you.' },
+  { a:23.50, b:27.00, pos:'botleft',
+    eye:'MAKE IT YOURS', t:'Three themes.<br>Eight colours.',
+    s:'Dark, light or full black — and the accent you actually like.' },
+  { a:27.60, b:31.00, pos:'right',
+    eye:'NOTHING TO CONFIGURE', t:'It sets<br>itself up.',
+    s:'No downloads to hunt down, no settings to decode. One prompt and it is ready.' },
 ];
 const LAY = {
-  left : { left:118,  top:360, width:500,  from:[-46,0] },
-  right: { left:1270, top:360, width:510,  from:[ 46,0] },
-  mid  : { left:410,  top:76,  width:1100, from:[0,-38] },
+  left   : { left:118,  top:355, width:500,  from:[-46,0] },
+  right  : { left:1270, top:355, width:512,  from:[ 46,0] },
+  mid    : { left:410,  top:76,  width:1100, from:[0,-38] },
+  botleft: { left:118,  top:690, width:560,  from:[-46,0] },
 };
 const capEls = CAPS.map(c=>{
-  const d=document.createElement('div'); const L=LAY[c.pos];
+  const d=document.createElement('div'), L=LAY[c.pos];
   d.className='cap'+(c.pos==='mid'?' mid':'');
   d.style.cssText=`left:${L.left}px;top:${L.top}px;width:${L.width}px`;
   d.innerHTML=`<div class="cbar"></div><div class="eyebrow">${c.eye}</div><div class="ctitle">${c.t}</div><div class="csub">${c.s}</div>`;
   E('caps').appendChild(d); return d;
 });
 
-/* window pose keyframes: x, y, scale, dim */
 const POSE = [
-  { t:4.30,  x:640, y:112, s:1,    d:0 },
-  { t:7.35,  x:640, y:112, s:1,    d:0 },
-  { t:8.05,  x: 72, y:112, s:1,    d:0 },
-  { t:10.55, x: 72, y:112, s:1,    d:0 },
-  { t:11.15, x:507, y:400, s:0.78, d:0 },
-  { t:13.85, x:507, y:392, s:0.78, d:0 },
-  { t:14.55, x:700, y:150, s:0.92, d:0.76 },
-  { t:17.00, x:700, y:150, s:0.92, d:0.76 },
+  { t: 5.00, x:640, y:112, s:1.00, d:0    },
+  { t:10.00, x:640, y:112, s:1.00, d:0    },
+  { t:10.75, x: 72, y:112, s:1.00, d:0    },
+  { t:14.30, x: 72, y:112, s:1.00, d:0    },
+  { t:15.00, x:507, y:400, s:0.78, d:0    },
+  { t:18.30, x:507, y:400, s:0.78, d:0    },
+  { t:19.00, x:700, y:150, s:0.92, d:0.76 },
+  { t:22.95, x:700, y:150, s:0.92, d:0.76 },
+  { t:23.60, x:700, y: 60, s:1.00, d:0    },
+  { t:27.00, x:700, y: 60, s:1.00, d:0    },
+  { t:27.70, x:250, y:170, s:0.82, d:0.80 },
+  { t:31.00, x:250, y:170, s:0.82, d:0.80 },
 ];
 function pose(t){
   if(t<=POSE[0].t) return POSE[0];
@@ -364,7 +444,7 @@ function pose(t){
   return POSE[POSE.length-1];
 }
 
-const CHIPS=[['Spotify','#3ddc84'],['Discord','#5ad1ff'],['Valorant','#ff6a3d'],['YouTube','#ff5a5a']];
+const CHIPS=[['Music app','#3ddc84'],['Voice chat','#5ad1ff'],['Game','#ff6a3d'],['Browser','#a98bff']];
 const chipEls=CHIPS.map(([n,c])=>{ const d=document.createElement('div'); d.className='chip';
   d.innerHTML=`<i style="background:${c}"></i>${n}`; E('chips').appendChild(d); return d; });
 
@@ -382,139 +462,152 @@ function sigD(t, amp, phase){
 function render(t){
   E('glow').style.opacity = (0.5+0.5*seg(t,0.2,2.2)).toFixed(3);
 
-  /* ---------- HERO (0 – 4.5) ---------- */
-  const heroOut = seg(t,3.95,4.45);
+  /* ---------- HERO ---------- */
+  const heroOut = seg(t,4.60,5.20);
   const hero = E('hero');
-  hero.style.display = t>4.5 ? 'none' : 'grid';
+  hero.style.display = t>5.25 ? 'none' : 'grid';
   hero.style.opacity = (1-heroOut).toFixed(4);
   hero.style.transform = `scale(${lerp(1,1.09,eIO(heroOut))})`;
 
-  E('sigPath').setAttribute('d', sigD(t, lerp(64,2,eIO(seg(t,1.10,2.15))), t*4.2));
-  E('sigPath').setAttribute('opacity', win4(t,0.05,0.45,1.10,2.15).toFixed(3));
-  E('sigPath').setAttribute('stroke-width', lerp(4,9,seg(t,1.10,2.15)).toFixed(2));
-
-  const sw = eIO(seg(t,1.10,2.15));
-  const ph = E('playhead');
-  ph.style.opacity = win4(t,1.05,1.20,1.90,2.20).toFixed(3);
-  ph.style.left = lerp(190,1120,sw).toFixed(1)+'px';
+  E('sigPath').setAttribute('d', sigD(t, lerp(64,2,eIO(seg(t,1.20,2.30))), t*4.2));
+  E('sigPath').setAttribute('opacity', win4(t,0.05,0.50,1.20,2.30).toFixed(3));
+  E('sigPath').setAttribute('stroke-width', lerp(4,9,seg(t,1.20,2.30)).toFixed(2));
+  const sw = eIO(seg(t,1.20,2.30));
+  E('playhead').style.opacity = win4(t,1.15,1.30,2.00,2.32).toFixed(3);
+  E('playhead').style.left = lerp(190,1120,sw).toFixed(1)+'px';
   const mwp = E('markWrap');
   mwp.style.clipPath = `inset(0 ${(412-clamp(lerp(190,1120,sw)-344,0,412)).toFixed(1)}px 0 0)`;
-  mwp.style.opacity = seg(t,1.18,1.36).toFixed(3);
-  mwp.style.transform = `translate(-50%,-50%) scale(${lerp(1.05,1,eOut(seg(t,2.10,3.00)))})`;
+  mwp.style.opacity = seg(t,1.28,1.46).toFixed(3);
+  mwp.style.transform = `translate(-50%,-50%) scale(${lerp(1.05,1,eOut(seg(t,2.25,3.20)))})`;
+  st(E('word'), seg(t,2.60,3.25), `translateY(${lerp(32,0,eExpo(seg(t,2.60,3.45)))}px)`);
+  E('rule').style.width = (eOut(seg(t,3.00,3.90))*640).toFixed(1)+'px';
+  E('rule').style.opacity = seg(t,3.00,3.30).toFixed(3);
+  st(E('tag'), seg(t,3.40,4.00), `translateY(${lerp(20,0,eExpo(seg(t,3.40,4.20)))}px)`);
 
-  st(E('word'), seg(t,2.35,3.00), `translateY(${lerp(32,0,eExpo(seg(t,2.35,3.20)))}px)`);
-  E('rule').style.width = (eOut(seg(t,2.75,3.60))*640).toFixed(1)+'px';
-  E('rule').style.opacity = seg(t,2.75,3.05).toFixed(3);
-  st(E('tag'), seg(t,3.05,3.65), `translateY(${lerp(20,0,eExpo(seg(t,3.05,3.85)))}px)`);
-
-  /* ---------- APP WINDOW ---------- */
+  /* ---------- WINDOW ---------- */
   const P = pose(t);
-  const inP = eExpo(seg(t,4.25,5.25)), outP = eIO(seg(t,17.00,17.85));
+  const inP = eExpo(seg(t,5.00,6.00)), outP = eIO(seg(t,31.00,31.85));
   const w = E('win');
-  w.style.display = (t>4.2 && t<17.95) ? 'block' : 'none';
-  w.style.opacity = (seg(t,4.25,4.85) * (1-seg(t,17.00,17.70))).toFixed(4);
+  w.style.display = (t>4.95 && t<31.95) ? 'block' : 'none';
+  w.style.opacity = (seg(t,5.00,5.60) * (1-seg(t,31.00,31.70))).toFixed(4);
   w.style.transform =
     `translate(${(P.x+lerp(80,0,inP)).toFixed(1)}px, ${(P.y+lerp(0,-30,outP)).toFixed(1)}px) ` +
     `scale(${(P.s*lerp(0.955,1,inP)*lerp(1,0.94,outP)).toFixed(4)})`;
   E('winDim').style.opacity = P.d.toFixed(3);
 
-  const toGaming = eIO(seg(t,11.45,12.20));
-  const label = toGaming>0.5 ? 'Gaming' : 'Musica';
+  /* theme + accent (beat 5) */
+  const theme = t<24.00 ? 'dark' : t<25.00 ? 'light' : t<26.00 ? 'oled' : 'dark';
+  const accent = t<24.00 ? 0 : t<25.00 ? 2 : t<26.00 ? 5 : t<26.80 ? 3 : 0;
+  const TH = THEMES[theme];
+  for(const k in TH) w.style.setProperty('--'+k, TH[k]);
+  w.style.setProperty('--wv', WAVES[accent]);
+  w.style.boxShadow = theme==='light'
+    ? '0 50px 110px rgba(20,20,30,.5)' : '0 50px 110px rgba(0,0,0,.72)';
+  E('sgDark').className  = 'seg'+(theme==='dark' ?' on':'');
+  E('sgLight').className = 'seg'+(theme==='light'?' on':'');
+  E('sgOled').className  = 'seg'+(theme==='oled' ?' on':'');
+  [...dotsEl.children].forEach((d,i)=>d.className = i===accent?'on':'');
+  const lookOn = win4(t,23.60,24.00,26.60,27.00);
+  st(E('look'), lookOn.toFixed(3), `translate(${lerp(-26,0,eOut(seg(t,23.60,24.10))).toFixed(1)}px,0)`);
+  E('gear').style.background = lookOn>0.2 ? 'rgba(255,106,61,.24)' : 'transparent';
+
+  /* profile + toggles */
+  const toGaming = eIO(seg(t,15.70,16.50));
+  const label = toGaming>0.5 ? 'Gaming' : 'Music';
   E('pname').textContent = label; E('nameBox').textContent = label;
-  E('nameBox').style.opacity = (1-0.85*Math.sin(Math.PI*seg(t,11.45,12.20))).toFixed(3);
-  E('pdot').style.background = t>5.0 ? '#3ddc84' : '#8b8b95';
-
+  E('nameBox').style.opacity = (1-0.85*Math.sin(Math.PI*seg(t,15.70,16.50))).toFixed(3);
+  E('pdot').style.background = t>5.70 ? '#3ddc84' : 'var(--wsub)';
   const setTg=(el,k)=>{ k=clamp(k,0,1);
-    el.style.background = k>0.02 ? `rgba(255,106,61,${(0.25+0.75*k).toFixed(3)})` : '#3a3a44';
+    el.style.background = k>0.02 ? `color-mix(in srgb, var(--wv) ${(25+75*k).toFixed(0)}%, var(--tgoff))` : 'var(--tgoff)';
     el.querySelector('i').style.transform = `translateX(${(k*24).toFixed(1)}px)`; };
-  setTg(E('tgA'), eIO(seg(t,8.35,8.80)));
-  setTg(E('tgB'), eIO(seg(t,10.90,11.35)));
-  setTg(E('tgC'), eIO(seg(t,4.85,5.30)));
-  setTg(E('tgD'), eIO(seg(t,5.45,5.85)));
-  E('smartBtn').style.opacity = (0.5 + 0.5*Math.abs(Math.sin(t*4))*win4(t,13.55,13.70,14.30,14.55)).toFixed(3);
+  setTg(E('tgA'), eIO(seg(t,11.00,11.45)));
+  setTg(E('tgB'), eIO(seg(t,15.20,15.65)));
+  setTg(E('tgC'), eIO(seg(t,5.60,6.05)));
+  setTg(E('tgD'), eIO(seg(t,8.10,8.50)));
+  E('saveBtn').style.opacity = (0.55+0.45*Math.abs(Math.sin(t*4))*win4(t,7.95,8.10,8.70,8.95)).toFixed(3);
+  E('smartBtn').style.opacity = (0.55+0.45*Math.abs(Math.sin(t*4))*win4(t,18.35,18.50,19.05,19.30)).toFixed(3);
 
-  let gains = mixP(P_FLAT, P_MUSICA, eIO(seg(t,5.35,6.25)));
-  gains[6] += 4.6*eOut(seg(t,5.95,6.65)) - 1.4*seg(t,6.65,7.05)
-            + 0.9*Math.sin(Math.PI*clamp((t-5.95)/1.15,0,1));
+  /* gains */
+  let gains = mixP(P_FLAT, P_MUSIC, eIO(seg(t,6.10,7.00)));
+  gains[6] += 4.6*eOut(seg(t,6.90,7.70)) - 1.4*seg(t,7.70,8.10)
+            + 0.9*Math.sin(Math.PI*clamp((t-6.90)/1.20,0,1));
   gains = mixP(gains, P_GAMING, toGaming);
   E('preNum').textContent = (toGaming>0.5 ? '−4.0' : '−2.5') + ' dB';
 
   gCurve.setAttribute('d', curvePath(gains));
-  const LEN=2600;
-  gCurve.setAttribute('stroke-dasharray', LEN);
-  gCurve.setAttribute('stroke-dashoffset', (LEN*(1-eIO(seg(t,5.05,6.05)))).toFixed(1));
+  gCurve.setAttribute('stroke-dasharray', 2600);
+  gCurve.setAttribute('stroke-dashoffset', (2600*(1-eIO(seg(t,5.90,6.90)))).toFixed(1));
   gFill.setAttribute('d', curvePath(gains)+`L${GW-GPX} ${GH-GPY}L${GPX} ${GH-GPY}Z`);
-  gFill.setAttribute('opacity', (0.9*seg(t,5.90,6.45)).toFixed(3));
+  gFill.setAttribute('opacity', (0.9*seg(t,6.70,7.25)).toFixed(3));
 
   for(let i=0;i<8;i++){
     const s = dbAt(Math.log10(FR[i]), gains);
-    const app = eBack(seg(t, 5.55+i*0.042, 5.95+i*0.042));
-    const hot = (i===6) ? seg(t,5.90,6.05)*(1-seg(t,7.30,7.60)) : 0;
+    const app = eBack(seg(t, 6.40+i*0.042, 6.80+i*0.042));
+    const hot = (i===6) ? seg(t,6.85,7.00)*(1-seg(t,8.30,8.60)) : 0;
     gPts[i].setAttribute('cx', gx(FR[i]).toFixed(2));
     gPts[i].setAttribute('cy', gy(s).toFixed(2));
     gPts[i].setAttribute('r', (9*clamp(app,0,1.15)+3.5*hot).toFixed(2));
     gPts[i].setAttribute('opacity', clamp(app,0,1).toFixed(3));
-    gPts[i].setAttribute('fill', hot>0.5 ? '#ff6a3d' : '#fff');
+    gPts[i].style.fill = hot>0.5 ? 'var(--wv)' : '#fff';
   }
 
-  const ghostOn = win4(t,9.05,9.70,10.30,10.80);
-  [P_GAMING,[2.4,3.4,0.6,-1.2,-2.4,1.0,1.4,0.6],[-0.6,0.4,2.6,3.2,2.2,-0.6,-1.8,-2.4]].forEach((p,i)=>{
-    gGhosts[i].setAttribute('d', curvePath(p.map(v=>v*0.85)));
-    gGhosts[i].setAttribute('opacity', (ghostOn*0.72).toFixed(3));
-    gGhosts[i].setAttribute('stroke-dasharray', 2600);
-    gGhosts[i].setAttribute('stroke-dashoffset', (2600*(1-eIO(seg(t,9.05+i*0.16,9.85+i*0.16)))).toFixed(1));
-  });
-
-  const specOn = seg(t,12.35,13.05)*(1-seg(t,13.60,13.95));
+  /* live spectrum: on from beat 1 and stays */
+  const specOn = seg(t,8.60,9.50)*(1-seg(t,31.00,31.40));
   for(let i=0;i<96;i++){
-    const h = spec(i,t)*(GH-2*GPY)*0.72*specOn*(0.35+0.65*seg(t,12.35+i*0.005,12.85+i*0.005));
+    const h = spec(i,t)*(GH-2*GPY)*0.72*specOn*(0.35+0.65*seg(t,8.60+i*0.005,9.10+i*0.005));
     gBars[i].setAttribute('height', h.toFixed(2));
     gBars[i].setAttribute('y', (GH-GPY-h).toFixed(2));
     gBars[i].setAttribute('opacity', (0.30*specOn).toFixed(3));
   }
 
-  chipEls.forEach((c,i)=>{
-    const a=8.55+i*0.16;
-    c.style.opacity = clamp(seg(t,a,a+0.28)*(1-seg(t,17.0,17.4)),0,1).toFixed(3);
-    c.style.transform = `translateY(${lerp(26,0,clamp(eBack(seg(t,a,a+0.52)),0,1.1)).toFixed(1)}px)`;
-    const hl = (i===2) ? seg(t,11.45,11.80)*(1-seg(t,13.20,13.60)) : 0;
-    c.style.borderColor = hl>0.3 ? '#ff6a3d' : '#2c2c33';
-    c.style.background  = hl>0.3 ? 'rgba(255,106,61,.14)' : '#202025';
+  /* per-app ghost curves */
+  const ghostOn = win4(t,11.90,12.55,13.55,14.05);
+  [P_GAMING,[2.4,3.4,0.6,-1.2,-2.4,1.0,1.4,0.6],[-0.6,0.4,2.6,3.2,2.2,-0.6,-1.8,-2.4]].forEach((p,i)=>{
+    gGhosts[i].setAttribute('d', curvePath(p.map(v=>v*0.85)));
+    gGhosts[i].setAttribute('opacity', (ghostOn*0.72).toFixed(3));
+    gGhosts[i].setAttribute('stroke-dasharray', 2600);
+    gGhosts[i].setAttribute('stroke-dashoffset', (2600*(1-eIO(seg(t,11.90+i*0.16,12.70+i*0.16)))).toFixed(1));
   });
 
-  const cur=E('cursor'), cOn=win4(t,5.50,5.80,7.00,7.30);
+  chipEls.forEach((c,i)=>{
+    const a=11.20+i*0.16;
+    c.style.opacity = clamp(seg(t,a,a+0.28)*(1-seg(t,31.00,31.40)),0,1).toFixed(3);
+    c.style.transform = `translateY(${lerp(26,0,clamp(eBack(seg(t,a,a+0.52)),0,1.1)).toFixed(1)}px)`;
+    const hl = (i===2) ? seg(t,15.70,16.05)*(1-seg(t,17.60,18.00)) : 0;
+    c.style.borderColor = hl>0.3 ? 'var(--wv)' : 'var(--line)';
+    c.style.background  = hl>0.3 ? 'color-mix(in srgb, var(--wv) 16%, var(--card))' : 'var(--card)';
+  });
+
+  const cur=E('cursor'), cOn=win4(t,6.45,6.75,8.00,8.30);
   cur.style.opacity = cOn.toFixed(3);
   if(cOn>0.001){
-    const cardX=42, cardY=58+104+32+49+26;
-    const s = dbAt(Math.log10(FR[6]), gains);
-    const g = eOut(seg(t,5.50,5.95));
+    const cardY=58+104+32+49+26, s=dbAt(Math.log10(FR[6]),gains), g=eOut(seg(t,6.45,6.90));
     cur.style.transform =
-      `translate(${(cardX+gx(FR[6])+lerp(90,2,g)).toFixed(1)}px, ${(cardY+gy(s)+lerp(70,4,g)).toFixed(1)}px) ` +
-      `scale(${lerp(1,0.88,win4(t,5.95,6.05,6.95,7.15)).toFixed(3)})`;
+      `translate(${(42+gx(FR[6])+lerp(90,2,g)).toFixed(1)}px, ${(cardY+gy(s)+lerp(70,4,g)).toFixed(1)}px) ` +
+      `scale(${lerp(1,0.88,win4(t,6.90,7.00,7.70,7.90)).toFixed(3)})`;
   }
 
-  /* ---------- SMART-ANALYSIS DIALOG ---------- */
-  const d = E('dlg');
-  const dShow = t>14.05 && t<17.5;
-  d.style.display = dShow ? 'block' : 'none';
+  /* ---------- SMART ANALYSIS ---------- */
+  const d = E('dlg'), dShow = t>18.95 && t<23.45;
+  d.style.display = dShow ? 'flex' : 'none';
   if(dShow){
-    const dIn = clamp(eBack(seg(t,14.25,14.95)),0,1.06), dOut = eIO(seg(t,17.00,17.45));
-    d.style.opacity = (seg(t,14.25,14.70)*(1-seg(t,17.00,17.35))).toFixed(4);
-    d.style.transform = `translate(${(760+70*dOut).toFixed(1)}px, ${(150+22*(1-dIn)).toFixed(1)}px) scale(${(lerp(0.93,1,dIn)*lerp(1,0.97,dOut)).toFixed(4)})`;
-
-    const listening = win4(t,14.95,15.10,15.90,16.05);
-    const done = seg(t,16.00,16.25);
+    const dIn = clamp(eBack(seg(t,19.10,19.85)),0,1.06), dOut = eIO(seg(t,22.95,23.40));
+    d.style.opacity = (seg(t,19.10,19.60)*(1-seg(t,22.95,23.30))).toFixed(4);
+    d.style.transform = `translate(${(760+70*dOut).toFixed(1)}px, ${(118+22*(1-dIn)).toFixed(1)}px) scale(${(lerp(0.93,1,dIn)*lerp(1,0.97,dOut)).toFixed(4)})`;
+    const listening = win4(t,20.35,20.50,21.75,21.90);
+    const done = seg(t,21.85,22.10);
     E('dChoose').style.display = done>0.5 ? 'none' : 'flex';
     E('dGoal').style.display   = done>0.5 ? 'none' : 'flex';
     E('dListen').style.display = (listening>0.01 && done<0.5) ? 'flex' : 'none';
     E('dResult').style.display = done>0.5 ? 'flex' : 'none';
-    E('dG2').className = 'dopt' + (t>14.75 ? ' sel' : '');
-    E('dStatus').textContent = done>0.5 ? 'Profilo pronto.' : (listening>0.1 ? 'Sto ascoltando…' : 'Pronto quando vuoi.');
-    E('dBtn').textContent    = done>0.5 ? 'Crea profilo' : 'Ascolta';
-    E('dSub').textContent    = done>0.5 ? 'Ecco la curva su misura per come la usi.' : 'Scegli l’app e l’obiettivo: al resto pensa MinimalEQ.';
-
+    E('dG2').className = 'dopt' + (t>20.15 ? ' sel' : '');
+    E('dStatus').textContent = done>0.5 ? 'Profile ready.' : (listening>0.1 ? 'Listening…' : 'Ready when you are.');
+    E('dStatus').className = 'dstatus' + (done>0.5 ? ' ok' : '');
+    E('dBtn').textContent = done>0.5 ? 'Create profile' : 'Listen';
+    E('dSub').textContent = done>0.5 ? 'Here is the curve, shaped around how you actually listen.'
+                                     : 'Pick the app and what you want. MinimalEQ works out the rest.';
     for(let i=0;i<30;i++){
-      const h = listening>0.01 ? spec(i*3,t)*176*listening*(0.4+0.6*seg(t,14.95+i*0.012,15.35+i*0.012)) : 0;
+      const h = listening>0.01 ? spec(i*3,t)*176*listening*(0.4+0.6*seg(t,20.35+i*0.012,20.75+i*0.012)) : 0;
       dBars[i].setAttribute('height', h.toFixed(1));
       dBars[i].setAttribute('y', (188-h).toFixed(1));
       dBars[i].setAttribute('opacity', (0.85*listening).toFixed(3));
@@ -522,33 +615,53 @@ function render(t){
     const dp = curvePath(P_VOICE, 744, 158, 26, 22);
     dCurve.setAttribute('d', dp);
     dCurve.setAttribute('stroke-dasharray', 1800);
-    dCurve.setAttribute('stroke-dashoffset', (1800*(1-eIO(seg(t,16.15,16.85)))).toFixed(1));
+    dCurve.setAttribute('stroke-dashoffset', (1800*(1-eIO(seg(t,22.00,22.70)))).toFixed(1));
     dFill.setAttribute('d', dp+'L718 136L26 136Z');
-    dFill.setAttribute('opacity', seg(t,16.50,16.95).toFixed(3));
+    dFill.setAttribute('opacity', seg(t,22.35,22.80).toFixed(3));
+  }
+
+  /* ---------- SETUP WIZARD ---------- */
+  const z = E('wiz'), zShow = t>27.65 && t<31.45;
+  z.style.display = zShow ? 'flex' : 'none';
+  if(zShow){
+    const zIn = clamp(eBack(seg(t,27.80,28.50)),0,1.06), zOut = eIO(seg(t,31.00,31.42));
+    z.style.opacity = (seg(t,27.80,28.30)*(1-seg(t,31.00,31.32))).toFixed(4);
+    z.style.transform = `translate(${(150-60*zOut).toFixed(1)}px, ${(255+22*(1-zIn)).toFixed(1)}px) scale(${(lerp(0.93,1,zIn)*lerp(1,0.97,zOut)).toFixed(4)})`;
+    const at = [28.70, 29.35, 30.00];
+    let doneCount = 0;
+    stepEls.forEach((el,i)=>{
+      const p = seg(t, at[i], at[i]+0.55);
+      const isDone = p >= 1;
+      if(isDone) doneCount++;
+      el.className = 'sstep' + (isDone ? ' done' : (p>0 ? ' todo' : ''));
+      el.querySelector('.sbar i').style.width = (p*100).toFixed(1)+'%';
+      el.style.opacity = (0.45+0.55*clamp(p*2.2,0,1)).toFixed(3);
+    });
+    E('wStatus').textContent = doneCount===3 ? 'All set — nothing left to do.' : 'Installing…';
+    E('wStatus').className = 'dstatus' + (doneCount===3 ? ' ok' : '');
+    E('wBtn').textContent  = doneCount===3 ? 'Done' : 'Later';
   }
 
   /* ---------- CAPTIONS ---------- */
   capEls.forEach((el,i)=>{
     const c=CAPS[i], L=LAY[c.pos];
-    const o = win4(t, c.a, c.a+0.55, c.b-0.45, c.b);
+    const o = win4(t, c.a, c.a+0.58, c.b-0.45, c.b);
     el.style.display = o<0.001 ? 'none' : 'block';
     el.style.opacity = o.toFixed(4);
-    const ip = eExpo(seg(t,c.a,c.a+0.85)), op = eIO(seg(t,c.b-0.45,c.b));
-    const dx = L.from[0]*(1-ip) - L.from[0]*0.55*op;
-    const dy = L.from[1]*(1-ip) - (L.from[1] || 28)*0.55*op;
-    el.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+    const ip = eExpo(seg(t,c.a,c.a+0.88)), op = eIO(seg(t,c.b-0.45,c.b));
+    el.style.transform = `translate(${(L.from[0]*(1-ip)-L.from[0]*0.55*op).toFixed(1)}px, ${(L.from[1]*(1-ip)-(L.from[1]||28)*0.55*op).toFixed(1)}px)`;
   });
 
   /* ---------- OUTRO ---------- */
   const o=E('outro');
-  o.style.display = t>17.25 ? 'grid' : 'none';
-  const oIn=eExpo(seg(t,17.50,18.35));
-  o.style.opacity = seg(t,17.50,18.05).toFixed(4);
-  st(E('oMark'), seg(t,17.50,18.05), `scale(${lerp(0.87,1,oIn)}) translateY(${lerp(16,0,oIn)}px)`);
-  st(E('oWord'), seg(t,17.80,18.35), `translateY(${lerp(24,0,eExpo(seg(t,17.80,18.60)))}px)`);
-  st(E('oTag'),  seg(t,18.10,18.60), `translateY(${lerp(18,0,eExpo(seg(t,18.10,18.90)))}px)`);
-  st(E('oSub'),  seg(t,18.35,18.85), `translateY(${lerp(16,0,eExpo(seg(t,18.35,19.10)))}px)`);
-  st(E('oCta'),  seg(t,18.65,19.15), `translateY(${lerp(18,0,eExpo(seg(t,18.65,19.40)))}px) scale(${lerp(0.95,1,clamp(eBack(seg(t,18.65,19.35)),0,1.05))})`);
+  o.style.display = t>31.25 ? 'grid' : 'none';
+  const oIn=eExpo(seg(t,31.50,32.40));
+  o.style.opacity = seg(t,31.50,32.05).toFixed(4);
+  st(E('oMark'), seg(t,31.50,32.05), `scale(${lerp(0.87,1,oIn)}) translateY(${lerp(16,0,oIn)}px)`);
+  st(E('oWord'), seg(t,31.85,32.40), `translateY(${lerp(24,0,eExpo(seg(t,31.85,32.65)))}px)`);
+  st(E('oTag'),  seg(t,32.25,32.80), `translateY(${lerp(18,0,eExpo(seg(t,32.25,33.05)))}px)`);
+  st(E('oSub'),  seg(t,32.60,33.15), `translateY(${lerp(16,0,eExpo(seg(t,32.60,33.40)))}px)`);
+  st(E('oCta'),  seg(t,33.00,33.55), `translateY(${lerp(18,0,eExpo(seg(t,33.00,33.80)))}px) scale(${lerp(0.95,1,clamp(eBack(seg(t,33.00,33.75)),0,1.05))})`);
 }
 
 window.seek = t => render(t);

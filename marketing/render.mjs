@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const EDGE = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
-const DUR = 20, FPS = 60;
+const DUR = 36, FPS = 60;
 
 const probe = process.argv.includes('--probe');
 const out = path.join(DIR, probe ? 'probe' : 'frames');
@@ -24,7 +24,7 @@ await page.goto('file:///' + path.join(DIR, 'scene.html').replace(/\\/g, '/'), {
 await page.waitForFunction('window.READY === true', { timeout: 30000 });
 
 const times = probe
-  ? [1.6, 2.6, 3.6, 5.0, 6.3, 7.2, 8.0, 9.0, 10.2, 11.0, 12.1, 12.9, 14.8, 15.5, 16.7, 17.1, 18.4, 19.4]
+  ? [1.7, 2.9, 4.2, 6.0, 7.4, 9.2, 11.6, 12.8, 14.0, 16.0, 17.4, 20.0, 21.0, 22.6, 24.4, 25.4, 26.4, 29.0, 30.4, 32.6, 34.5]
   : Array.from({ length: DUR * FPS }, (_, i) => i / FPS);
 
 const t0 = Date.now();

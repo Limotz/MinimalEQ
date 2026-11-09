@@ -1,67 +1,80 @@
 # marketing/
 
-| file | cos'è |
+Product reveal film for MinimalEQ.
+
+| file | what it is |
 |---|---|
-| `minimaleq-reveal-1080p60.mp4` | il video finito, 20 s, 1920×1080 @ 60 fps, H.264 + AAC, −14,3 LUFS |
-| `minimaleq-reveal-1080p60-muto.mp4` | stesso video senza audio, per metterci una canzone tua |
-| `minimaleq-reveal-audio.wav` | la traccia audio da sola (48 kHz stereo), se vuoi rimissarla |
+| `minimaleq-reveal-1080p60.mp4` | the finished film — 36 s, 1920×1080 @ 60 fps, H.264 + AAC, −14.3 LUFS |
+| `minimaleq-reveal-1080p60-silent.mp4` | same picture, no audio, for dropping a licensed track on |
+| `minimaleq-reveal-audio.wav` | the soundtrack on its own (48 kHz stereo) |
 
-L'audio è sintetizzato: effetti (whoosh, impatti, clic, sweep) e una base musicale a 120 BPM,
-con la griglia allineata all'impatto del logo a 2,15 s. Non è una canzone con licenza: se ne
-vuoi una vera, vedi "Mettere una canzone tua" più sotto.
+−14.3 LUFS is YouTube's playback target, so the film is not turned down on upload.
 
-## Il montaggio
+## The cut
 
 | | |
 |---|---|
-| 0–2,2 s | il segnale audio vibra, una testina lo attraversa e scopre il logo |
-| 2,2–4,0 s | logo → **MinimalEQ** → «Il suono giusto, senza pensarci» |
-| 4,3–7,4 s | **IL TUO SUONO** — testo a sinistra, finestra a destra: il cursore trascina una banda |
-| 8,0–10,5 s | **OGNI APP, LA SUA** — la finestra scivola a sinistra, il testo passa a destra, entrano le app |
-| 11,0–13,8 s | **SENZA PENSARCI** — titolo grande al centro, finestra sotto: il profilo cambia da solo |
-| 14,0–17,2 s | **ANALISI INTELLIGENTE** — la finestra si oscura, entra il pannello che ascolta e propone la curva |
-| 17,5–20 s | logo, pay-off e invito all'azione |
+| 0–2.3 s | the signal breathes, a playhead crosses it and uncovers the logo |
+| 2.3–4.6 s | logo → **MinimalEQ** → "Sound that finally fits." |
+| 5.3–10.0 s | **SHAPE IT** — copy left, window right: the curve draws, a cursor drags a band, the live spectrum rises |
+| 10.8–14.3 s | **ONE EACH** — the window slides left, copy crosses to the right, linked apps land, the other profiles' curves ghost in |
+| 14.9–18.3 s | **HANDS OFF** — big centred title, window below: the profile switches itself |
+| 18.9–23.0 s | **SMART ANALYSIS** — the window dims, the panel listens and proposes a curve |
+| 23.5–27.0 s | **MAKE IT YOURS** — dark → light → OLED, accent cycling through the real palette |
+| 27.6–31.0 s | **NOTHING TO CONFIGURE** — the setup wizard installs and ticks itself off |
+| 31.5–36 s | logo, pay-off, call to action — held long enough to read |
 
-## Rigenerare il video
+Themes and accent colours are the real ones, read from `src/shared/model.ts` (`THEMES`, `WAVES`).
 
-`scene.html` è l'animazione: deterministica, pilotata da `window.seek(t)` con `t` in secondi (0 → 20).
-Niente CSS animation e niente orologio di sistema, così ogni fotogramma esce sempre identico.
+## Sound
+
+Synthesized, not sampled, and deliberately soft: air swells for movement, warm
+pentatonic bells (A-minor) for events, sub weight for impacts. No noise bursts and
+no resonant sweeps. Under it, a 120 BPM bed — pad, round kick, shaker, sub bass —
+whose downbeat is pinned to the logo reveal at 2.30 s, so the bar lines fall on the
+cuts. The kick drops out between 19 s and 21 s to let the smart-analysis beat breathe.
+
+## Rebuilding it
+
+`scene.html` is the animation: deterministic, driven by `window.seek(t)` with `t` in
+seconds (0 → 36). No CSS animation and no wall clock, so every frame is reproducible.
 
 ```bash
 npm install puppeteer-core
-node render.mjs --probe     # 18 fotogrammi chiave in probe/, per controllare
-node render.mjs             # 1200 fotogrammi in frames/  (~70 s)
+node render.mjs --probe     # 21 key frames into probe/, to eyeball
+node render.mjs             # 2160 frames into frames/   (~2.5 min)
 node audio.mjs              # audio.wav
 ffmpeg -y -framerate 60 -i "frames/f%05d.png" -i audio.wav \
-  -filter_complex "[1:a]atrim=0:20,afade=t=out:st=19.35:d=0.65,loudnorm=I=-14:TP=-1.5:LRA=11[a]" \
+  -filter_complex "[1:a]atrim=0:36,afade=t=out:st=35.1:d=0.9,loudnorm=I=-14:TP=-1.5:LRA=11[a]" \
   -map 0:v -map "[a]" -c:v libx264 -preset slow -crf 16 -pix_fmt yuv420p -profile:v high \
   -c:a aac -b:a 320k -movflags +faststart -shortest master.mp4
 ```
 
-- **Testi:** array `CAPS` in `scene.html` (`eye` = occhiello, `t` = titolo, `s` = sottotitolo).
-- **Posizioni:** `LAY` (sinistra / destra / centro) e `POSE` (dove sta la finestra, secondo per secondo).
-- **Tempi:** i numeri dentro `render(t)` sono secondi. Se sposti un tempo nel video,
-  sposta la battuta corrispondente in `audio.mjs`: le due liste si rispecchiano.
+- **Copy:** the `CAPS` array in `scene.html` (`eye` = kicker, `t` = headline, `s` = sub).
+- **Composition:** `LAY` (left / right / centre / bottom-left) and `POSE` (where the window
+  sits, second by second).
+- **Timing:** every number inside `render(t)` is a second. Move a beat in the picture and
+  move the matching cue in `audio.mjs` — the two lists mirror each other.
 
-## Mettere una canzone tua
+## Using your own track
 
 ```bash
-ffmpeg -y -i minimaleq-reveal-1080p60-muto.mp4 -i canzone.mp3 \
-  -filter_complex "[1:a]atrim=0:20,afade=t=out:st=19.35:d=0.65,loudnorm=I=-14:TP=-1.5:LRA=11[a]" \
-  -map 0:v -map "[a]" -c:v copy -c:a aac -b:a 320k -shortest finale.mp4
+ffmpeg -y -i minimaleq-reveal-1080p60-silent.mp4 -i track.mp3 \
+  -filter_complex "[1:a]atrim=0:36,afade=t=out:st=35.1:d=0.9,loudnorm=I=-14:TP=-1.5:LRA=11[a]" \
+  -map 0:v -map "[a]" -c:v copy -c:a aac -b:a 320k -shortest final.mp4
 ```
 
-Per tenere gli effetti e aggiungere la musica sotto, missa prima le due tracce:
+To keep the sound design and put music underneath it, mix the two first:
 
 ```bash
-ffmpeg -y -i minimaleq-reveal-audio.wav -i canzone.mp3 \
+ffmpeg -y -i minimaleq-reveal-audio.wav -i track.mp3 \
   -filter_complex "[1:a]volume=0.5[m];[0:a][m]amix=inputs=2:duration=first[a]" -map "[a]" mix.wav
 ```
 
-## Gli asset
+## Assets
 
-`assets.css` (font Quicksand) e `assets.js` (logo) sono i file del prodotto in base64,
-così la pagina non ha bisogno di rete. Rigenerarli dalla radice del repo:
+`assets.css` (Quicksand) and `assets.js` (the logo) are the product's own files, base64'd
+so the page needs no network. Regenerate them from the repo root:
 
 ```bash
 node -e 'const fs=require("fs");
@@ -70,3 +83,8 @@ node -e 'const fs=require("fs");
  fs.writeFileSync("marketing/assets.css",`@font-face{font-family:"Quicksand";font-weight:300 700;src:url(data:font/woff2;base64,${f}) format("woff2-variations");}`);
  fs.writeFileSync("marketing/assets.js",`window.LOGO="data:image/png;base64,${l}";`);'
 ```
+
+## Note on the copy
+
+The on-screen UI is in English to match the film; the shipping app is in Italian.
+The call to action reads "Get MinimalEQ" — swap it for your real wording or URL.
