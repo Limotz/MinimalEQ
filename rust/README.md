@@ -1,4 +1,4 @@
-| Processi | 5+ (main, GPU, renderer, utility…) | 1 (+ WebView2) |# MinimalEQ 2.0 — versione nativa in Rust
+# MinimalEQ 2.0 — versione nativa in Rust
 
 Stessa app, stesse funzioni, stesso aspetto della versione Electron che sta in `../src`, ma la
 logica non gira più in Node: è un solo eseguibile nativo in Rust. Legge e scrive lo **stesso**
@@ -54,7 +54,7 @@ ricompilazioni sono di pochi secondi.
 cd rust
 cargo run                  # avvia in sviluppo   <- l'equivalente di "npm start"
 node scripts/prepare.mjs   # ricompila l'interfaccia (serve se tocchi src/renderer, src/shared o ui/)
-cargo test --workspace     # 40 prove su dati, DSP, motore, salvataggio e configurazione guidata
+cargo test --workspace     # 64 prove su dati, DSP, motore, catalogo, firme e configurazione guidata
 cargo build --release      # eseguibile ottimizzato in target/release/minimaleq.exe
 ```
 
@@ -164,7 +164,7 @@ resta spento (l'EQ su tutto l'audio continua con Equalizer APO).
 | Interfaccia | Chromium completo | WebView2 (già nel sistema) |
 | Processi | 5+ (main, GPU, renderer, utility…) | 1 (+ WebView2) |
 | RAM a riposo | ~150-250 MB (tipico, non misurato qui) | **34,6 MB** (misurati) |
-| Programma di installazione | **115,8 MB** (misurati) | da misurare, atteso sotto i 15 MB |
+| Programma di installazione | **115,8 MB** (misurati) | **2,59 MB** (misurati) |
 
 **Nota onesta sull'interfaccia:** con Tauri la pagina gira in WebView2, non in un'interfaccia
 nativa. Quello che diventa nativo è tutto il resto (logica, audio, IPC, salvataggio) e spariscono
@@ -196,11 +196,12 @@ trasportano quasi uguali.
 
 ## Stato: cosa è pronto e cosa no
 
-Tutti i 38 metodi del contratto `MeqApi` sono portati e collegati, e le 40 prove di `cargo test`
-passano. Però **molte strade non sono ancora state percorse davvero**:
+Tutti i 38 metodi del contratto `MeqApi` sono portati e collegati, e le 64 prove di `cargo test`
+passano. Su Windows sono stati provati in esecuzione EQ per app col motore nuovo, spettro dal
+vivo, analisi intelligente, catalogo delle app e configurazione guidata. Restano da provare:
 
-- **Mai provati in esecuzione**: EQ per app (parcheggio su VB-CABLE e mix dei canali), spettro dal
-  vivo, analisi intelligente, configurazione guidata.
+- **Installazioni come amministratore**: Equalizer APO, VB-CABLE e collegamento con la richiesta
+  UAC si possono provare davvero solo su un PC che non li ha ancora.
 - **Avviso di Windows**: quando l'app si nasconde nell'area di notifica manda una notifica di
   sistema (come il fumetto di Electron). Windows le mostra solo alle app **installate**: durante
   lo sviluppo, lanciando l'eseguibile a mano, può non comparire. Dall'installer funziona.
