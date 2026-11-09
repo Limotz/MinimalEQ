@@ -36,6 +36,8 @@
   position: fixed; inset: 0; z-index: 50; padding: 24px;
   background: color-mix(in srgb, var(--bg) 60%, transparent); animation: fade .14s ease-out;
 }
+/* al centro solo quando è aperta: un display fisso vincerebbe sull'attributo hidden */
+.msg-overlay:not([hidden]) { display: grid; place-items: center; }
 .msg-card {
   width: min(340px, 100%); background: var(--card); border: 1px solid var(--line); border-radius: 12px;
   box-shadow: var(--shadow); padding: 20px 20px 16px; animation: rise .18s cubic-bezier(.2, .8, .3, 1);
