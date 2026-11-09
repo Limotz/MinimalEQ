@@ -199,7 +199,7 @@ impl Engine {
             self.mark_changed();
         }
         // l'uscita di parcheggio la sceglie MinimalEQ: VB-CABLE quando c'è (l'utente non deve pensarci)
-        if self.per_app_on() {
+        if self.platform.per_app.is_some() && (self.per_app_on() || self.new_engine_on()) {
             let cable = self
                 .engine_status
                 .as_ref()
@@ -226,7 +226,10 @@ impl Engine {
     pub fn engine_config(&self) -> EngineConfig {
         let s = &self.s;
         let exclusive = self.new_engine_on();
-        if !self.per_app_on() {
+        // col motore nuovo l'EQ passa solo da lui (APO non c'è o è scavalcato dall'uscita esclusiva):
+        // con l'EQ per app spento resta acceso e applica il profilo di base a tutto, senza canali
+        let per_app = self.per_app_on();
+        if !per_app && !(exclusive && self.platform.per_app.is_some()) {
             return EngineConfig {
                 on: false,
                 park: s.park_device.clone(),
@@ -245,7 +248,7 @@ impl Engine {
         let channels = s
             .profiles
             .iter()
-            .filter(|p| !p.apps.is_empty() && p.name != s.default_profile)
+            .filter(|p| per_app && !p.apps.is_empty() && p.name != s.default_profile)
             .map(|p| EngineChannel {
                 name: p.name.clone(),
                 apps: p.apps.clone(),

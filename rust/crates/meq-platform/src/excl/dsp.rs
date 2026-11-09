@@ -175,7 +175,7 @@ const TAPS: usize = HALF * 2;
 const PHASES: usize = 512;
 
 /// Interpolazione a banda limitata (sinc con finestra di Blackman-Harris, 32 punti, 512 fasi):
-/// il rapporto resta vicinissimo a 1 (al massimo ±0,2%) e serve solo a seguire la deriva tra gli
+/// il rapporto resta vicino a 1 (al massimo ±1,5%) e serve solo a seguire la deriva tra gli
 /// orologi di CABLE e dell'uscita vera, senza il "granuloso" dell'interpolazione lineare.
 pub struct Resampler {
     /// PHASES+1 righe da TAPS coefficienti

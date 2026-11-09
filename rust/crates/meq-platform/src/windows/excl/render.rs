@@ -374,17 +374,24 @@ unsafe fn mix_loop(
 
     // Anticipo su TUTTO (= ritardo aggiunto): TUTTO arriva a pacchetti da 10 ms con pochi ms di
     // variazione, ma ogni tanto Windows lo consegna più tardi (con 15 ms gli scatti erano di
-    // continuo): si parte da 25 ms, o da quanto era servito prima del riavvio dell'uscita. Se arriva
-    // tardi (scatto) si allarga di 5 ms, fino a 40; dopo 10 minuti senza scatti si stringe di 1 ms,
-    // non sotto 20.
-    let lead_min = rate * 20 / 1000;
-    let lead_max = rate * 40 / 1000;
+    // continuo): si parte da 40 ms, o da quanto era servito prima del riavvio dell'uscita. Se arriva
+    // tardi (scatto) si allarga di 10 ms, fino a 60; dopo 10 minuti senza scatti si stringe di 1 ms,
+    // non sotto 35.
+    // entrando in una stanza Discord Windows salta un giro da 10 ms ogni ~2 s: con 25 ms di scorta
+    // i primi salti, prima che il correttore di velocità impari la nuova velocità, la finivano
+    // (scatto = taglio). 40 ms all'avvio, mai sotto 35
+    let lead_min = rate * 35 / 1000;
+    let lead_max = rate * 60 / 1000;
     let max_ahead = rate * 100 / 1000;
     let last = sh.last_lead.load(Ordering::Relaxed);
-    let mut lead = (if last > 0 { last } else { rate * 25 / 1000 }).clamp(lead_min, lead_max);
+    let mut lead = (if last > 0 { last } else { rate * 40 / 1000 }).clamp(lead_min, lead_max);
     let mut calm_since = Instant::now();
     let mut src: i64 = -1;
     let mut avg = lead as f64;
+    // parte "integrale" del correttore di velocità: la differenza costante tra gli orologi (in una
+    // chiamata Discord la sorgente va ~0,8% più lenta), imparata e tenuta anche dopo uno scatto
+    let mut drift = 0f64;
+    let mut drift_logged = 0f64;
     let mut since_vol = 1000;
     let mut gain = 1f32;
     let (mut last_l, mut last_r) = (0f32, 0f32);
@@ -458,7 +465,7 @@ unsafe fn mix_loop(
             if ahead < frames as f64 || ahead > max_ahead as f64 {
                 if ahead < frames as f64 {
                     sh.underruns.fetch_add(1, Ordering::Relaxed);
-                    lead = (lead + rate * 5 / 1000).min(lead_max);
+                    lead = (lead + rate * 10 / 1000).min(lead_max);
                     sh.last_lead.store(lead, Ordering::Relaxed);
                     log::add(format!("scatto: l'audio catturato è arrivato tardi, anticipo ora {} ms", lead * 1000 / rate));
                 } else {
@@ -470,14 +477,23 @@ unsafe fn mix_loop(
                 avg = lead as f64;
                 silent = true;
             } else {
-                avg += (ahead - avg) * 0.005;
+                avg += (ahead - avg) * 0.02;
                 if lead > lead_min && calm_since.elapsed().as_secs() > 600 {
                     lead -= rate / 1000;
                     sh.last_lead.store(lead, Ordering::Relaxed);
                     calm_since = Instant::now();
                 }
-                // 1 ms di troppo (48 campioni) = +0,01%: si recupera in ~10 s senza che si senta
-                ratio = 1.0 + ((avg - lead as f64) * 2e-6 * 48000.0 / rate as f64).clamp(-0.002, 0.002);
+                // correttore PI: 1 ms di troppo (48 campioni) = +0,05% subito, e la parte integrale
+                // impara la differenza costante tra gli orologi (fino a ±1,2%) in pochi secondi.
+                // Smorzamento ~0,5: dopo un cambio di velocità lo scarto massimo resta sui 10 ms,
+                // sotto l'anticipo (25 ms e più)
+                let err = (avg - lead as f64) * 48000.0 / rate as f64;
+                drift = (drift + err * 5e-8).clamp(-0.012, 0.012);
+                if (drift - drift_logged).abs() >= 0.002 {
+                    drift_logged = drift;
+                    log::add(format!("velocità della sorgente: correzione {:+.2}% (orologi diversi, es. chiamata Discord)", drift * 100.0));
+                }
+                ratio = 1.0 + (err * 1e-5 + drift).clamp(-0.015, 0.015);
             }
         }
         if silent {
@@ -508,6 +524,7 @@ unsafe fn mix_loop(
                         }
                     }
                 }
+                super::rec::push(super::rec::TUTTO, master.rate, mix);
                 // spettro di un solo profilo (scelto nella finestra): si legge il nome solo se è cambiato
                 let spec_on = fd.active.load(Ordering::Relaxed);
                 if spec_on {
@@ -624,6 +641,7 @@ unsafe fn mix_loop(
                 fade_in = false;
             }
         }
+        super::rec::push(super::rec::USCITA, f.rate, &outb[..frames * 2]);
         // spettro di tutto quello che senti: il suono finale (prima del volume)
         if fd.active.load(Ordering::Relaxed) && spec_name.is_none() {
             fd.push_stereo(&outb, frames, f.rate);

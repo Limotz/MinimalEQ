@@ -44,6 +44,9 @@ pub struct Track {
     head: AtomicI64,
     /// spostamento in uso (solo app): l'audio dell'app al frame i di TUTTO è il suo frame i - offset
     pub offset: AtomicI64,
+    /// (solo TUTTO) l'ultimo spostamento confermato di un'app: le app nuove partono da lì (col
+    /// loopback del CABLE l'audio ci arriva ~90 ms dopo la cattura per processo, oltre la ricerca normale)
+    pub learned: AtomicI64,
     /// allineamento confermato dal controllo: finché non lo è (appena agganciata o riagganciata
     /// dopo un buco) l'app non si corregge e suona com'è, invece di una sottrazione sfasata
     pub trusted: AtomicBool,
@@ -76,6 +79,7 @@ impl Track {
             buf: (0..size).map(|_| AtomicU64::new(0)).collect(),
             head: AtomicI64::new(-1),
             offset: AtomicI64::new(0),
+            learned: AtomicI64::new(i64::MIN),
             trusted: AtomicBool::new(false),
             last_cancel: AtomicU64::new(f64::NAN.to_bits()),
             gaps: AtomicU64::new(0),
@@ -184,6 +188,11 @@ impl Track {
     }
 
     /// indice su TUTTO del pacchetto con l'orario più vicino (entro 15 ms)
+    /// orario dell'ultimo pacchetto di TUTTO (0 se non c'è)
+    pub fn last_qpc(&self) -> i64 {
+        self.times.as_ref().map(|t| { let t = t.lock(); t.q[..t.n].iter().map(|x| x.0).max().unwrap_or(0) }).unwrap_or(0)
+    }
+
     pub fn index_of_qpc(&self, qpc: i64) -> Option<i64> {
         let t = self.times.as_ref()?.lock();
         let mut best = None;
@@ -234,11 +243,17 @@ pub struct Writer {
     log_qpc: i64,
     quiet_n: u32,
     quiet_ms: i64,
+    /// misura di TUTTO ogni 10 s: campioni ricevuti, discontinuità segnalate da Windows, buchi
+    /// messi da noi (perdita vera o solo ritardo dell'orario?)
+    win_qpc: i64,
+    win_frames: i64,
+    win_disc: u32,
+    win_holes: u32,
 }
 
 impl Writer {
     pub fn new(track: Arc<Track>, master: Option<Arc<Track>>) -> Self {
-        Self { track, master, last_qpc: 0, last_frames: 0, last_pos: None, pos_good: 0, packets: 0, log_qpc: i64::MIN, quiet_n: 0, quiet_ms: 0 }
+        Self { track, master, last_qpc: 0, last_frames: 0, last_pos: None, pos_good: 0, packets: 0, log_qpc: i64::MIN, quiet_n: 0, quiet_ms: 0, win_qpc: 0, win_frames: 0, win_disc: 0, win_holes: 0 }
     }
 
     /// una riga di registro al massimo ogni 2 s (dopo una sospensione i buchi arrivano a centinaia):
@@ -286,15 +301,22 @@ impl Writer {
                 let (lost, by_pos) = match (pos, self.last_pos) {
                     (Some(p), Some(lp)) if p >= lp && self.pos_good >= 20 => (p as i64 - lp as i64 - prev, true),
                     _ => {
-                        // si perdono pacchetti interi: il buco vale un numero intero di pacchetti
+                        // si perdono pacchetti interi: il buco vale un numero intero di pacchetti.
+                        // Solo se Windows segnala la discontinuità o il salto è grande (oltre 3
+                        // pacchetti): durante le chiamate Windows salta un giro ogni ~2 s SENZA
+                        // perdere niente (arrivano ~47600 campioni/s, discontinuità 0). Lì un buco
+                        // sarebbe silenzio inventato: il taglio che si sente. La lentezza la
+                        // assorbe il ricampionatore dell'uscita.
                         let pkt = frames as i64 * HNS / rate;
-                        let n = if pkt > 0 && gap_t < HNS { (gap_t + pkt / 2) / pkt } else { 0 };
+                        let real = flags & 1 != 0 || gap_t >= 3 * pkt;
+                        let n = if pkt > 0 && real && gap_t < HNS { (gap_t + pkt / 2) / pkt } else { 0 };
                         (n * frames as i64, false)
                     }
                 };
                 // all'avvio (primo mezzo secondo) Windows consegna a scatti: non si decide niente
                 let warm = head >= rate / 2;
                 if warm && lost >= frames as i64 / 2 && lost < rate {
+                    self.win_holes += 1;
                     t.gap_at.store(i, Ordering::Release);
                     t.note_hole(i, i + lost);
                     i += lost;
@@ -314,14 +336,53 @@ impl Writer {
                 }
                 self.last_qpc = qpc;
                 idx = i;
+                // ogni 10 s, solo se ci sono stati buchi: quanti campioni sono arrivati davvero al
+                // secondo. Circa 48000 = Windows non ha perso niente (i buchi li mettiamo noi per un
+                // orario in ritardo); meno = perdita vera
+                if flags & 1 != 0 {
+                    self.win_disc += 1;
+                }
+                if self.win_qpc == 0 {
+                    self.win_qpc = qpc;
+                } else if qpc - self.win_qpc >= 10 * HNS {
+                    if self.win_holes > 0 || self.win_disc > 0 {
+                        let secs = (qpc - self.win_qpc) as f64 / HNS as f64;
+                        log::add(format!(
+                            "tutto: in {:.1} s arrivati {:.0} campioni/s (attesi {}), discontinuità di Windows {}, buchi messi {}",
+                            secs,
+                            self.win_frames as f64 / secs,
+                            rate,
+                            self.win_disc,
+                            self.win_holes
+                        ));
+                    }
+                    self.win_qpc = qpc;
+                    self.win_frames = 0;
+                    self.win_disc = 0;
+                    self.win_holes = 0;
+                }
+                self.win_frames += frames as i64;
             }
             Some(master) => {
-                // si riaggancia solo con un buco vero: segnalato da Windows o orario fuori di oltre 5 ms
+                // si riaggancia solo con un buco vero: segnalato da Windows o orario fuori di oltre 3
+                // pacchetti. Stessa regola di TUTTO: in chiamata Windows salta un giro ogni ~2 s su
+                // tutte e due le catture senza perdere niente; riagganciarsi lì sfasava l'app di 10 ms
+                // rispetto a TUTTO (che prosegue di seguito) e la sottrazione non tornava più
                 let expect = self.last_qpc + prev * HNS / rate;
-                let broken = head < 0 || flags & 1 != 0 || (qpc - expect).abs() > 50_000;
+                let pkt = prev * HNS / rate;
+                let broken = head < 0 || flags & 1 != 0 || (qpc - expect).abs() >= 3 * pkt;
                 self.last_qpc = qpc;
                 if broken {
                     let Some(want) = master.index_of_qpc(qpc) else { return };
+                    if head < 0 {
+                        log::add(format!(
+                            "{}: agganciata a tutto: {} ms prima della sua testa (orario app {}, ultimo di tutto {})",
+                            t.exe,
+                            (master.head() - want) * 1000 / rate,
+                            qpc / 10_000,
+                            master.last_qpc() / 10_000
+                        ));
+                    }
                     if head >= 0 && want != head {
                         t.gaps.fetch_add(1, Ordering::Relaxed);
                         log::add(format!(
@@ -412,8 +473,8 @@ mod tests {
         for k in 0..60 {
             mw.write(&block(1.0, pkt), pkt, 0, k * dt);
         }
-        // salta un pacchetto (orario +2)
-        mw.write(&block(1.0, pkt), pkt, 0, 61 * dt);
+        // salta un pacchetto (orario +2) e Windows segnala la discontinuità
+        mw.write(&block(1.0, pkt), pkt, 1, 61 * dt);
         assert_eq!(master.head(), 62 * pkt as i64);
         assert_eq!(master.gaps.load(Ordering::Relaxed), 1);
         let mut x = vec![1f32; pkt * 2];
@@ -423,6 +484,27 @@ mod tests {
         assert_eq!(n, 1);
         assert_eq!(h[0], (60 * pkt as i64, 61 * pkt as i64));
         assert_eq!(master.holes_in(61 * pkt as i64, 70 * pkt as i64).1, 0);
+    }
+
+    /// chiamata Discord: Windows salta un giro (orario +1 pacchetto) senza segnalare niente e
+    /// senza perdere campioni: nessun silenzio inventato, si continua di seguito
+    #[test]
+    fn late_time_without_discontinuity_is_not_a_loss() {
+        let rate = 48000;
+        let master = Track::new(0, "tutto", rate, true);
+        let mut mw = Writer::new(Arc::clone(&master), None);
+        let pkt = 480;
+        let dt = pkt as i64 * HNS / rate as i64;
+        for k in 0..60 {
+            mw.write(&block(1.0, pkt), pkt, 0, k * dt);
+        }
+        mw.write(&block(1.0, pkt), pkt, 0, 61 * dt);
+        assert_eq!(master.head(), 61 * pkt as i64);
+        assert_eq!(master.gaps.load(Ordering::Relaxed), 0);
+        assert_eq!(master.holes_in(0, 100 * pkt as i64).1, 0);
+        // un salto grande (oltre 3 pacchetti, es. dopo una sospensione) resta un buco
+        mw.write(&block(1.0, pkt), pkt, 0, 66 * dt);
+        assert_eq!(master.gaps.load(Ordering::Relaxed), 1);
     }
 
     #[test]

@@ -387,7 +387,7 @@ impl Control {
         self.out_name = self.name(&id);
         self.format = Some(f);
         let master = Track::new(self.own_pid, "tutto", f.rate, true);
-        let mh = capture::start(Arc::clone(&master), None, true);
+        let mh = capture::start(Arc::clone(&master), None, true, self.cable_id.clone());
         self.master = Some(Cap { track: Arc::clone(&master), handle: mh });
         log::add(format!(
             "EQ all'avvio: {} · per app: {}",
@@ -669,7 +669,11 @@ impl Control {
                     }
                 }
                 let t = Track::new(*pid, &s.exe, f.rate, false);
-                let h = capture::start(Arc::clone(&t), Some(Arc::clone(&master)), false);
+                let l = master.learned.load(Ordering::Acquire);
+                if l != i64::MIN {
+                    t.offset.store(l, Ordering::Release);
+                }
+                let h = capture::start(Arc::clone(&t), Some(Arc::clone(&master)), false, None);
                 if let Some(old) = self.apps.insert(*pid, Cap { track: t, handle: h }) {
                     stop_cap(old);
                 }

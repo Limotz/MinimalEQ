@@ -5,6 +5,7 @@
 
 pub(crate) mod capture;
 pub(crate) mod control;
+mod rec;
 mod render;
 pub(crate) mod wasapi;
 

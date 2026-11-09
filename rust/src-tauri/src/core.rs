@@ -139,7 +139,8 @@ impl Core {
     /// uscita che senti davvero col motore nuovo (per la configurazione guidata)
     pub fn real_output(&self) -> Option<String> {
         let e = &self.engine;
-        if e.per_app_on() && e.new_engine_on() && e.per_app().fallback.is_none() {
+        // motore acceso anche con l'EQ per app spento (profilo di base a tutto): l'uscita vera è la sua
+        if e.engine_config().on && e.new_engine_on() && e.per_app().fallback.is_none() {
             Some(e.per_app().output)
         } else {
             None

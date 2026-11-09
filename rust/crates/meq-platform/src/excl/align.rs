@@ -64,6 +64,9 @@ impl Aligner {
             if c.head() < 0 {
                 continue;
             }
+            if c.trusted.load(Ordering::Acquire) {
+                master.learned.store(c.offset.load(Ordering::Acquire), Ordering::Release);
+            }
             let pending = c.pending(master);
             if pending && ws <= gap + rate / 10 {
                 continue; // si riprova tra poco, quando il tratto è tutto dopo il buco
@@ -118,7 +121,9 @@ impl Aligner {
                 // può essere spostata di una frazione di pacchetto (nessun pacchetto intero coincide):
                 // prima di arrendersi si cerca campione per campione (al massimo ogni 5 s)
                 if older(tm.fine, now, 5_000) {
-                    if self.fine(c, end, n, pk, keep, keep_res, energy, rate) {
+                    if self.fine(c, end, n, pk, keep, keep_res, energy, rate)
+                        || self.wide(c, end, n, keep, keep_res, energy, rate)
+                    {
                         c.trusted.store(true, Ordering::Release);
                         self.timers.insert(c.pid, tm);
                         continue;
@@ -142,6 +147,13 @@ impl Aligner {
             c.set_last_cancel(db(keep_res));
             let better = best_off != keep && keep_res - best_res > energy * 0.5;
             if !c.trusted.load(Ordering::Acquire) {
+                // appena agganciata ma tolta poco (meno di 10 dB): con la musica uno spostamento sbagliato
+                // può spiccare di poco e sembrare giusto. Prima si prova la ricerca larga (±150 ms)
+                if best_res > energy * 0.1 && self.wide(c, end, n, keep, keep_res, energy, rate) {
+                    c.trusted.store(true, Ordering::Release);
+                    self.timers.insert(c.pid, tm);
+                    continue;
+                }
                 // appena agganciata: si prende subito lo spostamento migliore e da qui si corregge
                 if better {
                     c.offset.store(best_off, Ordering::Release);
@@ -245,6 +257,95 @@ impl Aligner {
         ));
         true
     }
+
+    /// Ricerca larga (±150 ms): l'orario dei pacchetti di TUTTO (loopback del CABLE) e quello delle
+    /// catture per processo non coincidono sempre, e l'aggancio può cadere oltre i ±30 ms della
+    /// ricerca normale. Prima a passi di 2,5 ms sulle versioni smussate, poi campione per campione
+    /// attorno al migliore. Vale solo se spicca davvero sugli altri spostamenti.
+    #[allow(clippy::too_many_arguments)]
+    fn wide(&mut self, c: &Track, end: i64, n: usize, keep: i64, keep_res: f64, energy: f64, rate: i64) -> bool {
+        let w = rate * 150 / 1000;
+        let step = (rate / 400).max(1);
+        let m = n + 2 * w as usize;
+        self.y.resize(m * 2, 0.0);
+        c.read(end - n as i64 - w, &mut self.y, m, Some(keep));
+        let total: f64 = self.a.iter().map(|v| (*v as f64) * (*v as f64)).sum();
+        let a = &self.a[..n * 2];
+        let y = &self.y;
+        let res_at = |d: i64| -> (f64, f64) {
+            let g0 = ((w - d) * 2) as usize; // spostamento keep + d
+            let (mut ax, mut xx) = (0.0f64, 0.0f64);
+            for (p, q) in a.iter().zip(&y[g0..g0 + n * 2]) {
+                ax += (*p as f64) * (*q as f64);
+                xx += (*q as f64) * (*q as f64);
+            }
+            let g = if xx > 0.0 { (ax / xx).clamp(0.0, 1.2) } else { 1.0 };
+            ((total - 2.0 * g * ax + g * g * xx).max(0.0), g)
+        };
+        // a passi grossi si confrontano le versioni smussate (media su `step` campioni, mono): così la
+        // somiglianza non si perde tra un passo e l'altro anche con suoni molto acuti
+        let smooth = |v: &[f32], len: usize| -> Vec<f32> {
+            let mut out = vec![0f32; len];
+            let mut acc = 0f32;
+            for i in 0..len {
+                acc += v[i * 2] + v[i * 2 + 1];
+                if i >= step as usize {
+                    acc -= v[(i - step as usize) * 2] + v[(i - step as usize) * 2 + 1];
+                }
+                out[i] = acc;
+            }
+            out
+        };
+        let sa = smooth(a, n);
+        let sy = smooth(y, m);
+        let saa: f64 = sa.iter().map(|v| (*v as f64) * (*v as f64)).sum();
+        let mut coarse = (f64::MIN, 0i64);
+        let mut all = Vec::with_capacity((2 * w / step + 1) as usize);
+        let mut d = -w;
+        while d <= w {
+            let g0 = (w - d) as usize;
+            let (mut ax, mut xx) = (0.0f64, 0.0f64);
+            for (p, q) in sa.iter().zip(&sy[g0..g0 + n]) {
+                ax += (*p as f64) * (*q as f64);
+                xx += (*q as f64) * (*q as f64);
+            }
+            let rho = ax / (saa * xx).sqrt().max(1e-12);
+            if rho > coarse.0 {
+                coarse = (rho, d);
+            }
+            all.push(res_at(d).0);
+            d += step;
+        }
+        let mut best = (res_at(coarse.1).0, coarse.1);
+        all.sort_by(|a, b| a.total_cmp(b));
+        let median = all[all.len() / 2];
+        let (lo, hi) = ((best.1 - step).max(-w), (best.1 + step).min(w));
+        for d in lo..=hi {
+            let (r, _) = res_at(d);
+            if r < best.0 {
+                best = (r, d);
+            }
+        }
+        let (best_res, best_d) = best;
+        // vale solo se spicca: residuo sotto metà di quello tipico degli altri spostamenti (oltre 3 dB)
+        // e molto meglio di quello in uso
+        let _ = energy;
+        if best_d == 0 || best_res > median * 0.5 || keep_res - best_res <= median * 0.25 {
+            return false;
+        }
+        c.offset.store(keep + best_d, Ordering::Release);
+        c.verified.store(end - n as i64, Ordering::Release);
+        // annullamento = energia tolta rispetto a quella che resta
+        let db = 10.0 * ((total - best_res).max(1e-12) / best_res.max(1e-12)).log10();
+        c.set_last_cancel(db);
+        log::add(format!(
+            "{}: ritrovata spostata di {:.1} ms (ricerca larga): annullamento {} dB",
+            c.exe,
+            best_d as f64 * 1000.0 / rate as f64,
+            db.round()
+        ));
+        true
+    }
 }
 
 #[cfg(test)]
@@ -330,6 +431,19 @@ mod tests {
         assert!(a.trusted.load(Ordering::Acquire));
         al.check(&m, &[Arc::clone(&a)], 1000, &|_| String::new());
         assert!(a.trusted.load(Ordering::Acquire));
+    }
+
+    /// loopback del CABLE: l'app ci arriva ~92 ms dopo, oltre la ricerca normale (±30 ms)
+    #[test]
+    fn far_shift_is_found_by_wide_search() {
+        let (m, a) = setup(4416, 0.3);
+        let mut al = Aligner::new();
+        al.check(&m, &[Arc::clone(&a)], 0, &|_| String::new());
+        assert_eq!(a.offset.load(Ordering::Acquire), 4416);
+        assert!(a.trusted.load(Ordering::Acquire));
+        assert_eq!(m.learned.load(Ordering::Acquire), i64::MIN);
+        al.check(&m, &[Arc::clone(&a)], 1000, &|_| String::new());
+        assert_eq!(m.learned.load(Ordering::Acquire), 4416);
     }
 
     #[test]
