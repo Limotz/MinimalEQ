@@ -2,9 +2,9 @@
 //! la propria configurazione) che crea l'uscita virtuale "MinimalEQ": una catena di filtri
 //! bq_peaking identici a quelli di Equalizer APO. I valori si cambiano al volo con pw-cli, senza
 //! interruzioni. Le app che suonano si leggono con pactl (pipewire-pulse), la finestra in primo
-//! piano con xdotool (X11). Porta di `src/main/platform/linux.ts`.
+//! piano con xdotool (X11).
 //!
-//! **Non ancora provato su una macchina Linux vera**, come la versione Electron.
+//! **Non ancora provato su una macchina Linux vera.**
 
 use crate::run::{command, has_command, run};
 use meq_core::api::{BackendKind, BackendStatus};
@@ -417,7 +417,7 @@ impl LinuxMonitor {
 
 impl AppMonitor for LinuxMonitor {
     fn start(&self, on_snapshot: SnapshotCb) {
-        // una fotografia al secondo, come la versione Electron
+        // una fotografia al secondo
         let Some(me) = self.me.lock().unwrap().upgrade() else { return };
         std::thread::Builder::new()
             .name("meq-linux-monitor".into())

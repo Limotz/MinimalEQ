@@ -1,7 +1,10 @@
-//! Motore nuovo (esclusiva) nativo in Rust: l'unico motore dell'EQ per app su Windows (il motore
-//! di oggi, nel programma di supporto, non c'è più). Se non può funzionare sull'uscita scelta,
-//! l'EQ per app resta spento e lo stato dice il perché; l'EQ su tutto l'audio (Equalizer APO)
-//! continua a funzionare.
+//! Motore in esclusiva, nativo: l'unico motore dell'EQ su Windows. Raccoglie l'audio del PC da
+//! VB-CABLE, applica il profilo di base e i canali per app, e suona sull'uscita vera in modalità
+//! esclusiva — così chi cattura lo schermo non sente l'audio una seconda volta.
+//!
+//! Se l'esclusiva non si apre sull'uscita scelta (certe Bluetooth, HDMI, o l'opzione disattivata
+//! in Windows) il motore **non equalizza** e lo stato dice il perché: non c'è nessun ripiego che
+//! possa farlo al suo posto.
 
 pub(crate) mod capture;
 pub(crate) mod control;

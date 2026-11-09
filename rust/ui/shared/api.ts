@@ -1,5 +1,6 @@
-// Contratto tra processo principale e interfaccia. Il preload espone SOLO queste funzioni
-// (window.meq), mai ipcRenderer: la guida Sicurezza di Electron (punto 20) lo richiede.
+// Contratto tra il processo nativo e l'interfaccia. Il ponte espone SOLO queste funzioni
+// (window.meq), mai un canale generico: la pagina non può chiedere "esegui questo".
+// Gemello di `rust/crates/meq-core/src/api.rs`: i nomi dei campi sono gli stessi.
 import type { Band, Settings, ThemeName } from './model';
 
 export const CH = {
@@ -24,7 +25,6 @@ export const CH = {
   setLook: 'meq:set-look',
   setAutostart: 'meq:set-autostart',
   backendAction: 'meq:backend-action',
-  setPerApp: 'meq:set-per-app',
   setParkDevice: 'meq:set-park-device',
   setupAction: 'meq:setup-action',
   saveProfile: 'meq:save-profile',
@@ -70,12 +70,12 @@ export type AnalysisMsg =
 
 // ---------- configurazione guidata ----------
 
-// 'install-all' = prima configurazione automatica: Equalizer APO + VB-CABLE con un solo permesso
-export type SetupActionId = 'install-apo' | 'link' | 'select-device' | 'restart' | 'install-cable' | 'install-all';
+// L'unica cosa da installare è VB-CABLE: tutto il resto lo fa MinimalEQ da sé
+export type SetupActionId = 'install-cable';
 export type SetupStepState = 'done' | 'todo' | 'busy' | 'error' | 'waiting';
 
 export interface SetupStep {
-  id: 'apo' | 'device' | 'restart' | 'cable';
+  id: 'cable' | 'device';
   state: SetupStepState;
   title: string;
   detail: string;
@@ -153,7 +153,6 @@ export interface AppState {
   analysis: boolean;    // analisi intelligente disponibile
   spectrum: boolean;    // spettro dal vivo disponibile
   playing: string[];    // app che stanno suonando adesso
-  edition: 'pro' | 'lite';
 }
 
 export interface EditPatch {
@@ -189,7 +188,6 @@ export interface MeqApi {
   setLook(theme: ThemeName, wave: string): Promise<void>;
   setAutostart(on: boolean): Promise<void>;
   backendAction(id: 'link' | 'download'): Promise<void>;
-  setPerApp(on: boolean): Promise<void>;
   setParkDevice(id: string): Promise<void>;
   setupAction(id: SetupActionId): Promise<void>;
   saveProfile(name: string): Promise<void>;
@@ -198,7 +196,7 @@ export interface MeqApi {
   onSpectrum(cb: (levels: Uint8Array) => void): () => void;
   setSpectrum(on: boolean): Promise<void>;
   setNewEngine(on: boolean): Promise<void>;
-  openLink(id: 'vb-cable' | 'apo'): Promise<void>;
+  openLink(id: 'vb-cable'): Promise<void>;
   // analisi intelligente
   analysisApps(): Promise<string[]>;               // app che stanno suonando adesso
   analysisStart(exe: string): Promise<void>;

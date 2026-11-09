@@ -1,5 +1,5 @@
-//! Messaggi dal processo nativo all'interfaccia. Gli stessi nomi di canale della versione
-//! Electron (`CH` in `src/shared/api.ts`), così il codice dell'interfaccia non cambia.
+//! Messaggi dal processo nativo all'interfaccia, sui nomi di canale elencati in `CH`
+//! (`rust/ui/shared/api.ts`): un posto solo dove sono scritti, da entrambe le parti.
 
 use crate::core::Shared;
 use meq_core::api::{AnalysisMsg, DialogRequest};

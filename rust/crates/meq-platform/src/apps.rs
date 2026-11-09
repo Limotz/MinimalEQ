@@ -1,5 +1,4 @@
-//! App in primo piano, che suonano e aperte: la parte che non dipende dal sistema (porta della
-//! logica di `MinimalEQHelper.cs`, `AudioMonitor` + `ForegroundExe` + `Running`).
+//! App in primo piano, che suonano e aperte: la parte che non dipende dal sistema.
 
 use std::collections::{BTreeSet, HashMap};
 use std::time::{Duration, Instant};

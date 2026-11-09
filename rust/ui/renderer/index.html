@@ -45,12 +45,13 @@
     <section class="head">
       <input id="nameBox" class="name-box" spellcheck="false" maxlength="64" title="Clicca per rinominare il profilo" aria-label="Nome del profilo">
       <div class="toggles">
-        <label class="toggle" id="perAppToggle" title="Ogni app collegata a un profilo suona con il suo EQ, anche insieme alle altre"><input type="checkbox" id="tPerApp"><span class="track"></span>EQ per app</label>
-        <label class="toggle" title="Attiva da solo il profilo dell'app collegata che usi (es. Spotify) e lo tiene finché resta aperta"><input type="checkbox" id="tAuto"><span class="track"></span>Cambio automatico</label>
+        <!-- "Cambio automatico" serve solo dove non c'è l'EQ per app: con lui ogni app ha già il suo profilo -->
+        <label class="toggle" id="autoToggle" title="Attiva da solo il profilo dell'app collegata che usi (es. Spotify) e lo tiene finché resta aperta" hidden><input type="checkbox" id="tAuto"><span class="track"></span>Cambio automatico</label>
         <label class="toggle power" title="Accende o spegne questo profilo (spento = audio originale per le sue app, gli altri profili non cambiano)"><input type="checkbox" id="tPower"><span class="track"></span><span id="powerLabel">ON</span></label>
       </div>
     </section>
-    <p id="status" class="status"></p>
+    <!-- una riga sola: l'EQ sta funzionando adesso? Il pallino ne dice lo stato a colpo d'occhio -->
+    <p id="status" class="status" data-state="ok"></p>
     <!-- motore nuovo: app impostate direttamente sull'uscita vera, o motore nuovo non disponibile -->
     <p id="engineNote" class="engine-note" hidden></p>
 

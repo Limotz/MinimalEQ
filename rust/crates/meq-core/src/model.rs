@@ -1,6 +1,6 @@
-//! Dati di MinimalEQ. Il formato JSON è lo stesso della versione 1.x e della 2.0 Electron
-//! (chiavi in PascalCase), così lo stesso `settings.json` viene letto senza conversioni.
-//! Porta fedele di `src/shared/model.ts`.
+//! Dati di MinimalEQ. Il formato JSON (chiavi in PascalCase) è quello della 1.x e della 2.0,
+//! così lo stesso `settings.json` viene letto senza conversioni.
+//! Gemello di `rust/ui/shared/model.ts`.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -42,8 +42,6 @@ pub struct Settings {
     pub light: bool,
     pub oled: bool,
     pub wave: Option<String>,
-    /// EQ per app: ogni profilo con app collegate diventa un canale con il suo EQ
-    pub per_app: bool,
     /// uscita "di parcheggio" (es. VB-CABLE) dove vengono spostate le app
     pub park_device: Option<String>,
     /// spettro audio dal vivo dietro la curva
@@ -60,7 +58,7 @@ pub const DEFAULT_Q: f64 = 1.41;
 pub const DEFAULT_PROFILE_NAME: &str = "Predefinito";
 
 /// App di chiamata: MinimalEQ non ne cattura mai l'audio (né EQ per app né Analisi intelligente),
-/// altrimenti il loro microfono smette di funzionare. Stesso elenco in native/windows/Engine.cs.
+/// altrimenti il loro microfono smette di funzionare.
 pub const CALL_APPS: &[&str] = &[
     "discord.exe",
     "discordptb.exe",
@@ -84,11 +82,7 @@ pub const CALL_APPS: &[&str] = &[
 /// App che si possono ascoltare/collegare dall'elenco "sta suonando": niente MinimalEQ stesso
 /// e niente app di chiamata.
 pub fn is_listenable_app(exe: &str) -> bool {
-    let own = matches!(
-        exe,
-        "minimaleq.exe" | "minimaleqhelper.exe" | "electron.exe"
-    );
-    !own && !CALL_APPS.contains(&exe)
+    exe != "minimaleq.exe" && !CALL_APPS.contains(&exe)
 }
 
 pub mod limits {
@@ -375,7 +369,8 @@ pub fn sanitize_settings(raw: Option<&Value>) -> Settings {
         light: r.get("Light") == Some(&Value::Bool(true)),
         oled: r.get("Oled") == Some(&Value::Bool(true)),
         wave: as_str(r.get("Wave")).map(|x| x.to_string()),
-        per_app: r.get("PerApp") == Some(&Value::Bool(true)),
+        // "PerApp" nei file vecchi si ignora: l'EQ per app è il senso stesso di MinimalEQ e
+        // ora è sempre attivo dove il motore c'è (vedi `Engine::per_app_on`)
         park_device: as_str(r.get("ParkDevice"))
             .filter(|x| x.len() < 300)
             .map(|x| x.to_string()),

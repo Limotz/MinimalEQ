@@ -4,3 +4,5 @@
 /ui/dist/
 # file generati da Tauri
 /src-tauri/gen/
+# pacchetti pronti (installer e portable), prodotti da scripts/dist.mjs
+/release/

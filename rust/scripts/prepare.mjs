@@ -3,9 +3,9 @@
 //
 //   node scripts/prepare.mjs            sviluppo
 //   node scripts/prepare.mjs --prod     pacchetto (interfaccia minificata)
-//   node scripts/prepare.mjs --lite     edizione Lite
 //
-// Il programma di supporto C# (MinimalEQHelper.exe) non serve più: tutto è in Rust.
+// Non c'è nient'altro da preparare: motore audio, catalogo, configurazione e installazioni
+// sono tutti nel nativo.
 
-// l'interfaccia legge da sola --prod e --lite da process.argv
+// l'interfaccia legge da sola --prod da process.argv
 await import('../ui/build.mjs');

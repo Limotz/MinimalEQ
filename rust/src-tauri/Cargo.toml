@@ -16,10 +16,6 @@ path = "src/lib.rs"
 name = "minimaleq"
 path = "src/main.rs"
 
-[features]
-default = []
-lite = ["meq-core/lite", "meq-platform/lite"]
-
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

@@ -78,7 +78,19 @@ function applyLook(): void {
 // profilo che sta suonando adesso: quello attivo, o (con l'EQ per app) un canale con un'app che passa dal motore
 function isOn(name: string): boolean {
   if (st.settings.Bypass || st.settings.Profiles.find(p => p.Name === name)?.Off) return false;
-  return name === st.active || (st.settings.PerApp && st.perApp.apps.some(a => a.channel === name));
+  return name === st.active || (st.perApp.supported && st.perApp.apps.some(a => a.channel === name));
+}
+
+// Stato dell'EQ in una parola, per il pallino accanto alla riga di stato.
+function statusState(): 'ok' | 'off' | 'wait' | 'warn' {
+  if (st.settings.Bypass) return 'off';
+  const pa = st.perApp;
+  if (pa.supported) {
+    if (pa.error || pa.fallback) return 'warn';
+    return pa.running ? 'ok' : 'wait';
+  }
+  if (st.backend.kind === 'error' || st.backend.kind === 'missing' || st.backend.kind === 'needs-link') return 'warn';
+  return 'ok';
 }
 
 function render(s: AppState): void {
@@ -87,7 +99,7 @@ function render(s: AppState): void {
   const prevSelected = st?.selected;
   st = s;
   document.body.classList.toggle('platform-' + s.platform, true);
-  $('title').textContent = `MinimalEQ ${s.edition === 'pro' ? 'Pro' : 'Lite'} ${s.version.replace(/\.0$/, '')}`;
+  $('title').textContent = `MinimalEQ ${s.version.replace(/\.0$/, '')}`;
   const p = s.settings.Profiles.find(x => x.Name === s.selected) ?? s.settings.Profiles[0];
   sel = structuredClone(p);
   applyLook();
@@ -100,21 +112,16 @@ function render(s: AppState): void {
   nameBox.title = isDef ? 'Il profilo di base non si rinomina' : 'Clicca per rinominare il profilo';
   $('profileName').textContent = sel.Name;
   $('profileDot').classList.toggle('on', isOn(sel.Name));
-  const tAuto = $<HTMLInputElement>('tAuto');
-  tAuto.checked = s.settings.AutoSwitch;
-  // con l'EQ per app ogni app ha già il suo profilo: il cambio automatico non serve
-  tAuto.disabled = s.settings.PerApp;
-  tAuto.parentElement!.classList.toggle('disabled', s.settings.PerApp);
-  tAuto.parentElement!.title = s.settings.PerApp
-    ? 'Con "EQ per app" attivo ogni app usa già il suo profilo'
-    : 'Attiva da solo il profilo dell\'app collegata che usi (es. Spotify) e lo tiene finché resta aperta';
+  $<HTMLInputElement>('tAuto').checked = s.settings.AutoSwitch;
+  // Con l'EQ per app ogni app ha già il suo profilo, tutti attivi insieme: non c'è niente da
+  // cambiare in automatico, e l'interruttore sparisce invece di restare lì spento per sempre.
+  $('autoToggle').hidden = s.perApp.supported;
   // interruttore ON/OFF del profilo mostrato (solo lui: l'EQ generale si spegne dal menu dell'icona)
   $<HTMLInputElement>('tPower').checked = !sel.Off;
   $('powerLabel').textContent = sel.Off ? 'OFF' : 'ON';
   $('graph').closest('.graph-card')!.classList.toggle('off', !!sel.Off);
-  $<HTMLInputElement>('tPerApp').checked = s.settings.PerApp;
-  $('perAppToggle').hidden = !s.perApp.supported;
   $('status').textContent = s.statusText;
+  $('status').dataset.state = statusState();
   renderEngineNote();
   const dirty = s.dirty.includes(sel.Name);
   $('unsaved').hidden = !dirty;
@@ -171,16 +178,14 @@ function updateSpecIdle(): void {
   $('specIdle').hidden = !idle;
 }
 
-// Motore nuovo: cosa deve sapere chi lo usa (app che non si sentirebbero, motore non disponibile)
+// Cosa deve sapere chi usa il motore: app che non si sentirebbero, motore non disponibile
 function renderEngineNote(): void {
   const box = $('engineNote');
   const pa = st.perApp;
   let msg = '';
-  if (st.settings.PerApp && st.settings.NewEngine) {
+  if (pa.supported) {
     if (pa.fallback) {
-      msg = pa.engineFixed
-        ? `EQ per app non disponibile: ${pa.fallback}. L'EQ su tutto l'audio resta attivo.`
-        : `Motore nuovo non disponibile: ${pa.fallback}. Uso il motore di sempre (nelle dirette l'audio delle app con un profilo può sentirsi doppio).`;
+      msg = `${pa.fallback} Su questa uscita MinimalEQ non può equalizzare: scegline un'altra dal menu del volume di Windows, oppure riattiva la modalità esclusiva nelle sue proprietà audio avanzate.`;
     } else if (pa.mode === 'exclusive' && pa.pinned.length) {
       const names = pa.pinned.map(a => appInfo.look(a).name);
       const list = names.length === 1 ? names[0] : names.slice(0, -1).join(', ') + ' e ' + names[names.length - 1];
@@ -221,7 +226,7 @@ function renderChips(): void {
     box.appendChild(b);
   }
   // EQ per app: le app che il motore lascia sull'audio normale, con il motivo
-  if (st.settings.PerApp) {
+  if (st.perApp.supported) {
     for (const sk of st.perApp.skipped) {
       if (!sel.Apps.includes(sk.app)) continue;
       const name = appInfo.look(sk.app).name;
@@ -245,9 +250,8 @@ function renderFooter(): void {
   const btn = $<HTMLButtonElement>('backendBtn');
   if (setupPending()) {
     const todo = st.setup.steps.find(x => !x.optional && x.state !== 'done');
-    // un errore (es. programma di supporto mancante) si dice per quello che è, non come "da completare"
+    // un errore (es. l'esclusiva non si apre) si dice per quello che è, non come "da completare"
     f.textContent = '⚠  ' + (todo?.state === 'error' ? todo.detail
-      : todo?.id === 'restart' ? 'Riavvia il PC per attivare l\'EQ.'
       : 'Configurazione da completare: l\'EQ non è ancora attivo su tutto l\'audio.');
     f.className = todo?.state === 'error' ? 'err' : '';
     btn.hidden = false;
@@ -483,36 +487,30 @@ function buildSettingsPanel(): void {
     panel.appendChild(b);
   }
 
-  // EQ per app (l'interruttore è nella finestra principale): motore nuovo e VB-CABLE, se manca
+  // Dove sta suonando il motore: qui, non nella riga di stato della pagina. È l'informazione
+  // "tecnica" di MinimalEQ (uscita, formato, volume, ritardo) e sta bene dietro l'ingranaggio.
   if (st.perApp.supported) {
     const pa = st.perApp;
     const hasCable = pa.devices.some(d => /cable input/i.test(d.name));
-    panel.append(el('div', 'sep'), el('span', 'caps', 'EQ PER APP'));
-    const w = el('div', 'settings-toggle');
-    const l = el('label', 'toggle');
-    l.title = 'Chi guarda le tue dirette o condivisioni dello schermo (es. Discord) sente l\'audio una volta sola. '
-      + 'MinimalEQ suona in esclusiva sull\'uscita scelta in Windows: tutto l\'audio del PC passa da lui.';
-    // versione Rust su Windows: il motore nuovo è l'unico, niente interruttore
-    if (!pa.engineFixed) {
-      const c = el('input');
-      c.type = 'checkbox';
-      c.checked = st.settings.NewEngine;
-      c.addEventListener('change', () => void meq.setNewEngine(c.checked));
-      l.append(c, el('span', 'track'), document.createTextNode('Motore nuovo (prova)'));
-      w.appendChild(l);
-      panel.appendChild(w);
+    panel.append(el('div', 'sep'), el('span', 'caps', 'MOTORE AUDIO'));
+    if (pa.fallback) {
+      panel.appendChild(el('p', 'panel-note warn', `Non disponibile su questa uscita: ${pa.fallback}`));
+    } else if (pa.running && pa.output) {
+      const rows: Array<[string, string]> = [['Uscita', pa.output]];
+      if (pa.format) rows.push(['Formato', pa.format]);
+      if (pa.latencyMs) rows.push(['Ritardo', `~${pa.latencyMs} ms`]);
+      if (pa.hwVolume) rows.push(['Volume', 'sul dispositivo']);
+      const box = el('dl', 'engine-info');
+      for (const [k, v] of rows) {
+        box.append(el('dt', '', k), el('dd', '', v));
+      }
+      panel.appendChild(box);
+      panel.appendChild(el('p', 'panel-note', 'Per cambiare uscita usa il menu del volume di Windows.'));
+    } else {
+      panel.appendChild(el('p', 'panel-note', 'Avvio…'));
     }
-    if (st.settings.NewEngine && st.settings.PerApp) {
-      const info = pa.fallback ? `Non disponibile su questa uscita: ${pa.fallback}.`
-        : pa.mode === 'exclusive' && pa.output
-          ? `Suona su «${pa.output}»${pa.format ? ' · ' + pa.format : ''}${pa.hwVolume ? ' · volume sul dispositivo' : ''}${pa.latencyMs ? ' · ritardo ~' + pa.latencyMs + ' ms' : ''}. Per cambiare uscita usa il menu del volume di Windows.`
-          : 'Avvio…';
-      panel.appendChild(el('p', 'panel-note', info));
-    } else if (st.settings.NewEngine) {
-      panel.appendChild(el('p', 'panel-note', 'Si attiva con «EQ per app».'));
-    }
-    if (st.settings.PerApp && !hasCable && st.setup.supported) {
-      panel.appendChild(el('p', 'panel-note', 'Per un EQ diverso per ogni app serve VB-CABLE (gratuito): lo installo io.'));
+    if (!hasCable && st.setup.supported) {
+      panel.appendChild(el('p', 'panel-note', 'Serve VB-CABLE (gratuito) perché l\'audio del PC passi da MinimalEQ: lo installo io.'));
       const b = el('button', 'opt', 'Installa VB-CABLE…');
       b.addEventListener('click', () => openSetup());
       panel.appendChild(b);
@@ -579,7 +577,6 @@ function wire(): void {
   nameBox.addEventListener('blur', () => void commitName());
 
   $<HTMLInputElement>('tAuto').addEventListener('change', e => void meq.setAutoSwitch((e.target as HTMLInputElement).checked));
-  $<HTMLInputElement>('tPerApp').addEventListener('change', e => void meq.setPerApp((e.target as HTMLInputElement).checked));
   $<HTMLInputElement>('tPower').addEventListener('change', e => void meq.setProfileOn(sel.Name, (e.target as HTMLInputElement).checked));
 
   // "Reset" azzera tutte le bande del profilo mostrato (resta da salvare: si può annullare)

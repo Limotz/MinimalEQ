@@ -1,7 +1,6 @@
 //! macOS: l'interfaccia e i profili funzionano; l'audio non è ancora collegato.
 //! Su Mac non esiste un equalizzatore di sistema come Equalizer APO o PipeWire: servirà un driver
 //! audio virtuale (es. BlackHole) o un'estensione Audio Server Plug-in. Il resto è già pronto.
-//! Porta di `src/main/platform/mac.ts`.
 
 use meq_core::api::{BackendKind, BackendStatus};
 use meq_core::model::Profile;

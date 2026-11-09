@@ -6,10 +6,6 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-[features]
-default = []
-lite = ["meq-core/lite"]
-
 [dependencies]
 meq-core.workspace = true
 serde.workspace = true

@@ -1,6 +1,6 @@
 //! Finestre di messaggio: le disegna l'interfaccia (stesso tema dell'app) e risponde con l'indice
 //! del bottone; annullare (Esc, clic fuori) = ultimo bottone. Se la finestra non è visibile si
-//! ripiega su quella di sistema. Porta di `box()` in `src/main/ipc.ts`.
+//! ripiega su quella di sistema.
 
 use crate::core::Shared;
 use crate::emit;

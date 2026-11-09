@@ -1,20 +1,16 @@
-//! Controllo della configurazione (prima nell'helper, `Setup.Json()`): Equalizer APO, uscite e
-//! VB-CABLE, ogni 2 secondi. Solo letture, senza permessi speciali: registro, file, processi e
-//! audio di Windows.
+//! Controllo della configurazione: le uscite audio e VB-CABLE, ogni 2 secondi. Solo letture,
+//! senza permessi speciali: registro, file e audio di Windows.
 
 use super::excl::wasapi::{self, Com};
-use meq_core::platform::{ApoInfo, SysCb, SysInfo, SysOutput};
+use meq_core::platform::{SysCb, SysInfo, SysOutput};
 use parking_lot::Mutex;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
-use windows::core::{PCWSTR, PWSTR};
+use windows::core::PCWSTR;
 use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
 use windows::Win32::System::Registry::*;
-
-const APO_CLSID: &str = "{EACD2258-FCAC-4FF4-B36D-419E924A6D79}";
-const APO_KEY: &str = r"SOFTWARE\EqualizerAPO";
 
 // ---------- letture di sistema (servono anche al catalogo) ----------
 
@@ -79,74 +75,6 @@ pub fn version_string(file: &Path, what: &str) -> Option<String> {
     None
 }
 
-// ---------- Equalizer APO ----------
-
-pub fn apo_install_path() -> Option<PathBuf> {
-    let p = PathBuf::from(hklm_string(APO_KEY, "InstallPath")?);
-    p.join("EqualizerAPO.dll").exists().then_some(p)
-}
-
-pub fn apo_config_path() -> Option<PathBuf> {
-    let p = PathBuf::from(hklm_string(APO_KEY, "ConfigPath")?);
-    p.is_dir().then_some(p)
-}
-
-/// config.txt rimanda al file di MinimalEQ
-pub fn apo_linked(cfg: &Path) -> bool {
-    let Ok(txt) = std::fs::read_to_string(cfg.join("config.txt")) else { return false };
-    let want = format!("Include: {}", cfg.join("minimaleq-active.txt").display()).to_lowercase();
-    txt.to_lowercase().contains(&want)
-}
-
-/// Equalizer APO è attivo su un'uscita se tra i suoi effetti (FxProperties) c'è la sua classe
-fn apo_on_device(device_id: &str) -> bool {
-    let guid = device_id.rsplit('.').next().unwrap_or(device_id);
-    let path = wasapi::wide(&format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render\{guid}\FxProperties"));
-    let want = APO_CLSID.to_lowercase();
-    unsafe {
-        let mut key = HKEY::default();
-        if RegOpenKeyExW(HKEY_LOCAL_MACHINE, PCWSTR(path.as_ptr()), Some(0), KEY_READ | KEY_WOW64_64KEY, &mut key).is_err() {
-            return false;
-        }
-        let mut found = false;
-        let mut i = 0u32;
-        loop {
-            let mut name = [0u16; 256];
-            let mut name_len = name.len() as u32;
-            let mut kind = 0u32;
-            let mut data = vec![0u8; 4096];
-            let mut data_len = data.len() as u32;
-            let r = RegEnumValueW(
-                key,
-                i,
-                Some(PWSTR(name.as_mut_ptr())),
-                &mut name_len,
-                None,
-                Some(&mut kind),
-                Some(data.as_mut_ptr()),
-                Some(&mut data_len),
-            );
-            if r.is_err() {
-                if r == windows::Win32::Foundation::ERROR_MORE_DATA {
-                    i += 1;
-                    continue; // valore binario grande: non è testo
-                }
-                break;
-            }
-            i += 1;
-            if kind == REG_SZ.0 || kind == REG_MULTI_SZ.0 || kind == REG_EXPAND_SZ.0 {
-                let w: Vec<u16> = data[..data_len as usize].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
-                if String::from_utf16_lossy(&w).to_lowercase().contains(&want) {
-                    found = true;
-                    break;
-                }
-            }
-        }
-        let _ = RegCloseKey(key);
-        found
-    }
-}
-
 fn is_cable(name: &str) -> bool {
     name.to_lowercase().contains("vb-audio virtual cable") || name.to_lowercase().starts_with("cable input")
 }
@@ -190,13 +118,6 @@ impl SysWatcher {
 
 /// stato attuale; `names` = nomi delle uscite già letti (non cambiano)
 pub fn read(names: &mut HashMap<String, String>) -> SysInfo {
-    let install = apo_install_path();
-    let version = install
-        .as_ref()
-        .and_then(|p| version_string(&p.join("EqualizerAPO.dll"), "ProductVersion"))
-        .unwrap_or_default();
-    let linked = apo_config_path().is_some_and(|c| apo_linked(&c));
-    let selector = super::apps::process_names().iter().any(|n| n == "deviceselector.exe" || n == "configurator.exe");
     let mut outputs = Vec::new();
     if let Ok(en) = wasapi::enumerator() {
         let def = wasapi::defaults(&en)[0].clone();
@@ -207,18 +128,13 @@ pub fn read(names: &mut HashMap<String, String>) -> SysInfo {
                 .clone();
             outputs.push(SysOutput {
                 default: def.as_deref() == Some(id.as_str()),
-                apo: apo_on_device(&id),
                 cable: is_cable(&name),
                 name,
                 id,
             });
         }
     }
-    SysInfo {
-        apo: ApoInfo { installed: install.is_some(), version, linked, selector },
-        cable: outputs.iter().any(|o| o.cable),
-        outputs,
-    }
+    SysInfo { cable: outputs.iter().any(|o| o.cable), outputs }
 }
 
 #[cfg(test)]

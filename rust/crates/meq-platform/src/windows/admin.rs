@@ -1,39 +1,32 @@
-//! Operazioni che richiedono i permessi di amministratore (prima nell'helper, `Setup.cs` e
-//! `Link`): MinimalEQ si rilancia come amministratore con `--admin …` (una richiesta UAC), fa
-//! solo quel lavoro senza finestre ed esce con un codice. L'app normale non è mai amministratore.
+//! L'unica operazione che richiede i permessi di amministratore: installare VB-CABLE. MinimalEQ
+//! si rilancia come amministratore con `--admin …` (una richiesta UAC), fa solo quel lavoro senza
+//! finestre ed esce con un codice. L'app normale non è mai amministratore.
 //!
-//! Codici di uscita (gli stessi dell'helper): 0 fatto, 1 errore, 3 permessi negati, 4 verifica
-//! del file non riuscita, 5 tempo scaduto, 10 Equalizer APO sì ma VB-CABLE no.
+//! Codici di uscita: 0 fatto, 1 errore, 3 permessi negati, 4 verifica del file non riuscita,
+//! 5 tempo scaduto.
 //!
-//! Sicurezza: gli installer si copiano in una cartella creata dall'amministratore in
-//! `%windir%\Temp` (un programma senza permessi non può cambiarli) e si verificano lì: MD5 per
-//! Equalizer APO, firma digitale di VB-Audio per VB-CABLE. Solo uscite: gli ingressi non si
-//! toccano mai.
+//! Sicurezza: l'installer si copia in una cartella creata dall'amministratore in `%windir%\Temp`
+//! (un programma senza permessi non può cambiarli) e si verifica lì, con la firma digitale di
+//! VB-Audio. Solo uscite: gli ingressi non si toccano mai.
 
 use super::excl::control::restore_defaults;
 use super::excl::wasapi::{self, Com};
-use super::sysinfo::{apo_config_path, apo_install_path, apo_linked};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use windows::core::{PCWSTR, PWSTR};
+use windows::core::PCWSTR;
 use windows::Win32::Foundation::*;
-use windows::Win32::Security::Authorization::*;
 use windows::Win32::Security::Cryptography::*;
 use windows::Win32::Security::WinTrust::*;
-use windows::Win32::Security::*;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Shell::*;
 
-pub const APO_MD5: &str = "410aab9749ae4673b950bc29a4eb226f";
 const VB_SIGNER: &[&str] = &["CN=BUREL VINCENT", "SERIALNUMBER=423 734 177"];
-pub const ACTIVE_FILE: &str = "minimaleq-active.txt";
 
 pub const OK: i32 = 0;
 pub const ERROR: i32 = 1;
 pub const DENIED: i32 = 3;
 pub const VERIFY: i32 = 4;
 pub const TIMEOUT: i32 = 5;
-pub const APO_ONLY: i32 = 10;
 
 // ---------- riga di comando ----------
 
@@ -48,13 +41,7 @@ pub fn command_line() -> Option<i32> {
             restore_defaults(&std::env::current_exe().unwrap_or_default());
             OK
         }
-        ["--admin", "setup-apo", sid, installer] => apo_admin(sid, Path::new(installer)),
         ["--admin", "setup-cable", zip, defaults] => cable_admin(Path::new(zip), defaults),
-        ["--admin", "setup-all", sid, apo, cable, defaults] => all_admin(sid, apo, cable, defaults),
-        ["--admin", "link", sid, dir] => match do_link(sid, Path::new(dir)) {
-            Ok(()) => OK,
-            Err(_) => ERROR,
-        },
         ["--admin", ..] => ERROR,
         _ => return None,
     };
@@ -62,15 +49,6 @@ pub fn command_line() -> Option<i32> {
 }
 
 // ---------- lato utente (MinimalEQ normale) ----------
-
-/// installa Equalizer APO (installer già scaricato) e lo collega
-pub fn setup_apo(installer: &Path) -> i32 {
-    if !installer.is_file() {
-        return ERROR;
-    }
-    let Some(sid) = user_sid() else { return ERROR };
-    elevate(&["--admin", "setup-apo", &sid, &installer.to_string_lossy()], Duration::from_secs(35 * 60))
-}
 
 /// installa VB-CABLE dal pacchetto zip ufficiale
 pub fn setup_cable(zip: &Path) -> i32 {
@@ -80,72 +58,12 @@ pub fn setup_cable(zip: &Path) -> i32 {
     elevate(&["--admin", "setup-cable", &zip.to_string_lossy(), &output_defaults()], Duration::from_secs(12 * 60))
 }
 
-/// entrambi con UNA sola richiesta di permessi; `None` = quel pezzo non serve
-pub fn setup_all(apo: Option<&Path>, cable: Option<&Path>) -> i32 {
-    if apo.is_none() && cable.is_none() {
-        return OK;
-    }
-    if apo.is_some_and(|p| !p.is_file()) || cable.is_some_and(|p| !p.is_file()) {
-        return ERROR;
-    }
-    let Some(sid) = user_sid() else { return ERROR };
-    let arg = |p: Option<&Path>| p.map_or("-".to_string(), |p| p.to_string_lossy().to_string());
-    elevate(
-        &["--admin", "setup-all", &sid, &arg(apo), &arg(cable), &output_defaults()],
-        Duration::from_secs(40 * 60),
-    )
-}
-
-/// collega Equalizer APO a MinimalEQ: prova direttamente, poi con i permessi (UAC)
-pub fn link(dir: &Path) -> bool {
-    if !dir.is_dir() {
-        return false;
-    }
-    let Some(sid) = user_sid() else { return false };
-    if do_link(&sid, dir).is_ok() && apo_linked(dir) {
-        return true;
-    }
-    elevate(&["--admin", "link", &sid, &dir.to_string_lossy()], Duration::from_secs(5 * 60));
-    apo_linked(dir)
-}
-
-/// la scelta dei dispositivi di Equalizer APO: chiede da sola i permessi
-pub fn device_selector() -> i32 {
-    let Some(install) = apo_install_path() else { return ERROR };
-    let exe = ["DeviceSelector.exe", "Configurator.exe"].iter().map(|n| install.join(n)).find(|p| p.is_file());
-    let Some(exe) = exe else { return ERROR };
-    match shell_runas(&exe, "", Some(&install), false) {
-        Ok(_) => OK,
-        Err(c) => c,
-    }
-}
-
 /// uscite predefinite adesso (console, multimedia, comunicazioni), lette nella sessione
 /// dell'utente e passate all'amministratore
 fn output_defaults() -> String {
     let _com = Com::init();
     let d = wasapi::enumerator().map(|en| wasapi::defaults(&en)).unwrap_or_default();
     d.iter().map(|s| s.clone().unwrap_or_default()).collect::<Vec<_>>().join(",")
-}
-
-/// SID dell'utente che ha avviato MinimalEQ (riceve il permesso di scrivere il file dell'EQ)
-fn user_sid() -> Option<String> {
-    unsafe {
-        let mut tok = HANDLE::default();
-        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut tok).ok()?;
-        let mut len = 0u32;
-        let _ = GetTokenInformation(tok, TokenUser, None, 0, &mut len);
-        let mut buf = vec![0u8; len.max(64) as usize];
-        let r = GetTokenInformation(tok, TokenUser, Some(buf.as_mut_ptr() as *mut _), buf.len() as u32, &mut len);
-        let _ = CloseHandle(tok);
-        r.ok()?;
-        let user = &*(buf.as_ptr() as *const TOKEN_USER);
-        let mut s = PWSTR::null();
-        ConvertSidToStringSidW(user.User.Sid, &mut s).ok()?;
-        let out = s.to_string().ok();
-        let _ = LocalFree(Some(HLOCAL(s.0 as *mut _)));
-        out
-    }
 }
 
 fn quote(a: &str) -> String {
@@ -238,29 +156,6 @@ fn run_wait(exe: &Path, args: &[&str], cwd: &Path, timeout: Duration) -> Option<
     }
 }
 
-fn apo_admin(sid: &str, installer: &Path) -> i32 {
-    // copia + verifica nella cartella protetta: si esegue esattamente il file controllato
-    let Ok(data) = std::fs::read(installer) else { return ERROR };
-    if format!("{:x}", md5::compute(&data)) != APO_MD5 {
-        return VERIFY;
-    }
-    let Some(dir) = SafeDir::new() else { return ERROR };
-    let exe = dir.0.join("EqualizerAPO-x64-1.4.2.exe");
-    if std::fs::write(&exe, &data).is_err() {
-        return ERROR;
-    }
-    // /S = senza domande. Alla fine Equalizer APO apre da solo la scelta dei dispositivi e
-    // aspetta che l'utente la chiuda (MinimalEQ intanto spiega cosa spuntare).
-    if run_wait(&exe, &["/S"], &dir.0, Duration::from_secs(30 * 60)).is_none() {
-        return TIMEOUT;
-    }
-    let Some(cfg) = apo_config_path() else { return ERROR };
-    match do_link(sid, &cfg) {
-        Ok(()) => OK,
-        Err(_) => ERROR,
-    }
-}
-
 fn find_file(dir: &Path, name: &str) -> Option<PathBuf> {
     for e in std::fs::read_dir(dir).ok()?.flatten() {
         let p = e.path();
@@ -325,75 +220,6 @@ fn restore_outputs(wanted: &[&str]) {
         if !id.is_empty() && now[role].as_deref() != Some(*id) {
             wasapi::set_default(id, role as u32);
         }
-    }
-}
-
-fn all_admin(sid: &str, apo: &str, cable: &str, defaults: &str) -> i32 {
-    if apo != "-" {
-        let r = apo_admin(sid, Path::new(apo));
-        if r != OK {
-            return r;
-        }
-    }
-    if cable != "-" && cable_admin(Path::new(cable), defaults) != OK {
-        return APO_ONLY;
-    }
-    OK
-}
-
-// ---------- collegamento di Equalizer APO ----------
-
-/// config.txt viene salvato come backup e sostituito con un rimando al file di MinimalEQ;
-/// l'utente (sid) riceve il permesso di modificare solo quel file
-pub fn do_link(sid: &str, dir: &Path) -> std::io::Result<()> {
-    let f = dir.join("config.txt");
-    let active = dir.join(ACTIVE_FILE);
-    let backup = dir.join("config.txt.backup-minimaleq");
-    if f.exists() && !backup.exists() {
-        std::fs::copy(&f, &backup)?;
-    }
-    if !active.exists() {
-        std::fs::write(&active, "# MinimalEQ\r\n")?;
-    }
-    grant_modify(&active, sid)?;
-    std::fs::write(&f, format!("# Gestito da MinimalEQ (backup: config.txt.backup-minimaleq)\r\nInclude: {}\r\n", active.display()))
-}
-
-/// aggiunge "Modifica" per quell'utente all'elenco dei permessi del file
-fn grant_modify(file: &Path, sid: &str) -> std::io::Result<()> {
-    let err = || std::io::Error::from(std::io::ErrorKind::PermissionDenied);
-    let f = wasapi::wide(&file.to_string_lossy());
-    let s = wasapi::wide(sid);
-    unsafe {
-        let mut psid = PSID::default();
-        ConvertStringSidToSidW(PCWSTR(s.as_ptr()), &mut psid).map_err(|_| err())?;
-        let mut old: *mut ACL = std::ptr::null_mut();
-        let mut sd = PSECURITY_DESCRIPTOR::default();
-        let r = GetNamedSecurityInfoW(PCWSTR(f.as_ptr()), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, None, None, Some(&mut old), None, &mut sd);
-        let mut result = Err(err());
-        if r.is_ok() {
-            let ea = EXPLICIT_ACCESS_W {
-                grfAccessPermissions: 0x0013_01BF, // FileSystemRights.Modify
-                grfAccessMode: GRANT_ACCESS,
-                grfInheritance: NO_INHERITANCE,
-                Trustee: TRUSTEE_W {
-                    TrusteeForm: TRUSTEE_IS_SID,
-                    TrusteeType: TRUSTEE_IS_USER,
-                    ptstrName: PWSTR(psid.0 as *mut u16),
-                    ..Default::default()
-                },
-            };
-            let mut new: *mut ACL = std::ptr::null_mut();
-            if SetEntriesInAclW(Some(&[ea]), Some(old), &mut new).is_ok() {
-                if SetNamedSecurityInfoW(PCWSTR(f.as_ptr()), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, None, None, Some(new), None).is_ok() {
-                    result = Ok(());
-                }
-                let _ = LocalFree(Some(HLOCAL(new as *mut _)));
-            }
-            let _ = LocalFree(Some(HLOCAL(sd.0)));
-        }
-        let _ = LocalFree(Some(HLOCAL(psid.0)));
-        result
     }
 }
 
@@ -464,7 +290,7 @@ mod tests {
 
     #[test]
     fn arguments_are_quoted_safely() {
-        assert_eq!(quote(r"C:\Program Files\EqualizerAPO\config\"), r#""C:\Program Files\EqualizerAPO\config""#);
+        assert_eq!(quote(r"C:\Users\io\AppData\Local\Temp\MinimalEQ-setup\"), r#""C:\Users\io\AppData\Local\Temp\MinimalEQ-setup""#);
         assert_eq!(quote(r#"a"b"#), r#""ab""#);
     }
 

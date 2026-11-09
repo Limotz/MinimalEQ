@@ -1,6 +1,6 @@
 //! Interfacce che ogni sistema operativo implementa. Il resto dell'app (motore, interfaccia,
 //! profili) è identico ovunque: per supportare un nuovo sistema basta un nuovo file in
-//! `meq-platform`. Porta fedele di `src/main/platform/types.ts`.
+//! `meq-platform`.
 
 use crate::api::{
     AnalysisMsg, AppCatalog, AudioDevice, BackendStatus, EngineMode, SkipReason,
@@ -41,7 +41,7 @@ pub struct EngineConfig {
     pub on: bool,
     pub park: Option<String>,
     pub channels: Vec<EngineChannel>,
-    /// motore nuovo: il profilo di base lo applica il motore (in esclusiva Equalizer APO non agisce)
+    /// uscita in modalità esclusiva: il profilo di base lo applica il motore stesso
     pub exclusive: bool,
     pub base: Option<EngineBase>,
 }
@@ -76,27 +76,19 @@ pub struct EngineStatus {
     pub pinned: Vec<String>,
 }
 
-/// Cosa c'è sul PC (Windows): Equalizer APO, su quali uscite è attivo, VB-CABLE.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct ApoInfo {
-    pub installed: bool,
-    pub version: String,
-    pub linked: bool,
-    pub selector: bool,
-}
-
+/// Cosa c'è sul PC (Windows): le uscite audio e se VB-CABLE è installato. Niente altro: dal
+/// momento che l'EQ lo applica il motore di MinimalEQ, non c'è nessun componente di sistema
+/// (un tempo Equalizer APO) da cercare, installare o collegare.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SysOutput {
     pub id: String,
     pub name: String,
     pub default: bool,
-    pub apo: bool,
     pub cable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SysInfo {
-    pub apo: ApoInfo,
     pub outputs: Vec<SysOutput>,
     pub cable: bool,
 }
@@ -179,17 +171,8 @@ pub trait SetupProvider: Send + Sync {
     fn on_sys(&self, cb: SysCb);
     /// il programma di supporto non parte (manca o viene bloccato)
     fn on_fail(&self, cb: FailCb);
-    fn install_apo(&self, progress: ProgressCb<'_>) -> SetupResult;
+    /// l'unica installazione che serve: il cavo virtuale da cui passa l'audio del PC
     fn install_cable(&self, progress: ProgressCb<'_>) -> SetupResult;
-    /// tutto quello che manca in una sola volta, con una sola richiesta di permessi (primo avvio)
-    fn install_all(
-        &self,
-        need_apo: bool,
-        need_cable: bool,
-        progress: ProgressCb<'_>,
-    ) -> (SetupResult, SetupResult);
-    fn open_device_selector(&self) -> SetupResult;
-    fn restart_pc(&self);
 }
 
 #[derive(Clone)]

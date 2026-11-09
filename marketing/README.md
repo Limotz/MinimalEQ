@@ -24,7 +24,7 @@ Product reveal film for MinimalEQ.
 | 27.6–31.0 s | **NOTHING TO CONFIGURE** — the setup wizard installs and ticks itself off |
 | 31.5–36 s | logo, pay-off, call to action — held long enough to read |
 
-Themes and accent colours are the real ones, read from `src/shared/model.ts` (`THEMES`, `WAVES`).
+Themes and accent colours are the real ones, read from `rust/ui/shared/model.ts` (`THEMES`, `WAVES`).
 
 ## Sound
 
@@ -78,7 +78,7 @@ so the page needs no network. Regenerate them from the repo root:
 
 ```bash
 node -e 'const fs=require("fs");
- const f=fs.readFileSync("src/renderer/fonts/quicksand-latin-wght-normal.woff2").toString("base64");
+ const f=fs.readFileSync("rust/ui/renderer/fonts/quicksand-latin-wght-normal.woff2").toString("base64");
  const l=fs.readFileSync("logo (1).png").toString("base64");
  fs.writeFileSync("marketing/assets.css",`@font-face{font-family:"Quicksand";font-weight:300 700;src:url(data:font/woff2;base64,${f}) format("woff2-variations");}`);
  fs.writeFileSync("marketing/assets.js",`window.LOGO="data:image/png;base64,${l}";`);'

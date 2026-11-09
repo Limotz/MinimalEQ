@@ -1,5 +1,5 @@
-//! Un comando per azione, con la stessa validazione della versione Electron: nessun canale
-//! generico tipo "esegui questo" o "leggi questo file". Porta di `src/main/ipc.ts`.
+//! Un comando per azione, ognuno con la sua validazione: nessun canale generico tipo "esegui
+//! questo" o "leggi questo file".
 //!
 //! I comandi che possono durare (finestre di scelta file, catalogo delle app, installazioni)
 //! girano su un thread di lavoro: l'interfaccia non si blocca mai.
@@ -19,7 +19,7 @@ use tauri_plugin_dialog::DialogExt;
 
 type R<T> = Result<T, String>;
 
-/// la versione Electron rifiutava le stringhe oltre 300 caratteri: stessa regola
+/// niente stringhe oltre i 300 caratteri: nessun campo legittimo è così lungo
 fn str_ok(v: &str) -> R<&str> {
     if v.chars().count() > 300 {
         Err("stringa non valida".into())
@@ -435,24 +435,6 @@ pub fn set_look(app: AppHandle, shared: State<'_, Shared>, theme: String, wave: 
 }
 
 #[tauri::command]
-pub async fn set_per_app(app: AppHandle, shared: State<'_, Shared>, on: bool) -> R<()> {
-    let core = shared.inner().clone();
-    blocking(move || {
-        {
-            let mut c = core.lock();
-            c.engine.set_per_app(on);
-            // senza VB-CABLE si mostra la configurazione con il passo per installarlo
-            if on && c.platform.setup.is_some() && !c.setup.has_cable() {
-                c.setup.request_open();
-                c.touch();
-            }
-        }
-        emit::state(&app, &core);
-    })
-    .await
-}
-
-#[tauri::command]
 pub fn set_park_device(app: AppHandle, shared: State<'_, Shared>, id: String) -> R<()> {
     let v = str_ok(&id)?.to_string();
     {
@@ -521,8 +503,8 @@ pub async fn backend_action(
                 &core,
                 &app,
                 "Collegato",
-                "Se l'audio non cambia, apri il Configurator di Equalizer APO, verifica che sia \
-                 spuntato il dispositivo audio che usi (cuffie, DAC o scheda audio) e riavvia il PC.",
+                "MinimalEQ è collegato al motore audio di sistema: i profili vengono applicati \
+                 in tempo reale.",
             );
         } else {
             dialogs::info(
@@ -536,31 +518,13 @@ pub async fn backend_action(
     .await
 }
 
-/// 'install-all' la decide l'app al primo avvio, non la pagina
 #[tauri::command]
 pub async fn setup_action(app: AppHandle, shared: State<'_, Shared>, id: SetupActionId) -> R<()> {
-    if id == SetupActionId::InstallAll {
-        return Err("azione non valida".into());
-    }
     let core = shared.inner().clone();
     blocking(move || {
-        if id == SetupActionId::Restart {
-            let answer = dialogs::ask(
-                &core,
-                &app,
-                "Riavviare il PC adesso?",
-                "Salva prima il lavoro aperto nelle altre app.",
-                &["Riavvia", "Annulla"],
-                false,
-            );
-            if answer != 0 {
-                return;
-            }
-        }
         setup_run::run(&core, &app, id);
         {
             let mut c = core.lock();
-            // scrive subito il profilo attivo (anche nel file appena collegato)
             c.engine.evaluate(true);
             c.engine.refresh_backend();
         }
@@ -573,7 +537,6 @@ pub async fn setup_action(app: AppHandle, shared: State<'_, Shared>, id: SetupAc
 pub fn open_link(app: AppHandle, id: String) -> R<()> {
     match id.as_str() {
         "vb-cable" => crate::open_link_safe(&app, "https://vb-audio.com/Cable/"),
-        "apo" => crate::open_link_safe(&app, meq_platform::APO_DOWNLOAD),
         _ => return Err("indirizzo non valido".into()),
     }
     Ok(())
@@ -641,7 +604,7 @@ pub fn analysis_create(
 
 // ---------- finestra ----------
 
-/// La barra del titolo è disegnata dall'app (come in Electron): i tre pulsanti passano da qui.
+/// La barra del titolo la disegna l'interfaccia: i tre pulsanti della finestra passano da qui.
 #[tauri::command]
 pub fn window_action(app: AppHandle, id: String) -> R<()> {
     let Some(w) = app.get_webview_window("main") else { return Ok(()) };

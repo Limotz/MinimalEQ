@@ -1,11 +1,9 @@
-// Interfaccia della versione Rust: NON è una copia. Si compila la stessa interfaccia della
-// versione Electron (`src/renderer` + `src/shared`) e le si mette accanto il ponte `bridge.ts`,
-// che ricrea `window.meq` sopra i comandi di Tauri. Una sola interfaccia, due contenitori:
-// quello che si corregge nell'una vale subito anche nell'altra.
+// Interfaccia di MinimalEQ: la pagina (`renderer/`) più i dati e il contratto condivisi col
+// nativo (`shared/`), compilati da esbuild in `dist/`. Accanto ci va il ponte `bridge.ts`, che
+// ricrea `window.meq` sopra i comandi di Tauri.
 //
 //   node build.mjs           sviluppo (sourcemap)
 //   node build.mjs --prod    pacchetto (minificato)
-//   node build.mjs --lite    edizione Lite
 import { build } from 'esbuild';
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -13,12 +11,11 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '..', '..');
-const renderer = path.join(repo, 'src', 'renderer');
+const renderer = path.join(here, 'renderer');
 const out = path.join(here, 'dist');
 
 const prod = process.argv.includes('--prod');
-const edition = process.argv.includes('--lite') ? 'lite' : 'pro';
-console.log(`MinimalEQ ${edition === 'pro' ? 'Pro' : 'Lite'} (Rust) - interfaccia`);
+console.log('MinimalEQ (Rust) - interfaccia');
 
 const common = {
   bundle: true,
@@ -28,7 +25,6 @@ const common = {
   logLevel: 'info',
   define: {
     'process.env.NODE_ENV': JSON.stringify(prod ? 'production' : 'development'),
-    __EDITION__: JSON.stringify(edition),
   },
 };
 
@@ -49,7 +45,7 @@ await cp(path.join(renderer, 'fonts'), path.join(out, 'fonts'), {
 });
 
 // ---------- la pagina ----------
-// Tre sole differenze rispetto alla versione Electron, tutte dovute al contenitore:
+// `renderer/index.html` resta leggibile da sola; tre righe le mette il contenitore:
 //  1. la CSP la mette Tauri nell'intestazione (con il suo nonce): il <meta> va tolto
 //  2. il ponte si carica prima dell'interfaccia
 //  3. la barra del titolo diventa trascinabile con l'attributo di Tauri
@@ -72,8 +68,8 @@ html = html.replace('<link rel="stylesheet" href="styles.css">', '<link rel="sty
 
 await writeFile(path.join(out, 'index.html'), html, 'utf8');
 
-// I tre pulsanti della finestra: in Electron li disegnava Windows (titleBarOverlay), qui sono
-// nostri. Stessi colori del tema, stessa altezza della barra (36 px).
+// I tre pulsanti della finestra li disegniamo noi: stessi colori del tema, stessa altezza
+// della barra (36 px).
 await writeFile(
   path.join(out, 'window.css'),
   `/* pulsanti della finestra (generati da rust/ui/build.mjs) */

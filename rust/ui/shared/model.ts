@@ -25,8 +25,6 @@ export interface Settings {
   Light: boolean;
   Oled: boolean;
   Wave: string | null;
-  // EQ per app: ogni profilo con app collegate diventa un canale con il suo EQ, tutti attivi insieme
-  PerApp: boolean;
   ParkDevice: string | null; // uscita "di parcheggio" (es. VB-CABLE) dove vengono spostate le app
   Spectrum: boolean;         // spettro audio dal vivo dietro la curva
   // EQ per app con il motore nuovo (in prova): uscita vera in modalità esclusiva, niente audio doppio
@@ -38,7 +36,7 @@ export const DEFAULT_FREQS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 160
 export const DEFAULT_Q = 1.41;
 
 // App di chiamata: MinimalEQ non ne cattura mai l'audio (né EQ per app né Analisi intelligente),
-// altrimenti il loro microfono smette di funzionare. Stesso elenco in native/windows/Engine.cs.
+// altrimenti il loro microfono smette di funzionare. Stesso elenco in meq-core/src/model.rs.
 export const CALL_APPS: ReadonlySet<string> = new Set([
   'discord.exe', 'discordptb.exe', 'discordcanary.exe', 'teams.exe', 'ms-teams.exe', 'zoom.exe',
   'skype.exe', 'slack.exe', 'whatsapp.exe', 'telegram.exe', 'signal.exe', 'webex.exe', 'ciscocollabhost.exe',
@@ -48,7 +46,7 @@ export const CALL_APPS: ReadonlySet<string> = new Set([
 // App che si possono ascoltare/collegare dall'elenco "sta suonando" (Analisi intelligente e selettore):
 // niente MinimalEQ stesso e niente app di chiamata
 export function isListenableApp(exe: string): boolean {
-  return !/^(minimaleq|minimaleqhelper|electron)\.exe$/.test(exe) && !CALL_APPS.has(exe);
+  return exe !== 'minimaleq.exe' && !CALL_APPS.has(exe);
 }
 
 export const LIMITS = {
@@ -219,7 +217,8 @@ export function sanitizeSettings(raw: unknown): Settings {
     Light: r.Light === true,
     Oled: r.Oled === true,
     Wave: typeof r.Wave === 'string' ? r.Wave : null,
-    PerApp: r.PerApp === true,
+    // "PerApp" nei file vecchi si ignora: l'EQ per app è il senso stesso di MinimalEQ e ora è
+    // sempre attivo dove il motore c'è (vedi `Engine.perAppOn`)
     ParkDevice: typeof r.ParkDevice === 'string' && r.ParkDevice.length < 300 ? r.ParkDevice : null,
     Spectrum: r.Spectrum === true, // spento di serie: lo accendi tu (MinimalEQ è pensato anche per giocare: zero lavoro inutile)
     NewEngine: r.NewEngine === true,

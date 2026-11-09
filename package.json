@@ -6,24 +6,15 @@
   "author": "MinimalEQ",
   "license": "UNLICENSED",
   "private": true,
-  "main": "dist/main/main.js",
   "scripts": {
-    "build": "node build.mjs",
-    "start": "node build.mjs && electron .",
+    "build": "node rust/scripts/prepare.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "helper:win": "powershell -NoProfile -ExecutionPolicy Bypass -File native/windows/build.ps1",
-    "dist": "node scripts/dist.mjs",
-    "dist:win": "node scripts/dist.mjs win all",
-    "dist:linux": "node scripts/dist.mjs linux all",
-    "dist:mac": "node scripts/dist.mjs mac all",
-    "start:lite": "node build.mjs --lite && electron .",
-    "dist:win:pro": "node scripts/dist.mjs win pro",
-    "dist:win:lite": "node scripts/dist.mjs win lite"
+    "dist": "node rust/scripts/dist.mjs",
+    "dist:installer": "node rust/scripts/dist.mjs --installer",
+    "dist:portable": "node rust/scripts/dist.mjs --portable"
   },
   "devDependencies": {
     "@types/node": "24.19.2",
-    "electron": "45.2.3",
-    "electron-builder": "26.18.0",
     "esbuild": "0.28.2",
     "typescript": "7.0.2"
   }

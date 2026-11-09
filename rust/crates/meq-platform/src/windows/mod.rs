@@ -1,12 +1,13 @@
-//! Windows: audio tramite Equalizer APO; app in primo piano e che suonano, spettro e analisi in
-//! Rust; catalogo, configurazione guidata e motore nuovo in Rust. Le operazioni da amministratore
-//! le fa MinimalEQ stesso, rilanciato con `--admin` (vedi `admin.rs`).
+//! Windows: l'audio lo equalizza il motore di MinimalEQ (`excl`, uscita in esclusiva); app in
+//! primo piano e che suonano, spettro, analisi, catalogo e configurazione guidata in Rust.
+//! L'unica operazione da amministratore è l'installazione di VB-CABLE, che fa MinimalEQ stesso
+//! rilanciato con `--admin` (vedi `admin.rs`).
 
 pub mod admin;
 pub mod analysis;
-pub mod apo;
 pub mod apps;
 pub mod excl;
+pub mod native;
 pub mod setup;
 pub mod spectrum;
 pub mod sysinfo;
@@ -24,8 +25,8 @@ use std::time::Duration;
 const RUN_KEY: &str = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const RUN_NAME: &str = "MinimalEQ";
 
-/// Avvio automatico con Windows: la stessa chiave del registro che usava Electron
-/// (`setLoginItemSettings`), con `--hidden` per partire nell'area di notifica.
+/// Avvio automatico con Windows: una voce nella chiave `Run` del registro dell'utente, con
+/// `--hidden` per partire nell'area di notifica.
 struct WindowsAutostart {
     exe: PathBuf,
 }
@@ -78,7 +79,7 @@ pub fn create_windows_platform(paths: WindowsPaths) -> Platform {
     let watcher = apps::AppWatcher::new();
     let monitor = excl::Monitor { router: Arc::clone(&router), apps: Arc::clone(&watcher) };
     Platform {
-        backend: Arc::new(apo::EqualizerApo::new()) as Arc<dyn AudioBackend>,
+        backend: Arc::new(native::NativeBackend) as Arc<dyn AudioBackend>,
         monitor: Arc::new(monitor) as Arc<dyn AppMonitor>,
         autostart: Arc::new(WindowsAutostart { exe: paths.exe }),
         per_app: Some(router as Arc<dyn PerAppEngine>),

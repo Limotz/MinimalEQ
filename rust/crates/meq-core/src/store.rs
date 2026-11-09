@@ -2,8 +2,8 @@
 //! raggruppato (una scrittura ogni 600 ms al massimo) e atomico (file temporaneo + rinomina:
 //! un crash a metà scrittura non lascia mai un settings.json rovinato).
 //!
-//! Differenza dalla versione Electron: qui il JSON viene preparato quando la modifica avviene,
-//! così il thread di scrittura non deve richiamare il motore (niente lock incrociati).
+//! Il JSON viene preparato quando la modifica avviene, così il thread di scrittura non deve
+//! richiamare il motore (niente lock incrociati).
 
 use crate::model::{sanitize_settings, Settings};
 use std::path::{Path, PathBuf};

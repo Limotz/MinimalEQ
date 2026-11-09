@@ -1,6 +1,6 @@
 //! Catalogo delle app installate per il selettore: nome leggibile, eseguibile, aperta/suona.
-//! La parte che non dipende dal sistema (porta di `native/windows/Catalog.cs`). Le voci arrivano
-//! da due fonti, unite per nome dell'eseguibile:
+//! La parte che non dipende dal sistema. Le voci arrivano da due fonti, unite per nome
+//! dell'eseguibile:
 //! 1) i collegamenti del menu Start (e del desktop): hanno il nome che l'utente conosce
 //!    ("Counter-Strike 2" e non "cs2.exe") e coprono anche i giochi di Steam o Epic;
 //! 2) i processi aperti adesso con una finestra: così si trovano anche i programmi portable.
@@ -51,8 +51,7 @@ pub fn interesting(exe_path: &Path, name: &str, windows_dir: &Path) -> bool {
     if SKIP_WORDS.iter().any(|w| lower.contains(w)) {
         return false;
     }
-    let exe = exe_of(exe_path);
-    if exe == "minimaleq.exe" || exe == "minimaleqhelper.exe" {
+    if exe_of(exe_path) == "minimaleq.exe" {
         return false;
     }
     let p = exe_path.to_string_lossy().to_lowercase();

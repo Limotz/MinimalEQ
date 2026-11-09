@@ -1,5 +1,5 @@
 //! Curva dell'EQ: filtri peaking RBJ, gli stessi che usano Equalizer APO e PipeWire (bq_peaking).
-//! Porta fedele di `src/shared/dsp.ts`.
+//! Gemello di `rust/ui/shared/dsp.ts`: l'interfaccia disegna la stessa curva che si sente.
 
 use crate::model::{Band, Profile};
 
@@ -55,7 +55,7 @@ pub fn effective_preamp(p: &Profile) -> f64 {
 
 /// Come `Number.prototype.toFixed` di JavaScript: la metà esatta si arrotonda allontanandosi da
 /// zero (Rust userebbe il pari più vicino). Serve perché il file di Equalizer APO scritto dalla
-/// versione Rust deve essere identico, cifra per cifra, a quello della versione Electron.
+/// nativo deve essere identico, cifra per cifra, a quello che calcola l'interfaccia.
 pub fn to_fixed(v: f64, digits: u32) -> String {
     let f = 10f64.powi(digits as i32);
     let r = (v * f).round() / f;

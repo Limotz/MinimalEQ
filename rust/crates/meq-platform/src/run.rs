@@ -1,5 +1,4 @@
 //! Avvia un programma senza shell (gli argomenti non vengono mai interpretati) e senza finestra.
-//! Porta di `src/main/platform/common.ts`.
 
 use std::ffi::OsStr;
 use std::io::Read;
@@ -30,7 +29,7 @@ pub fn command<S: AsRef<OsStr>>(file: S) -> Command {
 }
 
 /// Bloccante: va chiamata da un thread di lavoro. `code = -1` se il programma non parte
-/// o se il tempo scade (come la versione Electron).
+/// o se il tempo scade.
 pub fn run<S: AsRef<OsStr>>(file: S, args: &[&str], timeout: Duration) -> RunResult {
     let mut cmd = command(file);
     cmd.args(args)
@@ -70,7 +69,8 @@ pub fn run<S: AsRef<OsStr>>(file: S, args: &[&str], timeout: Duration) -> RunRes
 fn read_all<R: Read>(r: Option<R>) -> String {
     let Some(mut r) = r else { return String::new() };
     let mut buf = Vec::new();
-    // 8 MB come il maxBuffer della versione Electron
+    // 8 MB al massimo: nessun comando che lanciamo scrive tanto, e un output impazzito non
+    // deve far crescere la memoria senza limite
     let _ = r.by_ref().take(8 * 1024 * 1024).read_to_end(&mut buf);
     String::from_utf8_lossy(&buf).into_owned()
 }

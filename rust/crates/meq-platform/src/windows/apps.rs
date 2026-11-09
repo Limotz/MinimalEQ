@@ -180,8 +180,3 @@ fn foreground(own: u32, procs: &HashMap<u32, String>) -> Option<String> {
         apps::foreground(&class, pid, own, exe.as_deref())
     }
 }
-
-/// eseguibili aperti (minuscoli)
-pub(crate) fn process_names() -> HashSet<String> {
-    processes().into_values().collect()
-}

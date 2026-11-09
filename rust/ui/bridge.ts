@@ -1,10 +1,10 @@
-// Ponte tra l'interfaccia e il processo nativo: espone esattamente `window.meq`, lo stesso
-// contratto del preload di Electron (`src/shared/api.ts`), ma sopra i comandi di Tauri.
-// Così l'interfaccia (HTML, CSS, TypeScript) resta quella di prima, riga per riga.
+// Ponte tra l'interfaccia e il processo nativo: espone esattamente `window.meq`, il contratto
+// descritto in `shared/api.ts`, sopra i comandi di Tauri. La pagina non sa che c'è Tauri sotto:
+// chiama funzioni con un nome, e nient'altro.
 import type {
   AnalysisMsg, AppCatalog, AppState, DialogRequest, MeqApi, SetupActionId,
-} from '../../src/shared/api';
-import type { Band, ThemeName } from '../../src/shared/model';
+} from './shared/api';
+import type { Band, ThemeName } from './shared/model';
 
 type Payload = Record<string, unknown>;
 
@@ -56,7 +56,6 @@ const api: MeqApi = {
   setLook: (theme: ThemeName, wave: string) => call('set_look', { theme, wave }),
   setAutostart: on_ => call('set_autostart', { on: on_ }),
   backendAction: id => call('backend_action', { id }),
-  setPerApp: on_ => call('set_per_app', { on: on_ }),
   setParkDevice: id => call('set_park_device', { id }),
   setupAction: (id: SetupActionId) => call('setup_action', { id }),
   saveProfile: name => call('save_profile', { name }),
@@ -79,8 +78,8 @@ const api: MeqApi = {
 (window as unknown as { meq: MeqApi }).meq = Object.freeze(api);
 
 // ---------- barra del titolo disegnata dall'app ----------
-// Senza decorazioni di sistema i tre pulsanti li mette l'interfaccia, come in Electron
-// (dove li disegnava `titleBarOverlay`).
+// La finestra non ha le decorazioni di sistema: riduci, ingrandisci e chiudi li mette qui
+// l'interfaccia (lo stile sta in `window.css`, generato da `build.mjs`).
 
 function addWindowButtons(): void {
   const bar = document.querySelector('.titlebar');
@@ -108,7 +107,7 @@ function addWindowButtons(): void {
 function start(): void {
   addWindowButtons();
   // Ricaricando la pagina l'analisi in corso resterebbe senza nessuno che la guarda: la si ferma
-  // prima di andarsene (in Electron lo faceva il processo principale, su `did-start-navigation`).
+  // prima di andarsene.
   window.addEventListener('pagehide', () => void call('analysis_stop'));
   // la finestra si apre col colore del tema solo quando la pagina ha qualcosa da mostrare
   requestAnimationFrame(() => requestAnimationFrame(() => void call('ui_ready')));

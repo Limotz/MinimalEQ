@@ -1,6 +1,6 @@
-//! Esecuzione di un'azione della configurazione guidata (download, installazione, riavvio).
+//! Esecuzione di un'azione della configurazione guidata (download e installazione di VB-CABLE).
 //! Gira su un thread di lavoro: il lock del motore si prende solo per aggiornare lo stato,
-//! mai mentre un installatore è in corso. Porta di `SetupManager.run()` in `src/main/setup.ts`.
+//! mai mentre un installatore è in corso.
 
 use crate::core::Shared;
 use crate::emit;
@@ -34,57 +34,20 @@ pub fn run(shared: &Shared, app: &AppHandle, id: SetupActionId) {
         }
     };
 
-    let mut result = SetupResult::Ok;
-    match id {
-        SetupActionId::InstallApo => {
-            result = p.install_apo(&progress);
-            if result == SetupResult::Ok {
-                let mut c = shared.lock();
-                c.setup.installed_apo();
-                c.engine.evaluate(true);
-            }
-        }
+    let result = match id {
         SetupActionId::InstallCable => {
-            result = p.install_cable(&progress);
-            if result == SetupResult::Ok {
+            let r = p.install_cable(&progress);
+            if r == SetupResult::Ok {
+                // appena Windows mostra il cavo diventa l'uscita di parcheggio del motore
                 shared.lock().park_on_cable = true;
             }
+            r
         }
-        SetupActionId::InstallAll => {
-            let (need_apo, need_cable) = shared.lock().setup.needs();
-            let (apo, cable) = p.install_all(need_apo, need_cable, &progress);
-            let mut c = shared.lock();
-            if need_apo && apo == SetupResult::Ok {
-                c.setup.installed_apo();
-                c.engine.evaluate(true);
-            }
-            if need_cable && cable == SetupResult::Ok {
-                c.park_on_cable = true;
-            }
-            // l'esito si registra sui singoli passi: ognuno mostra il suo errore e il suo "Riprova"
-            if need_apo {
-                c.setup.fail(SetupActionId::InstallApo, apo);
-            }
-            if need_cable {
-                c.setup.fail(SetupActionId::InstallCable, cable);
-            }
-        }
-        SetupActionId::SelectDevice => result = p.open_device_selector(),
-        SetupActionId::Link => {
-            let backend = shared.lock().platform.backend.clone();
-            result = if backend.link() { SetupResult::Ok } else { SetupResult::Denied };
-        }
-        SetupActionId::Restart => p.restart_pc(),
-    }
+    };
 
     {
         let mut c = shared.lock();
-        // 'install-all' ha già registrato gli errori sui due passi: qui si chiude solo l'attesa
-        if id == SetupActionId::InstallAll {
-            c.setup.end(id, SetupResult::Ok);
-        } else {
-            c.setup.end(id, result);
-        }
+        c.setup.end(id, result);
         c.touch();
     }
     emit::state(app, shared);

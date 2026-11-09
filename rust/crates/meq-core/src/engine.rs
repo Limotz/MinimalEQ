@@ -1,12 +1,12 @@
 //! Motore di MinimalEQ: tiene le impostazioni, decide quale profilo è attivo (cambio automatico)
 //! e lo applica all'audio tramite il backend del sistema operativo. Nessuna dipendenza dalle
-//! finestre. Porta fedele di `src/main/engine.ts`.
+//! finestre.
 //!
 //! I timer di `setTimeout` diventano scadenze controllate da `tick()`, che l'applicazione chiama
 //! ogni ~16 ms: stesso comportamento, nessuna closure che si richiama da sola.
 
 use crate::api::{
-    BackendStatus, EngineMode, EditPatch, PerAppApp, PerAppState, SkippedApp,
+    BackendKind, BackendStatus, EngineMode, EditPatch, PerAppApp, PerAppState, SkippedApp,
 };
 use crate::apply::Applier;
 use crate::dsp::effective_preamp;
@@ -197,9 +197,11 @@ impl Engine {
         if key != self.engine_key {
             self.engine_key = key;
             self.mark_changed();
+            // il messaggio in basso racconta il motore: cambia con lui
+            self.refresh_backend();
         }
         // l'uscita di parcheggio la sceglie MinimalEQ: VB-CABLE quando c'è (l'utente non deve pensarci)
-        if self.platform.per_app.is_some() && (self.per_app_on() || self.new_engine_on()) {
+        if self.per_app_on() {
             let cable = self
                 .engine_status
                 .as_ref()
@@ -219,17 +221,16 @@ impl Engine {
         }
     }
 
-    /// Ogni profilo (tranne il predefinito) con app collegate è un canale. Il suo audio passa anche
-    /// da Equalizer APO, che applica il profilo predefinito a tutta l'uscita: il canale applica
-    /// quindi il suo EQ più l'inverso di quello di APO (un filtro peaking con guadagno opposto lo
-    /// annulla esattamente).
+    /// Ogni profilo (tranne il predefinito) con app collegate è un canale. Alla fine il motore
+    /// applica una volta sola il profilo di base a tutto il mix, quindi ogni canale porta il suo
+    /// EQ più l'inverso di quello di base (un filtro peaking con guadagno opposto lo annulla
+    /// esattamente): il risultato è `base(TUTTO − ΣXi) + Σ Pi(Xi)`, con un solo EQ finale.
     pub fn engine_config(&self) -> EngineConfig {
         let s = &self.s;
         let exclusive = self.new_engine_on();
-        // col motore nuovo l'EQ passa solo da lui (APO non c'è o è scavalcato dall'uscita esclusiva):
-        // con l'EQ per app spento resta acceso e applica il profilo di base a tutto, senza canali
+        // l'EQ passa tutto da qui: in esclusiva nessun effetto di sistema agisce sull'uscita
         let per_app = self.per_app_on();
-        if !per_app && !(exclusive && self.platform.per_app.is_some()) {
+        if !per_app {
             return EngineConfig {
                 on: false,
                 park: s.park_device.clone(),
@@ -305,17 +306,6 @@ impl Engine {
         self.push_at = Some(Instant::now() + PUSH_ENGINE);
     }
 
-    pub fn set_per_app(&mut self, on: bool) {
-        self.s.per_app = on && self.platform.per_app.is_some();
-        self.last_auto_target = None;
-        self.picked_profile = None;
-        self.picked_base = None;
-        self.evaluate(true);
-        self.push_engine();
-        self.save(true);
-        self.mark_changed();
-    }
-
     /// motore nuovo acceso: su Windows sempre (il motore di oggi non c'è più), altrove a scelta
     pub fn new_engine_on(&self) -> bool {
         self.s.new_engine || cfg!(windows)
@@ -336,10 +326,44 @@ impl Engine {
     }
 
     pub fn refresh_backend(&mut self) {
-        let st = self.platform.backend.status();
+        // dove c'è il motore nuovo l'EQ è tutto suo: niente componenti esterni da installare o
+        // collegare, quindi lo stato racconta semplicemente se sta suonando e dove
+        let st = if self.per_app_on() {
+            self.engine_backend_status()
+        } else {
+            self.platform.backend.status()
+        };
         if st != self.backend_status {
             self.backend_status = st;
             self.mark_changed();
+        }
+    }
+
+    fn engine_backend_status(&self) -> BackendStatus {
+        let st = self.per_app();
+        if let Some(why) = st.error.or(st.fallback) {
+            return BackendStatus {
+                kind: BackendKind::Error,
+                message: format!("\u{26a0}   {why}"),
+                action: None,
+            };
+        }
+        if !st.running || st.output.is_empty() {
+            return BackendStatus {
+                kind: BackendKind::Missing,
+                message: "Avvio del motore audio\u{2026}".into(),
+                action: None,
+            };
+        }
+        let extra = if st.format.is_empty() {
+            String::new()
+        } else {
+            format!("   \u{b7}   {}", st.format)
+        };
+        BackendStatus {
+            kind: BackendKind::Ready,
+            message: format!("\u{25cf}  MinimalEQ suona su «{}»{extra}", st.output),
+            action: None,
         }
     }
 
@@ -361,9 +385,10 @@ impl Engine {
         self.platform.monitor.watch(&apps);
     }
 
-    /// EQ per app davvero in uso: l'impostazione può restare accesa da una Pro anche nella Lite
+    /// EQ per app: non è un'opzione, è il senso di MinimalEQ. È attivo ovunque ci sia un motore
+    /// che lo sappia fare (per ora Windows); altrove resta spento perché non c'è come farlo.
     pub fn per_app_on(&self) -> bool {
-        self.s.per_app && self.platform.per_app.is_some()
+        self.platform.per_app.is_some()
     }
 
     pub fn selected_profile(&self) -> &Profile {
@@ -372,40 +397,31 @@ impl Engine {
             .unwrap_or(&self.s.profiles[0])
     }
 
+    /// Una riga sola, e risponde a una domanda sola: **l'EQ sta funzionando adesso?**
+    /// L'elenco delle app e il nome dell'uscita non stanno qui: le app sono già le loro icone
+    /// sotto il grafico, l'uscita (con formato e ritardo) è nel pannello delle impostazioni.
     pub fn status_text(&self) -> String {
         if self.s.bypass {
-            return "EQ spento: audio originale".to_string();
-        }
-        let active_off = find_index(&self.s, Some(&self.active))
-            .map(|i| self.s.profiles[i].off)
-            .unwrap_or(false);
-        if !self.per_app_on() && active_off {
-            return format!("Attivo ora:  {} (spento: audio originale)", self.active);
+            return "EQ spento: senti l'audio originale".to_string();
         }
         if self.per_app_on() {
             let st = self.per_app();
             if let Some(e) = st.error {
-                return format!("EQ per app: {e}");
+                return format!("EQ non attivo: {e}");
             }
-            let apps: Vec<String> = st
-                .apps
-                .iter()
-                .map(|a| format!("{} \u{2190} {}", a.channel, a.app))
-                .collect();
-            let out = if st.mode == EngineMode::Exclusive && !st.output.is_empty() {
-                format!("   \u{b7}   uscita: {}", st.output)
-            } else {
-                String::new()
-            };
-            let tail = if apps.is_empty() {
-                String::new()
-            } else {
-                format!("   \u{b7}   {}", apps.join("   \u{b7}   "))
-            };
-            return format!(
-                "EQ per app{out}   \u{b7}   altre app: {}{tail}",
-                self.active
-            );
+            if let Some(f) = st.fallback {
+                return format!("EQ non attivo: {f}");
+            }
+            if !st.running {
+                return "Avvio del motore…".to_string();
+            }
+            return "EQ attivo   \u{b7}   ogni app con un profilo suona col suo".to_string();
+        }
+        let active_off = find_index(&self.s, Some(&self.active))
+            .map(|i| self.s.profiles[i].off)
+            .unwrap_or(false);
+        if active_off {
+            return format!("Attivo ora:  {} (spento: audio originale)", self.active);
         }
         let mode = if !self.s.auto_switch {
             "manuale"
@@ -480,8 +496,9 @@ impl Engine {
     }
 
     fn compute_target(&mut self) -> String {
-        // con l'EQ per app, Equalizer APO tiene sempre il profilo predefinito (per le app senza profilo)
-        if self.s.per_app && self.platform.per_app.is_some() {
+        // con l'EQ per app il profilo di base copre tutte le app che non ne hanno uno proprio:
+        // non c'è niente da "cambiare in automatico", ogni app ha già il suo canale
+        if self.per_app_on() {
             return self.s.default_profile.clone();
         }
         if !self.s.auto_switch {
@@ -1134,7 +1151,7 @@ mod tests {
     }
 
     #[test]
-    fn i_canali_annullano_leq_di_apo() {
+    fn i_canali_annullano_leq_del_profilo_di_base() {
         let per_app = Arc::new(FakePerApp(Mutex::new(None)));
         let raw = serde_json::json!({
             "Profiles": [
@@ -1142,7 +1159,6 @@ mod tests {
                 { "Name": "Gioco", "Apps": ["cs2.exe"], "Bands": [{ "Freq": 100, "Gain": 2, "Q": 1 }] },
             ],
             "DefaultProfile": "Predefinito",
-            "PerApp": true,
         });
         let mut e = Engine::new(
             sanitize_settings(Some(&raw)),
@@ -1154,18 +1170,32 @@ mod tests {
         assert!(cfg.on);
         assert_eq!(cfg.channels.len(), 1);
         let f = &cfg.channels[0].filters;
-        // il filtro del canale, poi l'inverso di quello di APO
+        // il filtro del canale, poi l'inverso del profilo di base
         assert_eq!(f[0], [100.0, 2.0, 1.0]);
         assert_eq!(f[1], [1000.0, -3.0, 1.0]);
     }
 
+    /// l'EQ per app non si accende: c'è un motore, quindi c'è
     #[test]
-    fn con_leq_per_app_apo_tiene_il_predefinito() {
+    fn leq_per_app_e_attivo_senza_impostazioni() {
+        let per_app = Arc::new(FakePerApp(Mutex::new(None)));
+        let raw = serde_json::json!({
+            "Profiles": [{ "Name": "Predefinito" }],
+            "DefaultProfile": "Predefinito",
+        });
+        let e = Engine::new(sanitize_settings(Some(&raw)), platform(Some(per_app)), None);
+        assert!(e.per_app_on());
+        // senza motore (Linux, Mac) resta spento: non c'è come farlo
+        let e2 = Engine::new(sanitize_settings(Some(&raw)), platform(None), None);
+        assert!(!e2.per_app_on());
+    }
+
+    #[test]
+    fn con_leq_per_app_il_profilo_di_base_copre_tutto() {
         let per_app = Arc::new(FakePerApp(Mutex::new(None)));
         let raw = serde_json::json!({
             "Profiles": [{ "Name": "Predefinito" }, { "Name": "Gioco", "Apps": ["cs2.exe"] }],
             "DefaultProfile": "Predefinito",
-            "PerApp": true,
             "AutoSwitch": true,
         });
         let mut e = Engine::new(sanitize_settings(Some(&raw)), platform(Some(per_app)), None);
@@ -1182,7 +1212,7 @@ mod tests {
         let mut e = engine_with(serde_json::json!({ "Profiles": [{ "Name": "Predefinito" }] }));
         e.start();
         e.set_bypass(true);
-        assert_eq!(e.status_text(), "EQ spento: audio originale");
+        assert_eq!(e.status_text(), "EQ spento: senti l'audio originale");
     }
 
     #[test]
@@ -1209,3 +1239,4 @@ mod tests {
         assert_eq!(e.s.profiles[2].apps, vec!["altro.exe"]);
     }
 }
+

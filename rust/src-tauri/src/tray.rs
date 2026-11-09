@@ -1,9 +1,8 @@
-//! Icona nell'area di notifica, con il menu dei profili. Porta di `createTray()`/`updateTray()`
-//! in `src/main/main.ts`: stesse voci, stesso ordine, stessa icona nel colore delle onde.
+//! Icona nell'area di notifica, con il menu dei profili: l'icona segue il colore delle onde
+//! scelto nel tema.
 
 use crate::core::Shared;
 use crate::{emit, resources, show_main};
-use meq_core::edition::EDITION_NAME;
 use meq_core::model::wave_of;
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -66,7 +65,7 @@ pub fn update(app: &AppHandle, shared: &Shared) {
         let c = shared.lock();
         let e = &c.engine;
         let tip = format!(
-            "MinimalEQ {EDITION_NAME} \u{2014} {}",
+            "MinimalEQ \u{2014} {}",
             if e.s.bypass { "EQ spento".to_string() } else { e.active.clone() }
         );
         let items: Vec<(String, bool)> = e

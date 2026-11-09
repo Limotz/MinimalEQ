@@ -1,5 +1,5 @@
-//! MinimalEQ nativo: processo unico in Rust. Fa il lavoro del processo principale di Electron
-//! (`src/main/main.ts`) e l'interfaccia è la stessa pagina di prima, servita da Tauri.
+//! MinimalEQ: un processo unico, nativo. Avvia il motore, tiene lo stato, serve l'interfaccia
+//! (`rust/ui`) in una WebView2 via Tauri e gestisce finestra, icona e uscita.
 
 mod commands;
 mod core;
@@ -10,7 +10,6 @@ mod tray;
 
 use crate::core::{Core, Shared};
 use meq_core::api::{BackendKind, BackendStatus};
-use meq_core::edition::EDITION_NAME;
 use meq_core::model::{theme_of, wave_of};
 use meq_core::Store;
 use tauri_plugin_notification::NotificationExt;
@@ -22,13 +21,13 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, WindowEvent};
 use tauri_plugin_opener::OpenerExt;
 
-/// il ciclo dell'interfaccia: gli stessi 16 ms con cui Electron raggruppava gli aggiornamenti
+/// il ciclo dell'interfaccia: 16 ms, cioè un fotogramma, per raggruppare gli aggiornamenti
 const TICK: Duration = Duration::from_millis(16);
 
 static QUITTING: AtomicBool = AtomicBool::new(false);
 static BALLOON_SHOWN: AtomicBool = AtomicBool::new(false);
 
-/// Impostazioni nella stessa cartella della versione 1.x e della 2.0 Electron, così i profili
+/// Impostazioni nella stessa cartella della versione 1.x e della 2.0, così i profili
 /// esistenti si aprono senza conversioni: `%APPDATA%\MinimalEQ` su Windows.
 fn user_data_dir() -> PathBuf {
     #[cfg(windows)]
@@ -78,8 +77,7 @@ fn repo_root() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// Icona della finestra nel colore delle onde scelto (barra delle applicazioni e Alt+Tab):
-/// è quello che in Electron faceva `win.setIcon(windowImage())`.
+/// Icona della finestra nel colore delle onde scelto (barra delle applicazioni e Alt+Tab).
 fn window_image(app: &AppHandle, wave: &str) -> Option<tauri::image::Image<'static>> {
     let file = resources(app)
         .join("icons")
@@ -99,7 +97,6 @@ fn hex_color(hex: &str) -> Option<tauri::window::Color> {
 
 /// Tema e colore delle onde applicati alla finestra vera e propria: icona, sfondo sotto la
 /// pagina (si vede solo mentre ridimensioni) e icona nell'area di notifica.
-/// Porta di `applyWindowTheme()` in `src/main/main.ts`.
 pub fn apply_look(app: &AppHandle, shared: &Shared) {
     let (theme, wave) = {
         let c = shared.lock();
@@ -132,9 +129,17 @@ pub fn open_link_safe(app: &AppHandle, url: &str) {
     }
 }
 
-/// Lo stato del backend si legge fuori dal lock: su Windows interroga il registro e può
-/// prendersi qualche decina di millisecondi.
+/// Lo stato del backend si legge fuori dal lock: dove l'audio passa da un componente di sistema
+/// (PipeWire su Linux) interrogarlo può prendersi qualche decina di millisecondi. Dove invece
+/// l'EQ lo applica il motore di MinimalEQ lo stato è già in memoria e si legge subito.
 fn refresh_backend_async(app: &AppHandle, shared: &Shared) {
+    {
+        let mut c = shared.lock();
+        if c.engine.per_app_on() {
+            c.engine.refresh_backend();
+            return;
+        }
+    }
     let shared = shared.clone();
     let app = app.clone();
     std::thread::Builder::new()
@@ -167,8 +172,8 @@ pub fn quit(app: &AppHandle) {
                 let shared = (*shared).clone();
                 let store = shared.lock().store.clone();
                 store.flush(Duration::from_millis(1500));
-                // il motore nuovo rimette l'uscita predefinita di prima, poi Equalizer APO torna
-                // senza filtri: va atteso, ma non oltre i 3 secondi come in Electron
+                // il motore rimette l'uscita predefinita di prima e lascia l'audio senza filtri:
+                // va atteso, ma non oltre i 3 secondi: chiudere non deve mai sembrare un blocco
                 shared.lock().engine.dispose();
                 let _ = done;
             }
@@ -216,7 +221,7 @@ pub fn run() {
             // ---------- la finestra ----------
             // si apre quando la pagina è pronta (comando `ui_ready`): niente lampo bianco
             if let Some(w) = handle.get_webview_window("main") {
-                let _ = w.set_title(&format!("MinimalEQ {EDITION_NAME}"));
+                let _ = w.set_title("MinimalEQ");
             }
 
             // ---------- quello che arriva dal sistema ----------
@@ -268,7 +273,7 @@ pub fn run() {
                         c.store.clone().flush(Duration::from_millis(800));
                     }
                     if !BALLOON_SHOWN.swap(true, Ordering::SeqCst) {
-                        // lo stesso avviso di Electron, una volta sola per sessione
+                        // l'avviso "sono qui nell'area di notifica", una volta sola per sessione
                         let _ = app
                             .notification()
                             .builder()
@@ -340,7 +345,6 @@ pub fn run() {
             commands::set_look,
             commands::set_autostart,
             commands::backend_action,
-            commands::set_per_app,
             commands::set_park_device,
             commands::setup_action,
             commands::save_profile,
@@ -420,14 +424,12 @@ fn wire_platform(app: &AppHandle, shared: &Shared) {
             setup.on_sys(Box::new(move |sys| {
                 let park = {
                     let mut c = shared.lock();
-                    let real = c.real_output();
-                    c.setup.set_real_output(real);
+                    let (real, fallback) = c.engine_where();
+                    c.setup.set_engine(real, fallback);
                     let effects = c.setup.on_sys(sys);
+                    // qualcosa è cambiato sotto: si rilegge anche il messaggio in basso
                     if effects.changed {
                         c.touch();
-                    }
-                    // Equalizer APO installato/collegato da fuori: si rilegge il messaggio in basso
-                    if effects.changed {
                         c.recheck_backend_at = Some(Instant::now() + Duration::from_millis(500));
                     }
                     // VB-CABLE appena installato: diventa l'uscita di parcheggio
@@ -459,7 +461,7 @@ fn wire_platform(app: &AppHandle, shared: &Shared) {
 }
 
 /// Un solo filo che fa scattare i tempi del motore e manda lo stato all'interfaccia al massimo
-/// una volta ogni 16 ms: è quello che in Electron facevano `setTimeout` e `pushTimer`.
+/// una volta ogni 16 ms: fa scattare le scadenze del motore (applicazione e invio al motore).
 fn start_ticker(app: &AppHandle, shared: &Shared) {
     let app = app.clone();
     let shared = shared.clone();
@@ -504,3 +506,4 @@ fn start_ticker(app: &AppHandle, shared: &Shared) {
         })
         .ok();
 }
+

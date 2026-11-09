@@ -1,12 +1,18 @@
-# Motore "EQ per app" senza audio doppio (progetto)
+# Motore "EQ per app" senza audio doppio
 
-Stato (8/11/2026): prototipo validato; **fase 2 fatta**: motore in `native/windows/ExclEngine.cs`,
-attivabile nella Pro da Impostazioni → EQ PER APP → «Motore nuovo (prova)» (impostazione `NewEngine`).
+**Stato: fatto e in produzione.** È l'unico motore dell'EQ, sempre attivo, e vive in
+`rust/crates/meq-platform/src/windows/excl/`. Non c'è un interruttore e non c'è un ripiego: se
+l'esclusiva non si apre sull'uscita scelta, MinimalEQ non equalizza e lo dice, col motivo e come
+rimediare.
 
-### Fase 2: cosa c'è
+> Nota storica: questo documento nasce come progetto, quando il motore era un prototipo in C#
+> (`native/windows/ExclEngine.cs`) attivabile da un'opzione "Motore nuovo (prova)". Il C# e
+> l'opzione non ci sono più; la matematica e le misure qui sotto valgono ancora.
 
-- `EngineRouter` sceglie tra il motore nuovo e quello di oggi; se il nuovo non può funzionare
-  (esclusiva disattivata o non supportata, uscita occupata) torna a quello di oggi e l'interfaccia dice perché.
+### Cosa c'è
+
+- Se l'esclusiva non può funzionare (disattivata o non supportata, uscita occupata) il motore si
+  arresta e l'interfaccia dice perché.
 - Uscita universale: l'uscita vera è quella predefinita di Windows al momento dell'accensione. Se ne
   scegli un'altra dal menu del volume, il motore ci passa e rimette CABLE come predefinita. Uscita
   staccata = si passa alla prima disponibile.
@@ -17,8 +23,7 @@ attivabile nella Pro da Impostazioni → EQ PER APP → «Motore nuovo (prova)»
   alla chiusura (anche brusca di MinimalEQ: l'helper vede la pipe chiusa), al riavvio dell'helper e all'accesso.
 - App fissate sull'uscita vera: avviso nella finestra dopo 3 secondi di fila.
 - Spettro: il motore passa il suono finale allo spettro (CABLE non ha l'EQ).
-- Equalizer APO: il profilo di base lo applica il motore; la configurazione guidata controlla APO
-  sull'uscita vera, non su CABLE.
+- Il profilo di base lo applica il motore stesso, una volta sola sul mix finale.
 
 Prove (Spotify + profilo, DAC-X6): esclusiva 24 bit / 48 kHz, 0 buchi, cancellazione esatta
 (>100 dB) con solo Spotify, spettatore = una copia, cambio uscita DAC → LG → DAC con un solo scatto
@@ -81,7 +86,7 @@ Il motore di oggi:
 3. applica l'EQ e fa suonare la copia sull'uscita vera, in modalità **condivisa**.
 
 Così esistono due flussi con lo stesso contenuto: **A** (Spotify originale, su VB-CABLE) e
-**B** (la copia di MinimalEQHelper). Quando Discord condivide lo schermo cattura "tutti i
+**B** (la copia equalizzata di MinimalEQ). Quando Discord condivide lo schermo cattura "tutti i
 processi tranne Discord", per processo e senza guardare l'uscita usata, quindi prende sia A sia B.
 
 ## Cosa abbiamo misurato
@@ -146,26 +151,27 @@ Altre cose emerse:
   che salta di 10 ms a ogni pacchetto): circa 1 aggiustamento di un campione al secondo.
 - La `devicePosition` della cattura per processo non è un contatore utile (resta a 0).
 
-## Come funziona il motore nuovo
+## Come funziona il motore
 
 ```
  Windows: uscita predefinita = CABLE Input ("MinimalEQ")
    tutte le app, suoni di sistema, Discord...  ──►  CABLE Input  (nessuno la ascolta)
 
- MinimalEQHelper
+ MinimalEQ
    TUTTO  = cattura "tutti i processi tranne me"
-   X1..Xn = cattura per processo di ogni app con un profilo (come oggi)
+   X1..Xn = cattura per processo di ogni app con un profilo
 
    mix = D( TUTTO − ΣXi )  +  Σ Pi(Xi)          D = profilo Predefinito, Pi = profilo dell'app
-       = D( TUTTO + Σ (Pi·D⁻¹ − 1)(Xi) )         (forma usata: un solo EQ finale, come oggi con APO)
+       = D( TUTTO + Σ (Pi·D⁻¹ − 1)(Xi) )         (forma usata: un solo EQ finale)
 
    × volume (copiato dal volume di Windows su CABLE Input)
    ──►  DAC in modalità ESCLUSIVA  (invisibile alle catture per processo)
 ```
 
-- **Equalizer APO non serve più** con l'EQ per app attivo. In esclusiva gli APO non vengono
-  applicati, quindi il profilo Predefinito lo applica il motore stesso. APO resta per la Lite e per
-  quando l'EQ per app è spento.
+- **Equalizer APO non serve più, e non è più usato.** In esclusiva gli APO non vengono applicati,
+  quindi il profilo Predefinito lo applica il motore stesso. Dato che l'EQ per app è sempre attivo
+  (non è più un'opzione), APO è stato rimosso del tutto: l'unico componente esterno è VB-CABLE.
+  Se l'esclusiva non si apre su un'uscita, MinimalEQ non equalizza e lo dice — non c'è ripiego.
 - **Correzione per app:** il filtro `Pi·D⁻¹` c'è già oggi (inverso esatto dei peaking). Il nuovo
   `−1` è la sottrazione dell'originale che sta dentro TUTTO.
 - **Allineamento:** si usa la posizione del dispositivo restituita da `GetBuffer` (stessa base per
@@ -193,7 +199,7 @@ Altre cose emerse:
 | Latenza | obiettivo ≤ 30 ms come oggi: pacchetti da 10 ms, esclusiva con periodo 3–5 ms |
 | Giochi in esclusiva sull'uscita predefinita | rari: il loro audio non passa da TUTTO. Da segnalare se capita |
 | Sospensione/ripresa, DAC staccato, cambio frequenza | si riapre l'esclusiva, come oggi si riapre l'uscita condivisa |
-| Lite | nessun cambiamento (niente EQ per app) |
+| Uscite senza esclusiva | MinimalEQ non equalizza e lo dice, col motivo e come rimediare |
 
 ## Passi
 

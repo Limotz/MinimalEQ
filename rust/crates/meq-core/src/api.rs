@@ -1,5 +1,5 @@
-//! Contratto tra il processo nativo e l'interfaccia. Gli stessi nomi di campo di
-//! `src/shared/api.ts`: l'interfaccia (HTML/CSS/TS) non cambia di una riga.
+//! Contratto tra il processo nativo e l'interfaccia: gli stessi nomi di campo di
+//! `rust/ui/shared/api.ts`, che l'interfaccia legge dall'altra parte del ponte.
 
 use crate::model::Settings;
 use serde::{Deserialize, Serialize};
@@ -58,16 +58,11 @@ pub enum AnalysisMsg {
 
 // ---------- configurazione guidata ----------
 
-/// 'install-all' = prima configurazione automatica: Equalizer APO + VB-CABLE con un solo permesso
+/// L'unica cosa da installare è VB-CABLE: tutto il resto lo fa MinimalEQ da sé.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SetupActionId {
-    InstallApo,
-    Link,
-    SelectDevice,
-    Restart,
     InstallCable,
-    InstallAll,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -83,10 +78,9 @@ pub enum SetupStepState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SetupStepId {
-    Apo,
-    Device,
-    Restart,
     Cable,
+    /// l'EQ sta davvero suonando sull'uscita che usi
+    Device,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -280,7 +274,6 @@ pub struct AppState {
     pub spectrum: bool,
     /// app che stanno suonando adesso
     pub playing: Vec<String>,
-    pub edition: &'static str,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

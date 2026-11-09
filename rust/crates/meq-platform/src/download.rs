@@ -1,7 +1,7 @@
-//! Download dei componenti esterni (Equalizer APO, VB-CABLE).
+//! Download dell'unico componente esterno che serve: VB-CABLE.
 //! Solo https, reindirizzamenti limitati, dimensione massima, timeout di inattività.
-//! La verifica del file (impronta o firma digitale) la fa poi l'helper, da amministratore,
-//! sulla sua copia protetta. Porta di `src/main/download.ts`.
+//! La verifica del file (firma digitale) la fa poi MinimalEQ rilanciato da amministratore,
+//! sulla sua copia protetta (vedi `windows/admin.rs`).
 
 use std::io::{Read, Write};
 use std::path::Path;

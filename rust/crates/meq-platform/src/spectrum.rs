@@ -1,5 +1,4 @@
 //! Spettro dal vivo: 96 bande logaritmiche da 20 Hz a 20 kHz, livelli 0-255 (= -96..0 dB).
-//! Porta di `SpectrumCapture` in `native/windows/Spectrum.cs` (stessa FFT, stesse bande).
 
 pub const BANDS: usize = 96;
 /// campioni per FFT: ~11,7 Hz di risoluzione a 48 kHz

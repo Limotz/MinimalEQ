@@ -1,18 +1,20 @@
-//! Configurazione guidata: trasforma quello che l'helper vede sul PC (Equalizer APO, uscite,
-//! VB-CABLE) in una lista di passi chiari. L'utente non deve cercare nulla sul web né
-//! configurare a mano. Porta fedele di `src/main/setup.ts`.
+//! Configurazione guidata: trasforma quello che MinimalEQ vede sul PC (uscite audio, VB-CABLE)
+//! in una lista di passi chiari. L'utente non deve cercare nulla sul web né configurare a mano.
 //!
-//! Qui c'è solo lo stato: l'esecuzione delle azioni (download, installazione, riavvio) la guida
+//! Da quando l'EQ lo applica il motore di MinimalEQ (uscita in modalità esclusiva, vedi
+//! `docs/motore-esclusivo.md`) **non c'è nessun componente di sistema da installare o collegare**:
+//! l'unica cosa che serve è il cavo virtuale VB-CABLE, da cui passa tutto l'audio del PC prima di
+//! arrivare al motore. Due passi in tutto, e il secondo è solo una conferma.
+//!
+//! Qui c'è solo lo stato: l'esecuzione delle azioni (download, installazione) la guida
 //! l'applicazione su un thread di lavoro, perché non deve mai tenere il lock del motore.
 
 use crate::api::{
     SetupAction, SetupActionId, SetupState, SetupStep, SetupStepId, SetupStepState,
 };
-use crate::edition::IS_PRO;
-use crate::platform::{SetupResult, SysInfo, SysOutput};
+use crate::platform::{SetupResult, SysInfo};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 pub fn fail_text(r: SetupResult) -> &'static str {
     match r {
@@ -49,20 +51,16 @@ pub struct SetupManager {
     sys: Option<SysInfo>,
     busy: Option<(SetupActionId, Option<u8>)>,
     errors: HashMap<SetupActionId, String>,
-    /// ms dall'epoca: momento dell'ultima configurazione che richiede un riavvio
-    restart_after: u64,
     open_seq: u64,
-    last_default: Option<String>,
-    /// uscite viste da quando è aperta: id -> EQ attivo
-    apo_seen: HashMap<String, bool>,
     key: String,
-    /// il programma di supporto non risponde
+    /// il controllo del sistema non risponde
     failure: Option<String>,
     /// prima configurazione automatica
     auto: AutoState,
-    /// Motore nuovo (EQ per app in esclusiva): l'uscita predefinita di Windows è VB-CABLE e quella
-    /// che senti è un'altra. `None` = motore nuovo spento, `Some("")` = non si sa ancora.
+    /// uscita su cui il motore sta suonando davvero; `None` = non sta suonando
     real_output: Option<String>,
+    /// il motore non può funzionare sull'uscita scelta, e perché
+    fallback: Option<String>,
 }
 
 impl SetupManager {
@@ -73,14 +71,12 @@ impl SetupManager {
             sys: None,
             busy: None,
             errors: HashMap::new(),
-            restart_after: 0,
             open_seq: 0,
-            last_default: None,
-            apo_seen: HashMap::new(),
             key: String::new(),
             failure: None,
             auto: AutoState::Idle,
             real_output: None,
+            fallback: None,
         };
         m.load();
         m
@@ -89,58 +85,23 @@ impl SetupManager {
     fn load(&mut self) {
         let Ok(txt) = std::fs::read_to_string(&self.file) else { return };
         let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) else { return };
-        if let Some(n) = v.get("restartAfter").and_then(|x| x.as_f64()) {
-            self.restart_after = n.max(0.0) as u64;
-        }
         if v.get("autoDone") == Some(&serde_json::Value::Bool(true)) {
             self.auto = AutoState::Done;
         }
     }
 
     fn save(&self) {
-        let v = serde_json::json!({
-            "restartAfter": self.restart_after,
-            "autoDone": self.auto == AutoState::Done,
-        });
+        let v = serde_json::json!({ "autoDone": self.auto == AutoState::Done });
         if let Some(dir) = self.file.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
         let _ = std::fs::write(&self.file, v.to_string());
     }
 
-    pub fn set_real_output(&mut self, v: Option<String>) {
-        self.real_output = v;
-    }
-
-    fn now_ms() -> u64 {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0)
-    }
-
-    fn boot_time_ms() -> u64 {
-        Self::now_ms().saturating_sub(uptime_ms())
-    }
-
-    fn restart_needed(&self) -> bool {
-        self.restart_after > Self::boot_time_ms()
-    }
-
-    fn mark_restart(&mut self) {
-        self.restart_after = Self::now_ms();
-        self.save();
-    }
-
-    /// uscita che stai usando davvero; `skip` = motore nuovo appena partito, non si sa ancora quale
-    fn used_output<'a>(&self, s: &'a SysInfo) -> (Option<&'a SysOutput>, bool) {
-        let def = s.outputs.iter().find(|o| o.default);
-        let Some(real) = self.real_output.as_deref() else { return (def, false) };
-        if !def.map(|d| d.cable).unwrap_or(false) {
-            return (def, false);
-        }
-        let out = s.outputs.iter().find(|o| o.name == real);
-        (out, out.is_none())
+    /// Stato del motore, da `Core::real_output()`: dove sta suonando e, se non ce la fa, perché.
+    pub fn set_engine(&mut self, real_output: Option<String>, fallback: Option<String>) {
+        self.real_output = real_output;
+        self.fallback = fallback;
     }
 
     pub fn has_cable(&self) -> bool {
@@ -150,14 +111,14 @@ impl SetupManager {
     /// l'uscita stereo di VB-CABLE ("CABLE Input"), da usare come parcheggio per l'EQ per app
     pub fn cable_id(&self) -> Option<String> {
         let s = self.sys.as_ref()?;
-        let outs: Vec<&SysOutput> = s.outputs.iter().filter(|o| o.cable).collect();
+        let outs: Vec<&crate::platform::SysOutput> = s.outputs.iter().filter(|o| o.cable).collect();
         outs.iter()
             .find(|o| o.name.to_lowercase().starts_with("cable input"))
             .or(outs.first())
             .map(|o| o.id.clone())
     }
 
-    /// l'interfaccia chiede di mostrare la configurazione (es. EQ per app senza VB-CABLE)
+    /// l'interfaccia chiede di mostrare la configurazione (es. manca VB-CABLE)
     pub fn request_open(&mut self) {
         self.open_seq += 1;
     }
@@ -174,41 +135,13 @@ impl SetupManager {
     pub fn on_sys(&mut self, s: SysInfo) -> SysEffects {
         let first = self.sys.is_none();
         let had_cable = self.has_cable();
-        // l'helper risponde: l'eventuale errore precedente non vale più
+        // il controllo risponde: l'eventuale errore precedente non vale più
         self.failure = None;
-        // Equalizer APO appena attivato su un'uscita (dalla sua finestra): Windows lo carica dopo il
-        // riavvio. Solo un'uscita già vista SENZA EQ che ora lo ha: un DAC ricollegato o cuffie
-        // riconnesse ricompaiono con l'EQ già attivo, e non serve riavviare.
-        if !first
-            && s.outputs
-                .iter()
-                .any(|o| o.apo && self.apo_seen.get(&o.id) == Some(&false))
-        {
-            self.mark_restart();
-        }
-        for o in &s.outputs {
-            self.apo_seen.insert(o.id.clone(), o.apo);
-        }
         self.sys = Some(s);
 
-        // si apre la configurazione: al primo controllo se manca qualcosa, e quando passi a un'uscita senza EQ
-        let sys = self.sys.clone().unwrap();
-        let (def, skip) = self.used_output(&sys);
-        let def_id = def.map(|d| d.id.clone());
-        let def_has_apo = def.map(|d| d.apo).unwrap_or(false);
+        // si apre la configurazione al primo controllo, se manca qualcosa
         if first && !self.state().ready {
             self.open_seq += 1;
-        } else if !first
-            && !skip
-            && def_id.is_some()
-            && def_id != self.last_default
-            && sys.apo.installed
-            && !def_has_apo
-        {
-            self.open_seq += 1;
-        }
-        if !skip {
-            self.last_default = def_id;
         }
 
         let k = serde_json::to_string(&self.state()).unwrap_or_default();
@@ -229,9 +162,7 @@ impl SetupManager {
             return None;
         }
         let s = self.sys.as_ref()?;
-        let need_install = !s.apo.installed || (IS_PRO && !s.cable); // VB-CABLE serve solo alla Pro
-        let need_link = s.apo.installed && !s.apo.linked;
-        if !need_install && !need_link {
+        if s.cable {
             self.auto = AutoState::Done;
             self.save();
             return None;
@@ -239,24 +170,12 @@ impl SetupManager {
         self.auto = AutoState::Running;
         // la finestra si apre: l'utente vede cosa sta succedendo mentre succede
         self.request_open();
-        Some(if need_install {
-            SetupActionId::InstallAll
-        } else {
-            SetupActionId::Link
-        })
+        Some(SetupActionId::InstallCable)
     }
 
     pub fn auto_finished(&mut self) {
         self.auto = AutoState::Done;
         self.save();
-    }
-
-    pub fn needs(&self) -> (bool, bool) {
-        let s = self.sys.as_ref();
-        (
-            !s.map(|x| x.apo.installed).unwrap_or(false),
-            IS_PRO && !s.map(|x| x.cable).unwrap_or(false),
-        )
     }
 
     // ---------- esecuzione di un'azione ----------
@@ -267,10 +186,6 @@ impl SetupManager {
             return false;
         }
         self.errors.remove(&id);
-        if id == SetupActionId::InstallAll {
-            self.errors.remove(&SetupActionId::InstallApo);
-            self.errors.remove(&SetupActionId::InstallCable);
-        }
         self.busy = Some((id, None));
         true
     }
@@ -294,11 +209,6 @@ impl SetupManager {
         }
     }
 
-    /// Equalizer APO installato: Windows lo attiva sulla nuova uscita dopo il riavvio.
-    pub fn installed_apo(&mut self) {
-        self.mark_restart();
-    }
-
     pub fn state(&self) -> SetupState {
         let supported = self.supported;
         if !supported {
@@ -312,7 +222,7 @@ impl SetupManager {
                 ready: false,
                 open_seq: self.open_seq,
                 steps: vec![SetupStep {
-                    id: SetupStepId::Apo,
+                    id: SetupStepId::Cable,
                     state: if self.failure.is_some() {
                         SetupStepState::Error
                     } else {
@@ -331,224 +241,97 @@ impl SetupManager {
         };
 
         let mut steps: Vec<SetupStep> = Vec::new();
-        let busy = self.busy;
-        let err = |id: SetupActionId| self.errors.get(&id).cloned();
-        let step = |steps: &mut Vec<SetupStep>,
-                    id: SetupStepId,
-                    state: SetupStepState,
-                    title: String,
-                    detail: String,
-                    progress: Option<u8>,
-                    optional: bool,
-                    action: Option<SetupAction>| {
-            steps.push(SetupStep { id, state, title, detail, progress, optional, action });
-        };
+        let err = self.errors.get(&SetupActionId::InstallCable).cloned();
 
-        // 0) configurazione automatica in corso: un passo solo, niente pulsanti da premere
-        if let Some((SetupActionId::InstallAll, pct)) = busy {
-            let detail = match pct {
-                Some(p) => format!(
-                    "Scarico Equalizer APO{}… {p}%",
-                    if IS_PRO { " e VB-CABLE" } else { "" }
-                ),
-                None => "Installazione in corso. Se Windows chiede il permesso premi Sì; alla fine \
-                         Equalizer APO apre la scelta delle uscite: spunta quella che usi e premi OK."
-                    .into(),
-            };
-            step(
-                &mut steps,
-                SetupStepId::Apo,
-                SetupStepState::Busy,
-                "Configurazione automatica".into(),
-                detail,
-                pct,
-                false,
-                None,
-            );
-            return SetupState { supported, checked: true, ready: false, steps, open_seq: self.open_seq };
-        }
-
-        // 1) Equalizer APO
-        if let Some((SetupActionId::InstallApo, pct)) = busy {
-            let detail = match pct {
-                Some(p) => format!("Download in corso… {p}%"),
-                None if s.apo.selector => {
-                    "Installato. Ora scegli l'uscita nella finestra di Equalizer APO (passo qui sotto).".into()
-                }
-                None => "Installazione in corso… se Windows chiede il permesso, premi Sì.".into(),
-            };
-            step(&mut steps, SetupStepId::Apo, SetupStepState::Busy, "Equalizer APO".into(), detail, pct, false, None);
-        } else if !s.apo.installed {
-            let e = err(SetupActionId::InstallApo);
-            step(
-                &mut steps,
-                SetupStepId::Apo,
-                if e.is_some() { SetupStepState::Error } else { SetupStepState::Todo },
-                "Equalizer APO".into(),
-                e.clone().unwrap_or_else(|| {
-                    "Il motore gratuito e open source che applica l'EQ a tutto l'audio di Windows. \
-                     Lo scarico e lo installo io."
-                        .into()
-                }),
-                None,
-                false,
-                Some(SetupAction {
-                    id: SetupActionId::InstallApo,
-                    label: if e.is_some() { "Riprova".into() } else { "Installa".into() },
-                }),
-            );
-        } else if !s.apo.linked {
-            let e = err(SetupActionId::Link);
-            step(
-                &mut steps,
-                SetupStepId::Apo,
-                if e.is_some() { SetupStepState::Error } else { SetupStepState::Todo },
-                "Equalizer APO".into(),
-                e.unwrap_or_else(|| {
-                    format!(
-                        "Installato (versione {}), manca solo il collegamento a MinimalEQ.",
-                        short(&s.apo.version)
-                    )
-                }),
-                None,
-                false,
-                Some(SetupAction { id: SetupActionId::Link, label: "Collega".into() }),
-            );
-        } else {
-            step(
-                &mut steps,
-                SetupStepId::Apo,
-                SetupStepState::Done,
-                "Equalizer APO".into(),
-                format!("Installato e collegato · versione {}", short(&s.apo.version)),
-                None,
-                false,
-                None,
-            );
-        }
-
-        // 2) Equalizer APO attivo sull'uscita che usi (con il motore nuovo: quella dove suona MinimalEQ)
-        let (def, skip) = self.used_output(s);
-        if skip {
-            // motore nuovo appena partito: l'uscita vera arriva tra un attimo
-        } else if def.is_none() {
-            step(
-                &mut steps,
-                SetupStepId::Device,
-                SetupStepState::Error,
-                "Uscita audio".into(),
-                "Nessuna uscita audio attiva: collega cuffie, casse o DAC.".into(),
-                None,
-                false,
-                None,
-            );
-        } else {
-            let d = def.unwrap();
-            let title = format!("EQ su «{}»", d.name);
-            if !s.apo.installed {
-                step(
-                    &mut steps,
-                    SetupStepId::Device,
-                    SetupStepState::Waiting,
-                    title,
-                    "Dopo l'installazione scegli su quale uscita usare l'EQ.".into(),
-                    None,
-                    false,
-                    None,
-                );
-            } else if d.apo {
-                step(
-                    &mut steps,
-                    SetupStepId::Device,
-                    SetupStepState::Done,
-                    title,
-                    "Equalizer APO è attivo sull'uscita che stai usando.".into(),
-                    None,
-                    false,
-                    None,
-                );
-            } else if s.apo.selector {
-                step(
-                    &mut steps,
-                    SetupStepId::Device,
-                    SetupStepState::Busy,
-                    title,
-                    format!("Nella finestra di Equalizer APO spunta «{}», poi premi OK.", d.name),
-                    None,
-                    false,
-                    None,
-                );
-            } else {
-                let e = err(SetupActionId::SelectDevice);
-                step(
-                    &mut steps,
-                    SetupStepId::Device,
-                    if e.is_some() { SetupStepState::Error } else { SetupStepState::Todo },
-                    title,
-                    e.unwrap_or_else(|| {
-                        "Equalizer APO non è ancora attivo su questa uscita: si apre la sua \
-                         finestra, spunti l'uscita e premi OK."
-                            .into()
-                    }),
-                    None,
-                    false,
-                    Some(SetupAction { id: SetupActionId::SelectDevice, label: "Attiva".into() }),
-                );
-            }
-        }
-
-        // 3) riavvio, solo se serve
-        if self.restart_needed() {
-            step(
-                &mut steps,
-                SetupStepId::Restart,
-                SetupStepState::Todo,
-                "Riavvia il PC".into(),
-                "Windows attiva Equalizer APO sulla nuova uscita dopo il riavvio.".into(),
-                None,
-                false,
-                Some(SetupAction { id: SetupActionId::Restart, label: "Riavvia ora".into() }),
-            );
-        }
-
-        // 4) VB-CABLE (facoltativo: solo per l'EQ per app, quindi solo nella Pro)
-        if !IS_PRO {
-            // la Lite non lo usa
-        } else if let Some((SetupActionId::InstallCable, pct)) = busy {
+        // 1) VB-CABLE: tutto l'audio del PC passa da qui prima di arrivare al motore
+        if let Some((SetupActionId::InstallCable, pct)) = self.busy {
             let detail = match pct {
                 Some(p) => format!("Download in corso… {p}%"),
                 None => "Installazione in corso… premi Sì / Installa se Windows lo chiede.".into(),
             };
-            step(&mut steps, SetupStepId::Cable, SetupStepState::Busy, "VB-CABLE".into(), detail, pct, true, None);
+            steps.push(SetupStep {
+                id: SetupStepId::Cable,
+                state: SetupStepState::Busy,
+                title: "VB-CABLE".into(),
+                detail,
+                progress: pct,
+                optional: false,
+                action: None,
+            });
         } else if s.cable {
-            step(
-                &mut steps,
-                SetupStepId::Cable,
-                SetupStepState::Done,
-                "VB-CABLE".into(),
-                "Installato · usato per l'EQ diverso per ogni app.".into(),
-                None,
-                true,
-                None,
-            );
+            steps.push(SetupStep {
+                id: SetupStepId::Cable,
+                state: SetupStepState::Done,
+                title: "VB-CABLE".into(),
+                detail: "Installato · tutto l'audio del PC passa da MinimalEQ.".into(),
+                progress: None,
+                optional: false,
+                action: None,
+            });
         } else {
-            let e = err(SetupActionId::InstallCable);
-            step(
-                &mut steps,
-                SetupStepId::Cable,
-                if e.is_some() { SetupStepState::Error } else { SetupStepState::Todo },
-                "VB-CABLE".into(),
-                e.clone().unwrap_or_else(|| {
-                    "Serve solo per avere un EQ diverso per ogni app. Lo installo io, in silenzio.".into()
+            steps.push(SetupStep {
+                id: SetupStepId::Cable,
+                state: if err.is_some() { SetupStepState::Error } else { SetupStepState::Todo },
+                title: "VB-CABLE".into(),
+                detail: err.clone().unwrap_or_else(|| {
+                    "Il cavo audio virtuale, gratuito, da cui MinimalEQ raccoglie l'audio del PC \
+                     per dare a ogni app il suo EQ. Lo scarico e lo installo io."
+                        .into()
                 }),
-                None,
-                true,
-                Some(SetupAction {
+                progress: None,
+                optional: false,
+                action: Some(SetupAction {
                     id: SetupActionId::InstallCable,
-                    label: if e.is_some() { "Riprova".into() } else { "Installa".into() },
+                    label: if err.is_some() { "Riprova".into() } else { "Installa".into() },
                 }),
-            );
+            });
         }
+
+        // 2) il motore suona davvero sull'uscita che usi: l'unica cosa che può ancora andare storta
+        let (state, title, detail) = if !s.cable {
+            (
+                SetupStepState::Waiting,
+                "EQ sull'uscita che usi".to_string(),
+                "Appena VB-CABLE è installato, MinimalEQ parte da solo.".to_string(),
+            )
+        } else if s.outputs.iter().all(|o| o.cable) {
+            (
+                SetupStepState::Error,
+                "Uscita audio".to_string(),
+                "Nessuna uscita audio attiva: collega cuffie, casse o un DAC.".to_string(),
+            )
+        } else if let Some(why) = self.fallback.as_deref() {
+            (
+                SetupStepState::Error,
+                "EQ sull'uscita che usi".to_string(),
+                format!(
+                    "{why} Scegli un'altra uscita dal menu del volume di Windows, oppure riattiva \
+                     la modalità esclusiva: Impostazioni audio → la tua uscita → Proprietà → \
+                     Avanzate → «Consenti alle applicazioni di assumere il controllo esclusivo»."
+                ),
+            )
+        } else if let Some(out) = self.real_output.as_deref().filter(|o| !o.is_empty()) {
+            (
+                SetupStepState::Done,
+                format!("EQ su «{out}»"),
+                "MinimalEQ suona qui: l'EQ è attivo su tutto l'audio del PC.".to_string(),
+            )
+        } else {
+            (
+                SetupStepState::Busy,
+                "EQ sull'uscita che usi".to_string(),
+                "Avvio del motore audio…".to_string(),
+            )
+        };
+        steps.push(SetupStep {
+            id: SetupStepId::Device,
+            state,
+            title,
+            detail,
+            progress: None,
+            optional: false,
+            action: None,
+        });
 
         let ready = steps
             .iter()
@@ -558,45 +341,14 @@ impl SetupManager {
     }
 }
 
-fn short(v: &str) -> String {
-    let mut s = v;
-    while let Some(rest) = s.strip_suffix(".0") {
-        s = rest;
-    }
-    if s.is_empty() {
-        "?".to_string()
-    } else {
-        s.to_string()
-    }
-}
-
 pub fn setup_file(user_data: &Path) -> PathBuf {
     user_data.join("setup.json")
-}
-
-/// Da quanto è accesa questa sessione di Windows/Linux: serve a capire se il riavvio è già stato fatto.
-fn uptime_ms() -> u64 {
-    #[cfg(windows)]
-    {
-        extern "system" {
-            fn GetTickCount64() -> u64;
-        }
-        unsafe { GetTickCount64() }
-    }
-    #[cfg(not(windows))]
-    {
-        std::fs::read_to_string("/proc/uptime")
-            .ok()
-            .and_then(|t| t.split_whitespace().next()?.parse::<f64>().ok())
-            .map(|secs| (secs * 1000.0) as u64)
-            .unwrap_or(0)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::platform::ApoInfo;
+    use crate::platform::SysOutput;
 
     fn tmp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("meq-setup-{}-{name}", std::process::id()));
@@ -604,18 +356,22 @@ mod tests {
         dir.join("setup.json")
     }
 
-    fn sys(installed: bool, linked: bool, apo_on_default: bool, cable: bool) -> SysInfo {
-        SysInfo {
-            apo: ApoInfo { installed, version: "1.4.2.0".into(), linked, selector: false },
-            outputs: vec![SysOutput {
-                id: "{dev-1}".into(),
-                name: "Cuffie".into(),
+    fn sys(cable: bool) -> SysInfo {
+        let mut outputs = vec![SysOutput {
+            id: "{dev-1}".into(),
+            name: "Cuffie".into(),
+            default: !cable,
+            cable: false,
+        }];
+        if cable {
+            outputs.push(SysOutput {
+                id: "{cable}".into(),
+                name: "CABLE Input (VB-Audio Virtual Cable)".into(),
                 default: true,
-                apo: apo_on_default,
-                cable: false,
-            }],
-            cable,
+                cable: true,
+            });
         }
+        SysInfo { outputs, cable }
     }
 
     #[test]
@@ -629,40 +385,47 @@ mod tests {
     }
 
     #[test]
-    fn tutto_a_posto_vuol_dire_pronto() {
+    fn con_il_cavo_e_il_motore_che_suona_e_pronto() {
         let mut m = SetupManager::new(true, tmp("b"));
-        m.on_sys(sys(true, true, true, true));
+        m.set_engine(Some("Cuffie".into()), None);
+        m.on_sys(sys(true));
         let st = m.state();
         assert!(st.checked);
         assert!(st.ready, "passi: {:?}", st.steps);
+        assert_eq!(st.steps.len(), 2);
+        assert_eq!(st.steps[1].title, "EQ su «Cuffie»");
     }
 
     #[test]
-    fn apo_mancante_offre_installa() {
+    fn senza_il_cavo_si_offre_installa() {
         let mut m = SetupManager::new(true, tmp("c"));
-        m.on_sys(sys(false, false, false, false));
+        m.on_sys(sys(false));
         let st = m.state();
         assert!(!st.ready);
         let a = st.steps[0].action.as_ref().unwrap();
-        assert_eq!(a.id, SetupActionId::InstallApo);
+        assert_eq!(a.id, SetupActionId::InstallCable);
         assert_eq!(a.label, "Installa");
+        // il secondo passo aspetta il primo, non è un errore
+        assert_eq!(st.steps[1].state, SetupStepState::Waiting);
     }
 
+    /// l'esclusiva non si apre (es. Bluetooth): si dice perché e come rimediare
     #[test]
-    fn apo_installato_ma_non_collegato_offre_collega() {
+    fn se_lesclusiva_non_si_apre_lo_dice() {
         let mut m = SetupManager::new(true, tmp("d"));
-        m.on_sys(sys(true, false, true, true));
-        let a = m.state().steps[0].action.clone().unwrap();
-        assert_eq!(a.id, SetupActionId::Link);
-        assert_eq!(a.label, "Collega");
-        assert!(m.state().steps[0].detail.contains("versione 1.4.2"));
+        m.set_engine(None, Some("L'uscita non accetta la modalità esclusiva.".into()));
+        m.on_sys(sys(true));
+        let st = m.state();
+        assert!(!st.ready);
+        assert_eq!(st.steps[1].state, SetupStepState::Error);
+        assert!(st.steps[1].detail.contains("controllo esclusivo"));
     }
 
     #[test]
     fn la_prima_configurazione_parte_da_sola_una_volta_sola() {
         let mut m = SetupManager::new(true, tmp("e"));
-        m.on_sys(sys(false, false, false, false));
-        assert_eq!(m.maybe_auto(), Some(SetupActionId::InstallAll));
+        m.on_sys(sys(false));
+        assert_eq!(m.maybe_auto(), Some(SetupActionId::InstallCable));
         m.auto_finished();
         assert_eq!(m.maybe_auto(), None);
     }
@@ -670,9 +433,9 @@ mod tests {
     #[test]
     fn un_errore_diventa_riprova() {
         let mut m = SetupManager::new(true, tmp("f"));
-        m.on_sys(sys(false, false, false, false));
-        assert!(m.begin(SetupActionId::InstallApo));
-        m.end(SetupActionId::InstallApo, SetupResult::Denied);
+        m.on_sys(sys(false));
+        assert!(m.begin(SetupActionId::InstallCable));
+        m.end(SetupActionId::InstallCable, SetupResult::Denied);
         let s = &m.state().steps[0];
         assert_eq!(s.state, SetupStepState::Error);
         assert_eq!(s.action.as_ref().unwrap().label, "Riprova");

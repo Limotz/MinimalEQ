@@ -1,8 +1,7 @@
 //! Stato dell'applicazione: motore, configurazione guidata, salvataggio e finestre di messaggio.
-//! Fa il lavoro che nella versione Electron era diviso tra `main.ts` e `ipc.ts`.
+//! È la fotografia che l'interfaccia riceve a ogni cambiamento (`AppState`).
 
 use meq_core::api::{AppState, DialogRequest, SetupState};
-use meq_core::edition::EDITION;
 use meq_core::engine::Engine;
 use meq_core::model::Settings;
 use meq_core::platform::Platform;
@@ -34,7 +33,8 @@ pub struct Core {
     pub app_hint: String,
     /// VB-CABLE appena installato dal wizard: diventa l'uscita di parcheggio appena Windows la mostra
     pub park_on_cable: bool,
-    /// Equalizer APO installato/collegato da fuori: si rilegge lo stato del backend poco dopo
+    /// qualcosa è cambiato sotto (nuova uscita, VB-CABLE appena installato): si rilegge lo stato
+    /// del backend poco dopo
     pub recheck_backend_at: Option<Instant>,
     /// finestra visibile e non ridotta a icona: lo spettro gira solo così
     pub window_visible: bool,
@@ -82,16 +82,8 @@ impl Core {
 
     pub fn state(&self) -> AppState {
         let e = &self.engine;
-        // nella Lite l'EQ per app risulta spento (l'impostazione salvata resta per un ritorno alla Pro)
-        let settings = if e.per_app_on() == e.s.per_app {
-            e.s.clone()
-        } else {
-            let mut s = e.s.clone();
-            s.per_app = false;
-            s
-        };
         // motore nuovo sempre acceso su Windows: l'interfaccia lo vede acceso
-        let mut settings = settings;
+        let mut settings = e.s.clone();
         settings.new_engine = e.new_engine_on();
         AppState {
             version: env!("CARGO_PKG_VERSION").to_string(),
@@ -109,7 +101,6 @@ impl Core {
             analysis: self.platform.analysis.is_some(),
             spectrum: self.platform.spectrum.is_some(),
             playing: e.playing(),
-            edition: EDITION,
         }
     }
 
@@ -136,14 +127,18 @@ impl Core {
         spec.set_channel(if own { Some(p.name.as_str()) } else { None });
     }
 
-    /// uscita che senti davvero col motore nuovo (per la configurazione guidata)
-    pub fn real_output(&self) -> Option<String> {
+    /// Stato del motore per la configurazione guidata: dove stai davvero sentendo l'audio e, se
+    /// il motore non ce la fa su quell'uscita, perché (`fallback`).
+    pub fn engine_where(&self) -> (Option<String>, Option<String>) {
         let e = &self.engine;
-        // motore acceso anche con l'EQ per app spento (profilo di base a tutto): l'uscita vera è la sua
-        if e.engine_config().on && e.new_engine_on() && e.per_app().fallback.is_none() {
-            Some(e.per_app().output)
+        let st = e.per_app();
+        if st.fallback.is_some() {
+            return (None, st.fallback);
+        }
+        if e.engine_config().on && e.new_engine_on() && st.running {
+            (Some(st.output), None)
         } else {
-            None
+            (None, None)
         }
     }
 

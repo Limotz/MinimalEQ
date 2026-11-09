@@ -1,6 +1,5 @@
 //! Analisi intelligente: dall'audio di una sola app (mono, 48 kHz) lo spettro medio sulle 10 bande
 //! dell'EQ, il riconoscimento del tipo di audio e i profili proposti per ogni obiettivo.
-//! Porta di `BandAnalyzer` in `native/windows/Analysis.cs` (stessi numeri).
 
 use meq_core::api::{AnalysisGoal, AnalysisMsg, AnalysisProposal};
 use std::collections::BTreeMap;
