@@ -57,6 +57,7 @@ const api: MeqApi = {
   setAutostart: on_ => call('set_autostart', { on: on_ }),
   backendAction: id => call('backend_action', { id }),
   setParkDevice: id => call('set_park_device', { id }),
+  setOutput: id => call('set_output', { id }),
   setupAction: (id: SetupActionId) => call('setup_action', { id }),
   saveProfile: name => call('save_profile', { name }),
   revertProfile: name => call('revert_profile', { name }),

@@ -3,6 +3,9 @@ import { DEFAULT_Q, LIMITS, type Band } from '../shared/model';
 import { fmtFreq, fmtGain, peakDb, responseDb } from '../shared/dsp';
 
 const MIN_F = 20, MAX_F = 20000, RANGE = 12;
+// la curva passa da un profilo all'altro in questo tempo (chi ha ridotto le animazioni: subito)
+const MORPH_MS = 260;
+const REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)');
 // livelli dello spettro mostrati dal fondo (in basso) alla cima del grafico
 const SPEC_MIN_DB = -80, SPEC_MAX_DB = -10;
 
@@ -122,10 +125,60 @@ export class EqGraph {
     }
   }
 
-  setBands(bands: Band[]): void {
+  // Cambiando profilo la curva si trasforma invece di saltare: in mezzo secondo scarso si capisce
+  // che è la stessa curva ad essere cambiata, e di quanto. Mentre trascini non succede mai: lì la
+  // curva deve stare esattamente sotto il mouse.
+  setBands(bands: Band[], morph = false): void {
+    const from = this.bands;
     this.bands = bands.map(b => ({ ...b }));
     if (this.hover >= this.bands.length) this.hover = -1;
+    const same = from.length === this.bands.length && from.every((b, i) => b.Freq === this.bands[i].Freq);
+    if (morph && same && !this.dragging && !REDUCED.matches && from.some((b, i) => b.Gain !== this.bands[i].Gain || b.Q !== this.bands[i].Q)) {
+      this.morphFrom(from);
+      return;
+    }
+    this.stopMorph();
     this.draw();
+  }
+
+  // ---------- trasformazione della curva ----------
+
+  private morph: { from: Band[]; to: Band[]; t0: number; raf: number } | null = null;
+
+  // La trasformazione finisce subito e la curva è quella vera: chi tocca il grafico deve trovarci
+  // i valori del profilo, mai un fotogramma di passaggio.
+  private stopMorph(): void {
+    if (!this.morph) return;
+    cancelAnimationFrame(this.morph.raf);
+    this.bands = this.morph.to.map(b => ({ ...b }));
+    this.morph = null;
+  }
+
+  private morphFrom(from: Band[]): void {
+    this.stopMorph();
+    const to = this.bands.map(b => ({ ...b }));
+    this.morph = { from: from.map(b => ({ ...b })), to, t0: performance.now(), raf: 0 };
+    const step = () => {
+      const m = this.morph;
+      if (!m) return;
+      // stessa curva di accelerazione dei pannelli: parte decisa, si posa piano
+      const k = Math.min(1, (performance.now() - m.t0) / MORPH_MS);
+      const e = 1 - Math.pow(1 - k, 3);
+      this.bands = m.to.map((b, i) => ({
+        Freq: b.Freq,
+        Gain: m.from[i].Gain + (b.Gain - m.from[i].Gain) * e,
+        Q: m.from[i].Q + (b.Q - m.from[i].Q) * e,
+      }));
+      this.paint();
+      if (k >= 1) {
+        this.bands = m.to.map(b => ({ ...b }));
+        this.morph = null;
+        this.paint();
+        return;
+      }
+      m.raf = requestAnimationFrame(step);
+    };
+    this.morph.raf = requestAnimationFrame(step);
   }
 
   refreshColors(): void {
@@ -238,7 +291,9 @@ export class EqGraph {
     g.stroke();
     g.restore();
 
-    // punti ed etichette
+    // Punti ed etichette. Mentre la curva si trasforma i numeri sono già quelli del profilo
+    // nuovo: un numero che scorre per due decimi di secondo non si legge, si nota soltanto.
+    const shown = this.morph ? this.morph.to : this.bands;
     g.textAlign = 'center'; g.textBaseline = 'top';
     this.bands.forEach((b, i) => {
       const x = this.x(b.Freq), y = this.y(this.dotDb(i));
@@ -251,8 +306,8 @@ export class EqGraph {
       g.fillStyle = c.sub;
       g.fillText(fmtFreq(b.Freq), x, r.t + r.h + 8);
       g.font = '600 11.5px Quicksand, "Segoe UI", system-ui, sans-serif';
-      g.fillStyle = Math.abs(b.Gain) < 0.05 ? c.sub : c.text;
-      g.fillText(fmtGain(b.Gain), x, r.t + r.h + 24);
+      g.fillStyle = Math.abs(shown[i].Gain) < 0.05 ? c.sub : c.text;
+      g.fillText(fmtGain(shown[i].Gain), x, r.t + r.h + 24);
     });
 
     // valore del punto attivo in un fumetto sopra il punto (sotto, se in cima non c'è spazio)
@@ -284,10 +339,18 @@ export class EqGraph {
   private onDown(e: PointerEvent): void {
     if (e.button !== 0) return;
     this.canvas.focus();
+    // tocchi il grafico: la curva è subito quella vera, non una in viaggio
+    this.stopMorph();
     const { px, py } = this.local(e);
     this.drag = this.hit(px, py);
     if (this.drag >= 0) this.canvas.setPointerCapture(e.pointerId);
+    this.setDraggingClass();
     this.draw();
+  }
+
+  // mentre trascini un punto i suggerimenti sotto il grafico si fanno da parte
+  private setDraggingClass(): void {
+    document.body.classList.toggle('dragging', this.drag >= 0);
   }
 
   private onMove(e: PointerEvent): void {
@@ -315,6 +378,7 @@ export class EqGraph {
     if (this.drag < 0) return;
     if (this.canvas.hasPointerCapture(e.pointerId)) this.canvas.releasePointerCapture(e.pointerId);
     this.drag = -1;
+    this.setDraggingClass();
     this.emit(true);
     this.draw();
   }
@@ -323,6 +387,7 @@ export class EqGraph {
     const i = this.drag >= 0 ? this.drag : this.hover;
     if (i < 0) return;
     e.preventDefault();
+    this.stopMorph();
     const b = this.bands[i];
     const q = b.Q * (e.deltaY < 0 ? 1.12 : 1 / 1.12);
     b.Q = Math.round(Math.max(LIMITS.qMin, Math.min(LIMITS.qMax, q)) * 100) / 100;
@@ -331,6 +396,7 @@ export class EqGraph {
   }
 
   private onDouble(e: MouseEvent): void {
+    this.stopMorph();
     const { px, py } = this.local(e);
     const i = this.hit(px, py);
     if (i < 0) return;
@@ -343,6 +409,7 @@ export class EqGraph {
   // tastiera: ←/→ scelgono la banda, ↑/↓ cambiano il guadagno (Ctrl = passi fini), Canc = azzera
   private onKey(e: KeyboardEvent): void {
     if (this.bands.length === 0) return;
+    this.stopMorph();
     let i = this.hover < 0 ? 0 : this.hover;
     const step = e.ctrlKey ? 0.1 : 0.5;
     switch (e.key) {

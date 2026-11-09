@@ -120,7 +120,11 @@ export interface PerAppState {
   skipped: Array<{ app: string; why: 'call' | 'mic' | 'split' }>; // collegate ma lasciate sull'audio normale
   // motore nuovo (esclusiva)
   mode: 'shared' | 'exclusive';
-  output: string;              // uscita vera (es. "Cuffie"), vuoto se non sta suonando
+  output: string;              // uscita vera, nome completo di Windows; vuoto se non sta suonando
+  outputShort: string;         // la parte che conta ("Cuffie Blu"): è quella che si mostra
+  outputId: string;            // id dell'uscita su cui sta suonando adesso
+  chosenId: string;            // id dell'uscita scelta (diverso solo se quella scelta è staccata)
+  chosenName: string;          // nome dell'uscita scelta: si sa anche quando è staccata
   format: string;              // es. "24 bit · 48 kHz"
   hwVolume: boolean;           // il volume lo regola l'uscita stessa (hardware)
   fallback: string | null;     // il motore nuovo non può funzionare qui: si usa quello di oggi (motivo)
@@ -189,6 +193,8 @@ export interface MeqApi {
   setAutostart(on: boolean): Promise<void>;
   backendAction(id: 'link' | 'download'): Promise<void>;
   setParkDevice(id: string): Promise<void>;
+  // l'uscita su cui vuoi sentire l'audio, scelta dentro MinimalEQ
+  setOutput(id: string): Promise<void>;
   setupAction(id: SetupActionId): Promise<void>;
   saveProfile(name: string): Promise<void>;
   revertProfile(name: string): Promise<void>;

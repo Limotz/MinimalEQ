@@ -63,7 +63,8 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20v-5M8 20V9M12 20V4M16 20v-8M20 20v-4"/></svg>
       </button>
     </div>
-    <p class="hint">Trascina i punti per alzare/abbassare &nbsp;·&nbsp; Ctrl = passi fini &nbsp;·&nbsp; rotella = larghezza (Q) &nbsp;·&nbsp; doppio clic = azzera</p>
+    <!-- i gesti del grafico: pill riempite dall'interfaccia (icona + due parole) -->
+    <div class="hint pills" id="hint"></div>
 
     <section class="pre-row">
       <span id="preLabel" class="pre-label"></span>
@@ -98,24 +99,33 @@
           <p id="anSub" class="setup-sub"></p>
         </div>
       </header>
+      <!-- i tre passi: dove sei, cosa è già fatto, cosa manca -->
+      <ol id="anSteps" class="an-steps"></ol>
+      <!-- un problema si dice qui, una volta, con la sua icona -->
+      <p id="anError" class="an-error" hidden></p>
       <div id="anChoose" class="an-block">
         <span class="caps">APP DA ASCOLTARE</span>
         <div id="anApps" class="an-list"></div>
-      </div>
-      <div class="an-block">
         <span class="caps">OBIETTIVO</span>
-        <div id="anGoals" class="an-list"></div>
+        <div id="anGoals" class="an-goals"></div>
       </div>
       <div id="anListen" class="an-block" hidden>
+        <div class="an-meter">
+          <div class="an-meter-head">
+            <span id="anMeterLabel" class="an-meter-label"></span>
+            <span id="anMeterTime" class="an-meter-time"></span>
+          </div>
+          <div class="an-meter-bar"><span id="anMeterFill"></span></div>
+        </div>
         <canvas id="anBars" class="an-bars" aria-label="Livelli dell'audio per banda"></canvas>
       </div>
       <div id="anResult" class="an-block" hidden>
-        <p id="anRecognized" class="an-recognized"></p>
+        <div id="anRecognized" class="pills"></div>
         <div class="graph-card an-graph"><canvas id="anGraph" tabindex="0" aria-label="Curva proposta"></canvas></div>
         <span class="caps">NOME DEL PROFILO</span>
         <input id="anName" class="an-name" maxlength="64" spellcheck="false" aria-label="Nome del profilo">
       </div>
-      <p id="anStatus" class="an-status"></p>
+      <div id="anStatus" class="pills an-status"></div>
       <footer class="setup-foot an-foot">
         <button id="anSecond" class="btn"></button>
         <button id="anMain" class="btn primary"></button>

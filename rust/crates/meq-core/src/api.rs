@@ -198,8 +198,18 @@ pub struct PerAppState {
     pub skipped: Vec<SkippedApp>,
     // motore nuovo (esclusiva)
     pub mode: EngineMode,
-    /// uscita vera (es. "Cuffie"), vuoto se non sta suonando
+    /// uscita vera, nome completo di Windows (es. "Cuffie Blu (Realtek USB Audio)"); vuoto se
+    /// non sta suonando. Per mostrarlo c'è `output_short`: questo è il nome per intero.
     pub output: String,
+    /// la parte del nome che conta ("Cuffie Blu", "Creative Pebble Pro"): è quella che si legge
+    /// nell'interfaccia, il nome per intero resta nel suggerimento e nelle impostazioni
+    pub output_short: String,
+    /// id dell'uscita su cui sta suonando adesso
+    pub output_id: String,
+    /// id dell'uscita scelta: diversa da `output_id` solo mentre quella scelta è staccata
+    pub chosen_id: String,
+    /// nome dell'uscita scelta: si sa anche quando è staccata e non è più tra `devices`
+    pub chosen_name: String,
     /// es. "24 bit · 48 kHz"
     pub format: String,
     /// il volume lo regola l'uscita stessa (hardware)

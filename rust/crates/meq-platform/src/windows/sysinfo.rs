@@ -122,10 +122,19 @@ pub fn read(names: &mut HashMap<String, String>) -> SysInfo {
     if let Ok(en) = wasapi::enumerator() {
         let def = wasapi::defaults(&en)[0].clone();
         for (id, dev) in wasapi::outputs(&en) {
-            let name = names
-                .entry(id.clone())
-                .or_insert_with(|| wasapi::friendly_name(&dev).unwrap_or_else(|| id.clone()))
-                .clone();
+            // il nome si ricorda solo se Windows lo dà: un dispositivo appena installato può non
+            // averlo ancora pronto, e ricordarsi un nome vuoto lo renderebbe irriconoscibile
+            // (VB-CABLE mai visto) fino al riavvio del PC
+            let name = match names.get(&id) {
+                Some(n) => n.clone(),
+                None => match wasapi::friendly_name(&dev) {
+                    Some(n) => {
+                        names.insert(id.clone(), n.clone());
+                        n
+                    }
+                    None => id.clone(),
+                },
+            };
             outputs.push(SysOutput {
                 default: def.as_deref() == Some(id.as_str()),
                 cable: is_cable(&name),

@@ -44,6 +44,10 @@ pub struct Settings {
     pub wave: Option<String>,
     /// uscita "di parcheggio" (es. VB-CABLE) dove vengono spostate le app
     pub park_device: Option<String>,
+    /// L'uscita su cui vuoi sentire l'audio, scelta dentro MinimalEQ. `None` = quella che usavi
+    /// (la predefinita di Windows quando MinimalEQ è partito). Se la stacchi, il motore ripiega
+    /// su un'altra e torna qui appena la ricolleghi.
+    pub output: Option<String>,
     /// spettro audio dal vivo dietro la curva
     pub spectrum: bool,
     /// motore nuovo: uscita vera in modalità esclusiva (docs/motore-esclusivo.md)
@@ -374,6 +378,9 @@ pub fn sanitize_settings(raw: Option<&Value>) -> Settings {
         park_device: as_str(r.get("ParkDevice"))
             .filter(|x| x.len() < 300)
             .map(|x| x.to_string()),
+        output: as_str(r.get("Output"))
+            .filter(|x| !x.is_empty() && x.len() < 300)
+            .map(|x| x.to_string()),
         // spento di serie: lo accendi tu (MinimalEQ è pensato anche per giocare: zero lavoro inutile)
         spectrum: r.get("Spectrum") == Some(&Value::Bool(true)),
         new_engine: r.get("NewEngine") == Some(&Value::Bool(true)),
@@ -443,9 +450,57 @@ pub fn sanitize_settings(raw: Option<&Value>) -> Settings {
     s
 }
 
+/// Nomi che Windows dà a un'uscita quando non sa come si chiama davvero: da soli non dicono
+/// niente (due paia di casse sono entrambe "Altoparlanti"), quindi in quel caso si mostra il
+/// nome del dispositivo, che sta tra parentesi.
+const GENERIC_OUTPUTS: &[&str] = &[
+    "altoparlanti", "speakers", "speaker", "cuffie", "cuffia", "headphones", "headphone",
+    "headset", "auricolari", "earphones", "dispositivo audio", "audio device", "uscita audio",
+    "audio output", "uscita linea", "line out", "digital output", "uscita digitale",
+];
+
+/// La parte che conta del nome di un'uscita audio. Windows li scrive come
+/// "<nome dell'uscita> (<nome del dispositivo>)": si tiene il primo, perché è quello che l'utente
+/// riconosce ("Cuffie Blu", "G27Q"), tranne quando è una parola generica buona per qualsiasi cosa
+/// — lì vale il secondo ("Altoparlanti (Creative Pebble Pro)" → "Creative Pebble Pro").
+pub fn short_output_name(name: &str) -> &str {
+    let name = name.trim();
+    let Some(open) = name.find(" (") else { return name };
+    if !name.ends_with(')') {
+        return name;
+    }
+    let head = name[..open].trim();
+    let tail = name[open + 2..name.len() - 1].trim();
+    if tail.is_empty() {
+        return if head.is_empty() { name } else { head };
+    }
+    if head.is_empty() || GENERIC_OUTPUTS.contains(&head.to_lowercase().as_str()) {
+        return tail;
+    }
+    head
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// i nomi veri di una macchina Windows: si mostra la parte che distingue un'uscita dall'altra
+    #[test]
+    fn del_nome_di_unuscita_si_mostra_la_parte_che_conta() {
+        let short = short_output_name;
+        assert_eq!(short("Cuffie Blu (Realtek USB Audio)"), "Cuffie Blu");
+        assert_eq!(short("G27Q (NVIDIA High Definition Audio)"), "G27Q");
+        assert_eq!(short("Realtek Digital Output (Realtek USB Audio)"), "Realtek Digital Output");
+        // "Altoparlanti" da solo non distingue niente: vale il nome del dispositivo
+        assert_eq!(short("Altoparlanti (Creative Pebble Pro)"), "Creative Pebble Pro");
+        assert_eq!(short("Altoparlanti (Yeti Classic)"), "Yeti Classic");
+        assert_eq!(short("Speakers (2- USB Audio Device)"), "2- USB Audio Device");
+        // niente parentesi, parentesi vuote o nome strano: si lascia com'è
+        assert_eq!(short("Cuffie Blu"), "Cuffie Blu");
+        assert_eq!(short("Altoparlanti ()"), "Altoparlanti");
+        assert_eq!(short("CABLE Input (VB-Audio Virtual Cable"), "CABLE Input (VB-Audio Virtual Cable");
+        assert_eq!(short(""), "");
+    }
 
     #[test]
     fn settings_vuote_danno_il_profilo_predefinito() {

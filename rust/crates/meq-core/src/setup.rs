@@ -15,6 +15,10 @@ use crate::api::{
 use crate::platform::{SetupResult, SysInfo};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// quanto si aspetta che il motore parta prima di dire che qualcosa non va
+const ENGINE_WAIT: Duration = Duration::from_secs(20);
 
 pub fn fail_text(r: SetupResult) -> &'static str {
     match r {
@@ -61,6 +65,10 @@ pub struct SetupManager {
     real_output: Option<String>,
     /// il motore non può funzionare sull'uscita scelta, e perché
     fallback: Option<String>,
+    /// quello che il motore sta dicendo mentre non suona ancora (serve se non parte mai)
+    engine_error: Option<String>,
+    /// da quando si aspetta che il motore parta: dopo un po' non è più "un momento"
+    waiting_since: Option<Instant>,
 }
 
 impl SetupManager {
@@ -77,6 +85,8 @@ impl SetupManager {
             auto: AutoState::Idle,
             real_output: None,
             fallback: None,
+            engine_error: None,
+            waiting_since: None,
         };
         m.load();
         m
@@ -99,9 +109,29 @@ impl SetupManager {
     }
 
     /// Stato del motore, da `Core::real_output()`: dove sta suonando e, se non ce la fa, perché.
-    pub fn set_engine(&mut self, real_output: Option<String>, fallback: Option<String>) {
+    /// `engine_error` è quello che il motore racconta mentre non suona: non si mostra subito
+    /// (all'avvio un secondo di attesa è normale), ma se il motore non parte mai si dice, invece
+    /// di lasciare un'attesa senza fine.
+    pub fn set_engine(
+        &mut self,
+        real_output: Option<String>,
+        fallback: Option<String>,
+        engine_error: Option<String>,
+    ) {
+        let waiting = real_output.as_deref().unwrap_or("").is_empty() && fallback.is_none();
+        self.waiting_since = match (waiting, self.waiting_since) {
+            (true, Some(t)) => Some(t),
+            (true, None) => Some(Instant::now()),
+            (false, _) => None,
+        };
         self.real_output = real_output;
         self.fallback = fallback;
+        self.engine_error = engine_error;
+    }
+
+    /// il motore non parte da troppo tempo: non è più un'attesa, è un problema
+    fn stuck(&self) -> bool {
+        matches!(self.waiting_since, Some(t) if t.elapsed() >= ENGINE_WAIT)
     }
 
     pub fn has_cable(&self) -> bool {
@@ -138,6 +168,12 @@ impl SetupManager {
         // il controllo risponde: l'eventuale errore precedente non vale più
         self.failure = None;
         self.sys = Some(s);
+
+        // Senza il cavo il motore non può partire: l'attesa del motore conta da quando il cavo
+        // c'è (appena installato gli si dà tutto il tempo, come a un avvio normale).
+        if !self.has_cable() || !had_cable {
+            self.waiting_since = None;
+        }
 
         // si apre la configurazione al primo controllo, se manca qualcosa
         if first && !self.state().ready {
@@ -313,8 +349,26 @@ impl SetupManager {
         } else if let Some(out) = self.real_output.as_deref().filter(|o| !o.is_empty()) {
             (
                 SetupStepState::Done,
-                format!("EQ su «{out}»"),
+                // il nome come lo riconosci tu, senza virgolette: è un titolo, non una citazione
+                format!("EQ su {}", crate::model::short_output_name(out)),
                 "MinimalEQ suona qui: l'EQ è attivo su tutto l'audio del PC.".to_string(),
+            )
+        } else if self.stuck() {
+            // il motore non parte: si dice quello che dice lui, con la via d'uscita. Meglio una
+            // frase scomoda che un'attesa senza fine (succedeva appena installato VB-CABLE).
+            (
+                SetupStepState::Error,
+                "EQ sull'uscita che usi".to_string(),
+                match self.engine_error.as_deref() {
+                    Some(why) => format!(
+                        "Il motore audio non parte: {}. Chiudi e riapri MinimalEQ; se non basta, \
+                         riavvia il PC.",
+                        why.trim_end_matches(['.', ' '])
+                    ),
+                    None => "Il motore audio non parte. Chiudi e riapri MinimalEQ; se non basta, \
+                             riavvia il PC."
+                        .to_string(),
+                },
             )
         } else {
             (
@@ -387,13 +441,13 @@ mod tests {
     #[test]
     fn con_il_cavo_e_il_motore_che_suona_e_pronto() {
         let mut m = SetupManager::new(true, tmp("b"));
-        m.set_engine(Some("Cuffie".into()), None);
+        m.set_engine(Some("Cuffie".into()), None, None);
         m.on_sys(sys(true));
         let st = m.state();
         assert!(st.checked);
         assert!(st.ready, "passi: {:?}", st.steps);
         assert_eq!(st.steps.len(), 2);
-        assert_eq!(st.steps[1].title, "EQ su «Cuffie»");
+        assert_eq!(st.steps[1].title, "EQ su Cuffie");
     }
 
     #[test]
@@ -413,12 +467,30 @@ mod tests {
     #[test]
     fn se_lesclusiva_non_si_apre_lo_dice() {
         let mut m = SetupManager::new(true, tmp("d"));
-        m.set_engine(None, Some("L'uscita non accetta la modalità esclusiva.".into()));
+        m.set_engine(None, Some("L'uscita non accetta la modalità esclusiva.".into()), None);
         m.on_sys(sys(true));
         let st = m.state();
         assert!(!st.ready);
         assert_eq!(st.steps[1].state, SetupStepState::Error);
         assert!(st.steps[1].detail.contains("controllo esclusivo"));
+    }
+
+    /// il motore che non parte mai non resta un'attesa senza fine: diventa un problema con il
+    /// motivo e la via d'uscita (succedeva appena installato VB-CABLE, prima del riavvio)
+    #[test]
+    fn se_il_motore_non_parte_mai_lo_dice() {
+        let mut m = SetupManager::new(true, tmp("g"));
+        m.set_engine(None, None, Some("serve VB-CABLE".into()));
+        m.on_sys(sys(true));
+        // appena partiti è solo un'attesa
+        assert_eq!(m.state().steps[1].state, SetupStepState::Busy);
+        m.waiting_since = Some(Instant::now() - ENGINE_WAIT - Duration::from_secs(1));
+        let s = &m.state().steps[1];
+        assert_eq!(s.state, SetupStepState::Error);
+        assert!(s.detail.contains("serve VB-CABLE"), "dettaglio: {}", s.detail);
+        // il motore parte: l'attesa riparte da zero
+        m.set_engine(Some("Cuffie".into()), None, None);
+        assert!(m.state().ready);
     }
 
     #[test]

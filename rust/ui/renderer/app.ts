@@ -7,37 +7,16 @@ import { AnalysisDialog } from './analysis';
 import { AppPicker } from './picker';
 import { AppInfo } from './appinfo';
 import { MessageDialogs } from './dialog';
+import { $, el, ICONS, pill, svgIcon } from './ui';
 
 declare global { interface Window { meq: MeqApi } }
 const meq = window.meq;
 
-const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string) => {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (text !== undefined) e.textContent = text;
-  return e;
-};
-const svgIcon = (d: string) => {
-  const ns = 'http://www.w3.org/2000/svg';
-  const s = document.createElementNS(ns, 'svg');
-  s.setAttribute('viewBox', '0 0 24 24');
-  const p = document.createElementNS(ns, 'path');
-  p.setAttribute('d', d);
-  s.appendChild(p);
-  return s;
-};
-const ICONS = {
-  pen: 'M4 20h4L19 9l-4-4L4 16zM14 6l4 4',
-  copy: 'M9 9h10v10H9zM5 15V5h10',
-  x: 'M6 6l12 12M18 6L6 18',
-  share: 'M12 15V4M8 8l4-4 4 4M5 14v5h14v-5',   // esporta: freccia che esce dal vassoio
-  load: 'M12 4v11M8 11l4 4 4-4M5 14v5h14v-5',   // importa: freccia che entra nel vassoio
-};
-
 let st: AppState;
 let sel: Profile;            // copia locale del profilo mostrato
 let pendingState: AppState | null = null;
+// al prossimo stato la curva si trasforma invece di saltare (annulla le modifiche, analisi)
+let morphOnce = false;
 
 const graph = new EqGraph($<HTMLCanvasElement>('graph'), {
   changed(bands, final) {
@@ -134,7 +113,9 @@ function render(s: AppState): void {
   specBtn.hidden = !s.spectrum;
   specBtn.setAttribute('aria-pressed', String(s.settings.Spectrum));
   specBtn.title = s.settings.Spectrum ? 'Spettro audio dal vivo: acceso (clic per spegnere)' : 'Spettro audio dal vivo: spento (clic per accendere)';
-  graph.setBands(sel.Bands);
+  // cambiando profilo (o tornando all'ultimo salvataggio) la curva si trasforma invece di saltare
+  graph.setBands(sel.Bands, prevSelected !== s.selected || morphOnce);
+  morphOnce = false;
   $<HTMLInputElement>('tAutoPre').checked = sel.AutoPreamp;
   updatePreamp(true);
   renderChips();
@@ -189,7 +170,7 @@ function renderEngineNote(): void {
     } else if (pa.mode === 'exclusive' && pa.pinned.length) {
       const names = pa.pinned.map(a => appInfo.look(a).name);
       const list = names.length === 1 ? names[0] : names.slice(0, -1).join(', ') + ' e ' + names[names.length - 1];
-      msg = `${list} ${names.length === 1 ? 'suona' : 'suonano'} direttamente su «${pa.output || 'l\'uscita'}» e così non si ${names.length === 1 ? 'sente' : 'sentono'}: nelle ${names.length === 1 ? 'sue impostazioni audio' : 'loro impostazioni audio'} scegli come uscita «Predefinito».`;
+      msg = `${list} ${names.length === 1 ? 'suona' : 'suonano'} direttamente su ${pa.outputShort || 'l\'uscita'} e così non si ${names.length === 1 ? 'sente' : 'sentono'}: nelle ${names.length === 1 ? 'sue impostazioni audio' : 'loro impostazioni audio'} scegli come uscita «Predefinito».`;
     }
   }
   box.textContent = msg;
@@ -199,16 +180,30 @@ function renderEngineNote(): void {
 function renderChips(): void {
   const box = $('chips');
   box.replaceChildren();
+  // Niente app: una riga sola, con l'icona, che dice la cosa giusta per questo profilo. Il
+  // profilo di base non ne ha mai (copre tutto il resto) e non è una mancanza.
   if (sel.Apps.length === 0) {
-    box.appendChild(el('span', 'empty', sel.Name === st.settings.DefaultProfile
-      ? 'Nessuna app: è il profilo predefinito, si usa quando nessuna app collegata è aperta.'
-      : `Nessuna app collegata: aggiungi un gioco (${st.appHint}) per attivare questo profilo in automatico.`));
+    const base = sel.Name === st.settings.DefaultProfile;
+    const empty = el('div', 'chips-empty');
+    empty.append(
+      svgIcon(base ? ICONS.wave : ICONS.app),
+      el('span', '', base
+        ? 'Copre tutto l\'audio che non ha un profilo suo.'
+        : 'Nessuna app collegata: aggiungine una e questo profilo si attiva da solo quando la usi.'),
+    );
+    box.appendChild(empty);
     return;
   }
+  // app che il motore lascia sull'audio originale: il motivo sta sulla sua chip (`SKIP_TAG`),
+  // non in un paragrafo buttato in mezzo alle altre
+  const skipped = new Map(st.perApp.supported ? st.perApp.skipped.map(s => [s.app, s.why]) : []);
   for (const app of sel.Apps) {
     const look = appInfo.look(app);
     const b = el('button', 'chip');
-    b.title = `${look.name} (${app}) · clic per scollegare`;
+    const skip = skipped.get(app);
+    b.title = skip
+      ? `${look.name} (${app})\n${skipReason(look.name, skip)}\nClic per scollegare.`
+      : `${look.name} (${app}) · clic per scollegare`;
     const icon = el('span', 'chip-icon');
     if (look.icon) {
       const img = el('img');
@@ -221,45 +216,60 @@ function renderChips(): void {
       icon.textContent = look.name.slice(0, 1).toUpperCase();
       icon.classList.add('letter');
     }
-    b.append(icon, el('span', 'chip-name', look.name), el('span', 'x', '✕'));
+    b.append(icon, el('span', 'chip-name', look.name));
+    if (skip) {
+      b.classList.add('paused');
+      b.appendChild(el('span', 'chip-tag', SKIP_TAG[skip]));
+    }
+    b.appendChild(el('span', 'x', '✕'));
     b.addEventListener('click', () => void meq.removeApp(sel.Name, app));
     box.appendChild(b);
-  }
-  // EQ per app: le app che il motore lascia sull'audio normale, con il motivo
-  if (st.perApp.supported) {
-    for (const sk of st.perApp.skipped) {
-      if (!sel.Apps.includes(sk.app)) continue;
-      const name = appInfo.look(sk.app).name;
-      const why = sk.why === 'call'
-        ? `${name} è un'app di chiamate: l'EQ per app non la tocca, così il microfono funziona sempre. Suona con il profilo «${st.active}».`
-        : sk.why === 'mic'
-          ? `${name} sta usando il microfono: finché lo usa resta sull'audio normale, con il profilo «${st.active}».`
-          : `${name} manda una parte dell'audio fuori da MinimalEQ: per non sentirla doppia resta sull'audio normale.`;
-      box.appendChild(el('p', 'chips-note', why));
-    }
   }
   // un'app collegata che non si conosce ancora (es. aggiunta dal file): si cerca nel catalogo
   if (st.platform === 'win32') void appInfo.refresh();
 }
 
+// Una parola sola sulla chip dell'app, e dice la cosa giusta: non è un errore, è l'EQ che si
+// fa da parte per non rompere qualcosa che conta di più (il microfono, l'audio non doppio).
+type SkipWhy = AppState['perApp']['skipped'][number]['why'];
+
+const SKIP_TAG: Record<SkipWhy, string> = {
+  call: 'in chiamata',
+  mic: 'microfono',
+  split: 'audio esterno',
+};
+
+function skipReason(name: string, why: SkipWhy): string {
+  if (why === 'call') return `${name} è un'app di chiamate: l'EQ si fa da parte, così il microfono funziona sempre.`;
+  if (why === 'mic') return `${name} sta usando il microfono: finché lo usa resta sull'audio originale.`;
+  return `${name} manda una parte dell'audio fuori da MinimalEQ: resta sull'audio originale per non sentirla doppia.`;
+}
+
 // con la configurazione guidata (Windows) il pulsante in basso apre il wizard invece di link/download
 const setupPending = () => st.setup.supported && !st.setup.ready;
 
+// Il messaggio in basso: parole e un pallino che ne dice lo stato, come la riga sotto il titolo.
+// Il pallino lo disegna il CSS da `data-state`: niente ● o ⚠ infilati nel testo.
 function renderFooter(): void {
   const f = $('footer');
   const btn = $<HTMLButtonElement>('backendBtn');
   if (setupPending()) {
     const todo = st.setup.steps.find(x => !x.optional && x.state !== 'done');
     // un errore (es. l'esclusiva non si apre) si dice per quello che è, non come "da completare"
-    f.textContent = '⚠  ' + (todo?.state === 'error' ? todo.detail
-      : 'Configurazione da completare: l\'EQ non è ancora attivo su tutto l\'audio.');
-    f.className = todo?.state === 'error' ? 'err' : '';
+    const bad = todo?.state === 'error';
+    f.textContent = bad && todo ? todo.detail
+      : 'Configurazione da completare: l\'EQ non è ancora attivo su tutto l\'audio.';
+    f.dataset.state = bad ? 'err' : 'warn';
     btn.hidden = false;
     btn.textContent = 'Completa la configurazione';
     return;
   }
   f.textContent = st.backend.message;
-  f.className = st.backend.kind === 'ready' ? 'ok' : st.backend.kind === 'error' ? 'err' : '';
+  // il nome completo dell'uscita non sta nella riga: sta qui, per chi lo cerca
+  f.title = st.backend.kind === 'ready' && st.perApp.output ? st.perApp.output : '';
+  f.dataset.state = st.backend.kind === 'ready' ? 'ok'
+    : st.backend.kind === 'error' ? 'err'
+      : st.backend.message ? 'wait' : 'none';
   btn.hidden = !st.backend.action;
   if (st.backend.action) btn.textContent = st.backend.action.label;
 }
@@ -267,7 +277,7 @@ function renderFooter(): void {
 // ---------- configurazione guidata ----------
 
 let seenSetupSeq = 0;
-const CHECK = 'M5 12.5l4.5 4.5L19 7.5';
+const CHECK = ICONS.check;
 
 function openSetup(): void {
   closeProfilePanel();
@@ -338,8 +348,11 @@ let renaming: string | null = null;
 
 function placePanel(panel: HTMLElement, anchor: HTMLElement, alignRight: boolean): void {
   const r = anchor.getBoundingClientRect();
-  panel.style.top = `${r.bottom + 4}px`;
+  const top = r.bottom + 4;
+  panel.style.top = `${top}px`;
   panel.style.left = alignRight ? `${r.right - 300}px` : `${r.left + 4}px`;
+  // il pannello finisce dentro la finestra: quello che avanza lo scorre lui, non esce di sotto
+  panel.style.maxHeight = `${Math.max(160, window.innerHeight - top - 12)}px`;
 }
 
 function openProfilePanel(): void {
@@ -487,8 +500,9 @@ function buildSettingsPanel(): void {
     panel.appendChild(b);
   }
 
-  // Dove sta suonando il motore: qui, non nella riga di stato della pagina. È l'informazione
-  // "tecnica" di MinimalEQ (uscita, formato, volume, ritardo) e sta bene dietro l'ingranaggio.
+  // Dove sta suonando il motore: qui, non nella riga di stato della pagina. Si dice l'uscita e
+  // il formato, niente altro: il ritardo e chi regola il volume sono dettagli interni che non
+  // cambiano nulla di quello che puoi fare, e nominarli fa solo venire un dubbio.
   if (st.perApp.supported) {
     const pa = st.perApp;
     const hasCable = pa.devices.some(d => /cable input/i.test(d.name));
@@ -496,19 +510,15 @@ function buildSettingsPanel(): void {
     if (pa.fallback) {
       panel.appendChild(el('p', 'panel-note warn', `Non disponibile su questa uscita: ${pa.fallback}`));
     } else if (pa.running && pa.output) {
-      const rows: Array<[string, string]> = [['Uscita', pa.output]];
-      if (pa.format) rows.push(['Formato', pa.format]);
-      if (pa.latencyMs) rows.push(['Ritardo', `~${pa.latencyMs} ms`]);
-      if (pa.hwVolume) rows.push(['Volume', 'sul dispositivo']);
-      const box = el('dl', 'engine-info');
-      for (const [k, v] of rows) {
-        box.append(el('dt', '', k), el('dd', '', v));
+      if (pa.format) {
+        const box = el('dl', 'engine-info');
+        box.append(el('dt', '', 'Formato'), el('dd', '', pa.format));
+        panel.appendChild(box);
       }
-      panel.appendChild(box);
-      panel.appendChild(el('p', 'panel-note', 'Per cambiare uscita usa il menu del volume di Windows.'));
     } else {
       panel.appendChild(el('p', 'panel-note', 'Avvio…'));
     }
+    buildOutputs(panel);
     if (!hasCable && st.setup.supported) {
       panel.appendChild(el('p', 'panel-note', 'Serve VB-CABLE (gratuito) perché l\'audio del PC passi da MinimalEQ: lo installo io.'));
       const b = el('button', 'opt', 'Installa VB-CABLE…');
@@ -517,6 +527,59 @@ function buildSettingsPanel(): void {
     }
   }
   panel.append(el('div', 'sep'), el('span', 'caps', 'TEMA'));
+  buildTheme(panel);
+}
+
+// Dove vuoi sentire l'audio: lo decide MinimalEQ, non più il menu del volume di Windows (che
+// ormai punta al cavo). Il cavo stesso non è una scelta: l'audio tornerebbe su se stesso.
+function buildOutputs(panel: HTMLElement): void {
+  const pa = st.perApp;
+  const outs = pa.devices.filter(d => !/^cable /i.test(d.name));
+  if (outs.length === 0) return;
+  panel.append(el('div', 'sep'), el('span', 'caps', 'USCITA'));
+  // con tante uscite l'elenco scorre dentro di sé: il pannello resta della sua altezza
+  const list = el('div', 'out-list');
+  // l'uscita scelta è staccata (DAC spento, cuffie Bluetooth sconnesse): resta in cima, segnata,
+  // così sai che il suono tornerà lì appena la ricolleghi — e intanto vedi da dove esce adesso
+  const gone = pa.chosenId && pa.chosenName && !outs.some(d => d.id === pa.chosenId);
+  if (gone) {
+    const b = el('button', 'opt sel');
+    b.disabled = true;
+    b.append(el('span', 'opt-label', shortOutput(pa.chosenName)), pill('non collegata', ICONS.alert, 'warn'));
+    b.title = `${pa.chosenName}\nMinimalEQ ci torna da solo appena la ricolleghi.`;
+    list.appendChild(b);
+  }
+  for (const d of outs) {
+    const here = gone ? d.id === pa.outputId : d.id === (pa.chosenId || pa.outputId);
+    const b = el('button', 'opt' + (here && !gone ? ' sel' : ''));
+    b.append(el('span', 'opt-label', shortOutput(d.name)));
+    b.title = d.name;
+    if (here) b.appendChild(gone ? pill('suona qui ora', ICONS.wave) : el('span', 'check', '✓'));
+    b.addEventListener('click', () => void meq.setOutput(d.id));
+    list.appendChild(b);
+  }
+  panel.appendChild(list);
+}
+
+// "Altoparlanti (Creative Pebble Pro)" -> "Creative Pebble Pro": stessa regola del Rust
+// (`short_output_name`), perché il nome lungo lo si legge nel suggerimento.
+const GENERIC_OUTPUTS = new Set([
+  'altoparlanti', 'speakers', 'speaker', 'cuffie', 'cuffia', 'headphones', 'headphone',
+  'headset', 'auricolari', 'earphones', 'dispositivo audio', 'audio device', 'uscita audio',
+  'audio output', 'uscita linea', 'line out', 'digital output', 'uscita digitale',
+]);
+
+function shortOutput(name: string): string {
+  const n = name.trim();
+  const i = n.indexOf(' (');
+  if (i < 0 || !n.endsWith(')')) return n;
+  const head = n.slice(0, i).trim();
+  const tail = n.slice(i + 2, -1).trim();
+  if (!tail) return head || n;
+  return !head || GENERIC_OUTPUTS.has(head.toLowerCase()) ? tail : head;
+}
+
+function buildTheme(panel: HTMLElement): void {
 
   const theme = themeOf(st.settings);
   const wave = waveOf(st.settings);
@@ -585,7 +648,8 @@ function wire(): void {
   $('resetBtn').addEventListener('click', () => {
     const bands: Band[] = sel.Bands.map(b => ({ ...b, Gain: 0, Q: DEFAULT_Q }));
     sel.Bands = bands;
-    graph.setBands(bands);
+    // la curva scende a zero sotto i tuoi occhi: si vede che cosa ha fatto il pulsante
+    graph.setBands(bands, true);
     updatePreamp();
     updateReset();
     void meq.edit(sel.Name, { bands }, true);
@@ -627,7 +691,12 @@ function wire(): void {
 
   // salva / annulla: anche con Ctrl+S e Ctrl+Z (se non stai scrivendo in un campo)
   const save = () => { if (st.dirty.includes(sel.Name)) void meq.saveProfile(sel.Name); };
-  const revert = () => { if (st.dirty.includes(sel.Name)) void meq.revertProfile(sel.Name); };
+  // annullando, la curva torna all'ultimo salvataggio trasformandosi: si vede cosa si è ripreso
+  const revert = () => {
+    if (!st.dirty.includes(sel.Name)) return;
+    morphOnce = true;
+    void meq.revertProfile(sel.Name);
+  };
   $('saveBtn').addEventListener('click', save);
   $('revertBtn').addEventListener('click', revert);
   document.addEventListener('keydown', e => {
@@ -648,6 +717,17 @@ function wire(): void {
   $('setup').addEventListener('pointerdown', e => { if (e.target === $('setup')) closeSetup(); });
 
   window.matchMedia('(resolution: 1dppx)').addEventListener('change', () => graph.refreshColors());
+  buildHint();
+}
+
+// I gesti del grafico, una pill per gesto: non cambiano mai, si disegnano una volta sola.
+function buildHint(): void {
+  $('hint').append(
+    pill('Trascina per alzare e abbassare', ICONS.drag),
+    pill('Ctrl: passi fini', ICONS.keys),
+    pill('Rotella: larghezza', ICONS.wheel),
+    pill('Doppio clic: azzera', ICONS.tap),
+  );
 }
 
 async function init(): Promise<void> {

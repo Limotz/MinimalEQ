@@ -127,18 +127,19 @@ impl Core {
         spec.set_channel(if own { Some(p.name.as_str()) } else { None });
     }
 
-    /// Stato del motore per la configurazione guidata: dove stai davvero sentendo l'audio e, se
-    /// il motore non ce la fa su quell'uscita, perché (`fallback`).
-    pub fn engine_where(&self) -> (Option<String>, Option<String>) {
+    /// Stato del motore per la configurazione guidata: dove stai davvero sentendo l'audio, se il
+    /// motore non ce la fa su quell'uscita perché (`fallback`), e cosa sta dicendo mentre non
+    /// suona ancora (terzo valore: si mostra solo se il motore non parte mai).
+    pub fn engine_where(&self) -> (Option<String>, Option<String>, Option<String>) {
         let e = &self.engine;
         let st = e.per_app();
         if st.fallback.is_some() {
-            return (None, st.fallback);
+            return (None, st.fallback, st.error);
         }
         if e.engine_config().on && e.new_engine_on() && st.running {
-            (Some(st.output), None)
+            (Some(st.output), None, None)
         } else {
-            (None, None)
+            (None, None, st.error)
         }
     }
 

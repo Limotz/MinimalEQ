@@ -40,6 +40,8 @@ pub struct EngineBase {
 pub struct EngineConfig {
     pub on: bool,
     pub park: Option<String>,
+    /// l'uscita su cui vuoi sentire, scelta dentro MinimalEQ (`None` = quella che usavi)
+    pub output: Option<String>,
     pub channels: Vec<EngineChannel>,
     /// uscita in modalità esclusiva: il profilo di base lo applica il motore stesso
     pub exclusive: bool,
@@ -70,6 +72,12 @@ pub struct EngineStatus {
     pub skipped: Vec<EngineSkipped>,
     pub mode: EngineMode,
     pub output: String,
+    /// id dell'uscita su cui sta suonando adesso
+    pub output_id: String,
+    /// id dell'uscita scelta: di solito è la stessa, diversa solo mentre quella scelta è staccata
+    pub chosen_id: String,
+    /// nome dell'uscita scelta: si sa anche quando è staccata e non compare più tra le uscite
+    pub chosen_name: String,
     pub format: String,
     pub hw_volume: bool,
     pub fallback: Option<String>,

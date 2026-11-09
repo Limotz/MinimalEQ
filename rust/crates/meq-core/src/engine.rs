@@ -11,8 +11,8 @@ use crate::api::{
 use crate::apply::Applier;
 use crate::dsp::effective_preamp;
 use crate::model::{
-    clone_profile, find_index, flat_profile, is_listenable_app, limits, unique_name, Band, Profile,
-    Settings,
+    clone_profile, find_index, flat_profile, is_listenable_app, limits, short_output_name,
+    unique_name, Band, Profile, Settings,
 };
 use crate::platform::{
     AppSnapshot, EngineBase, EngineChannel, EngineConfig, EngineStatus, Platform,
@@ -174,6 +174,10 @@ impl Engine {
                 .unwrap_or_default(),
             mode: st.map(|x| x.mode).unwrap_or(EngineMode::Shared),
             output: st.map(|x| x.output.clone()).unwrap_or_default(),
+            output_short: st.map(|x| short_output_name(&x.output).to_string()).unwrap_or_default(),
+            output_id: st.map(|x| x.output_id.clone()).unwrap_or_default(),
+            chosen_id: st.map(|x| x.chosen_id.clone()).unwrap_or_default(),
+            chosen_name: st.map(|x| x.chosen_name.clone()).unwrap_or_default(),
             format: st.map(|x| x.format.clone()).unwrap_or_default(),
             hw_volume: st.map(|x| x.hw_volume).unwrap_or(false),
             fallback: st.and_then(|x| x.fallback.clone()),
@@ -218,7 +222,33 @@ impl Engine {
                     self.push_engine();
                 }
             }
+            // L'uscita scelta può cambiare anche da fuori (menu del volume di Windows): quella
+            // che dice il motore è la verità, e MinimalEQ se la ricorda per il prossimo avvio.
+            // Niente `push_engine()`: è già quella che il motore sta usando.
+            let chosen = self
+                .engine_status
+                .as_ref()
+                .map(|st| st.chosen_id.clone())
+                .filter(|id| !id.is_empty());
+            if let Some(id) = chosen {
+                if Some(&id) != self.s.output.as_ref() {
+                    self.s.output = Some(id);
+                    self.save(false);
+                }
+            }
         }
+    }
+
+    /// Scegli tu dove sentire l'audio, dentro MinimalEQ: il motore ci sposta il suono e Windows
+    /// resta com'è (le app continuano a passare dal cavo).
+    pub fn set_output(&mut self, id: String) {
+        if self.s.output.as_deref() == Some(id.as_str()) {
+            return;
+        }
+        self.s.output = Some(id);
+        self.push_engine();
+        self.save(true);
+        self.mark_changed();
     }
 
     /// Ogni profilo (tranne il predefinito) con app collegate è un canale. Alla fine il motore
@@ -234,6 +264,7 @@ impl Engine {
             return EngineConfig {
                 on: false,
                 park: s.park_device.clone(),
+                output: s.output.clone(),
                 channels: Vec::new(),
                 exclusive,
                 base: None,
@@ -293,6 +324,7 @@ impl Engine {
         EngineConfig {
             on: true,
             park: s.park_device.clone(),
+            output: s.output.clone(),
             channels,
             exclusive,
             base: base_cfg,
@@ -339,12 +371,15 @@ impl Engine {
         }
     }
 
+    /// Il messaggio in basso nella finestra. Solo parole: lo stato (pronto, avvio, problema) lo
+    /// dice il pallino che l'interfaccia disegna accanto, da `kind` — non un carattere infilato
+    /// nel testo.
     fn engine_backend_status(&self) -> BackendStatus {
         let st = self.per_app();
         if let Some(why) = st.error.or(st.fallback) {
             return BackendStatus {
                 kind: BackendKind::Error,
-                message: format!("\u{26a0}   {why}"),
+                message: why,
                 action: None,
             };
         }
@@ -355,14 +390,17 @@ impl Engine {
                 action: None,
             };
         }
+        // Dove sta suonando, e basta: il pallino verde accanto dice già che funziona, e MinimalEQ
+        // non ha bisogno di ripetere il proprio nome. Il nome completo dell'uscita sta nel
+        // suggerimento e nelle impostazioni: qui ci va la parte che la distingue.
         let extra = if st.format.is_empty() {
             String::new()
         } else {
-            format!("   \u{b7}   {}", st.format)
+            format!(" \u{b7} {}", st.format)
         };
         BackendStatus {
             kind: BackendKind::Ready,
-            message: format!("\u{25cf}  MinimalEQ suona su «{}»{extra}", st.output),
+            message: format!("{}{extra}", st.output_short),
             action: None,
         }
     }
@@ -399,7 +437,7 @@ impl Engine {
 
     /// Una riga sola, e risponde a una domanda sola: **l'EQ sta funzionando adesso?**
     /// L'elenco delle app e il nome dell'uscita non stanno qui: le app sono già le loro icone
-    /// sotto il grafico, l'uscita (con formato e ritardo) è nel pannello delle impostazioni.
+    /// sotto il grafico, l'uscita (con il suo formato) è nel pannello delle impostazioni.
     pub fn status_text(&self) -> String {
         if self.s.bypass {
             return "EQ spento: senti l'audio originale".to_string();
@@ -521,6 +559,32 @@ impl Engine {
         auto
     }
 
+    /// Con l'EQ per app ogni app suona già col suo profilo: non c'è niente da cambiare
+    /// nell'audio. L'editor invece una scelta la deve fare, e la cosa sensata è mostrare il
+    /// profilo dell'app che stai usando adesso: se chiudi Spotify ma Edge è ancora aperto,
+    /// l'editor passa al profilo di Edge invece di restare su uno che non suona più.
+    fn follow_target(&mut self) -> Option<String> {
+        if !self.per_app_on() || !self.s.auto_switch || self.window_focused {
+            return None;
+        }
+        // 1) l'app con un profilo in primo piano; 2) una che sta suonando; 3) una ancora aperta
+        // (è questa che fa passare a Edge quando chiudi Spotify)
+        let exe = self.snap.foreground.as_deref().unwrap_or("");
+        let pick = |me: &Self, f: &dyn Fn(&Profile) -> bool| -> Option<String> {
+            me.s
+                .profiles
+                .iter()
+                .find(|p| p.name != me.s.default_profile && !p.apps.is_empty() && f(p))
+                .map(|p| p.name.clone())
+        };
+        let t = pick(self, &|p: &Profile| !exe.is_empty() && p.apps.iter().any(|a| a == exe))
+            .or_else(|| pick(self, &|p: &Profile| p.apps.iter().any(|a| self.snap.playing.contains(a))))
+            .or_else(|| pick(self, &|p: &Profile| self.any_app_running(p)))?;
+        // già lì: niente da fare (e nessuna app con un profilo aperta = l'editor resta dov'è,
+        // non torna indietro da solo)
+        (t != self.selected).then_some(t)
+    }
+
     pub fn evaluate(&mut self, force: bool) {
         let target = self.compute_target();
         let name = find_index(&self.s, Some(&target))
@@ -534,6 +598,12 @@ impl Engine {
         // col cambio automatico l'editor segue il profilo attivo, se non ci stai lavorando
         if changed && self.s.auto_switch && !self.window_focused {
             self.selected = self.active.clone();
+        }
+        // con l'EQ per app il profilo attivo non cambia mai (è quello di base): l'editor segue
+        // l'app che stai usando
+        if let Some(follow) = self.follow_target() {
+            self.selected = follow;
+            self.mark_changed();
         }
         if force || changed {
             self.mark_changed();
@@ -1051,6 +1121,63 @@ mod tests {
         snap.running.insert("spotify.exe".into());
         e.on_snapshot(snap);
         assert_eq!(e.active, "Musica");
+    }
+
+    /// Con l'EQ per app l'audio non cambia profilo (ogni app ha il suo canale), ma l'editor deve
+    /// mostrare l'app che stai usando: chiuso Spotify, se Edge è ancora aperto si passa al suo.
+    #[test]
+    fn con_leq_per_app_leditor_segue_lapp_rimasta() {
+        let per_app = Arc::new(FakePerApp(Mutex::new(None)));
+        let raw = serde_json::json!({
+            "Profiles": [
+                { "Name": "Predefinito" },
+                { "Name": "Musica", "Apps": ["spotify.exe"] },
+                { "Name": "Video", "Apps": ["msedge.exe"] },
+            ],
+            "DefaultProfile": "Predefinito",
+            "AutoSwitch": true,
+        });
+        let mut e = Engine::new(sanitize_settings(Some(&raw)), platform(Some(per_app)), None);
+        e.start();
+
+        let mut snap = AppSnapshot::default();
+        snap.foreground = Some("spotify.exe".into());
+        snap.running.insert("spotify.exe".into());
+        snap.running.insert("msedge.exe".into());
+        e.on_snapshot(snap);
+        // l'audio resta sul profilo di base: l'EQ per app non "cambia profilo"
+        assert_eq!(e.active, "Predefinito");
+        assert_eq!(e.selected, "Musica");
+
+        // Spotify chiuso, Edge ancora aperto: l'editor passa al profilo di Edge
+        let mut snap = AppSnapshot::default();
+        snap.running.insert("msedge.exe".into());
+        e.on_snapshot(snap);
+        assert_eq!(e.active, "Predefinito");
+        assert_eq!(e.selected, "Video");
+
+        // niente app con un profilo: l'editor resta dov'è invece di saltare al predefinito
+        e.on_snapshot(AppSnapshot::default());
+        assert_eq!(e.selected, "Video");
+    }
+
+    /// mentre lavori nella finestra l'editor non si muove da solo
+    #[test]
+    fn con_la_finestra_in_primo_piano_leditor_non_salta() {
+        let per_app = Arc::new(FakePerApp(Mutex::new(None)));
+        let raw = serde_json::json!({
+            "Profiles": [{ "Name": "Predefinito" }, { "Name": "Musica", "Apps": ["spotify.exe"] }],
+            "DefaultProfile": "Predefinito",
+            "AutoSwitch": true,
+        });
+        let mut e = Engine::new(sanitize_settings(Some(&raw)), platform(Some(per_app)), None);
+        e.start();
+        e.window_focused = true;
+        let mut snap = AppSnapshot::default();
+        snap.foreground = Some("spotify.exe".into());
+        snap.running.insert("spotify.exe".into());
+        e.on_snapshot(snap);
+        assert_eq!(e.selected, "Predefinito");
     }
 
     #[test]

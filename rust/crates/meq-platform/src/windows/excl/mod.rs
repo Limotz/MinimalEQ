@@ -52,9 +52,9 @@ impl PerAppEngine for Router {
         }
         *on = cfg.on;
         if cfg.on {
-            self.native.configure(true, cfg.channels.clone(), cfg.base.clone());
+            self.native.configure(true, cfg.channels.clone(), cfg.base.clone(), cfg.output.clone());
         } else {
-            self.native.configure(false, Vec::new(), None);
+            self.native.configure(false, Vec::new(), None, cfg.output.clone());
         }
     }
 

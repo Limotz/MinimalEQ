@@ -5,27 +5,28 @@ import { DEFAULT_FREQS, DEFAULT_Q, type Band } from '../shared/model';
 import { fmtFreq } from '../shared/dsp';
 import { EqGraph } from './graph';
 import { appIconEl, type AppInfo } from './appinfo';
+import { $, el, ICONS, pill, svgIcon, type IconPath } from './ui';
 
 const MIN_SECONDS = 30;
 
 type Phase = 'choose' | 'listen' | 'result';
 type Concrete = AnalysisProposal['goal'];
 
-const GOALS: ReadonlyArray<[AnalysisGoal, string, string]> = [
-  ['smart', 'Intelligente', 'riconosce l\'audio e sceglie da solo'],
-  ['balanced', 'Bilanciato', 'suono naturale, per la musica'],
-  ['competitive', 'Competitivo', 'passi e dettagli in risalto'],
-  ['cinematic', 'Cinematico', 'più bassi e atmosfera'],
+// obiettivo: icona, nome, una riga che dice a chi serve
+const GOALS: ReadonlyArray<[AnalysisGoal, IconPath, string, string]> = [
+  ['smart', ICONS.spark, 'Intelligente', 'Riconosce l\'audio e sceglie da solo'],
+  ['balanced', ICONS.scales, 'Bilanciato', 'Suono naturale, per la musica'],
+  ['competitive', ICONS.target, 'Competitivo', 'Passi e dettagli in risalto'],
+  ['cinematic', ICONS.film, 'Cinematico', 'Più bassi e atmosfera'],
 ];
 const GOAL_NAME: Record<Concrete, string> = { balanced: 'Bilanciato', competitive: 'Competitivo', cinematic: 'Cinematico' };
 
-const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string) => {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (text !== undefined) e.textContent = text;
-  return e;
-};
+// i tre passi, come li vede chi li fa
+const STEPS: ReadonlyArray<[Phase, string]> = [
+  ['choose', 'Scegli'],
+  ['listen', 'Ascolta'],
+  ['result', 'Profilo'],
+];
 
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
@@ -98,8 +99,26 @@ export class AnalysisDialog {
     $('anSecond').textContent = p === 'choose' ? 'Chiudi' : p === 'listen' ? 'Annulla' : 'Ripeti';
     if (p === 'choose') { this.listen = null; void this.refreshApps(); this.startPoll(); } else this.stopPoll();
     if (p === 'listen') this.drawBars();
+    this.renderSteps();
     this.renderGoals();
     this.renderStatus();
+  }
+
+  // ---------- i tre passi ----------
+
+  private renderSteps(): void {
+    const box = $('anSteps');
+    box.replaceChildren();
+    const now = STEPS.findIndex(([p]) => p === this.phase);
+    STEPS.forEach(([, name], i) => {
+      const state = i < now ? 'done' : i === now ? 'now' : 'todo';
+      const li = el('li', `an-step ${state}`);
+      const badge = el('span', 'an-step-badge');
+      if (state === 'done') badge.appendChild(svgIcon(ICONS.check));
+      else badge.textContent = String(i + 1);
+      li.append(badge, el('span', 'an-step-name', name));
+      box.appendChild(li);
+    });
   }
 
   private async onMain(): Promise<void> {
@@ -148,7 +167,9 @@ export class AnalysisDialog {
     const box = $('anApps');
     box.replaceChildren();
     if (this.apps.length === 0) {
-      box.appendChild(el('p', 'an-empty', 'Nessuna app sta suonando. Avvia il gioco o la musica: comparirà qui da sola.'));
+      const empty = el('div', 'an-empty');
+      empty.append(svgIcon(ICONS.ear), el('span', '', 'Nessuna app sta suonando: avvia il gioco o la musica e comparirà qui da sola.'));
+      box.appendChild(empty);
       return;
     }
     for (const exe of this.apps.slice(0, 6)) {
@@ -168,21 +189,20 @@ export class AnalysisDialog {
     return b;
   }
 
-  private option(title: string, detail: string, selected: boolean): HTMLButtonElement {
-    const b = el('button', 'an-opt' + (selected ? ' sel' : ''));
-    b.setAttribute('aria-pressed', String(selected));
-    b.append(el('span', 'radio'), el('span', 'an-opt-title', title), el('span', 'an-opt-detail', detail));
-    return b;
-  }
-
   // ---------- obiettivo ----------
 
+  // Una scheda per obiettivo: icona, nome, una riga. Si sceglie guardando, non leggendo.
   private renderGoals(): void {
     const box = $('anGoals');
     box.replaceChildren();
-    for (const [id, name, detail] of GOALS) {
+    for (const [id, icon, name, detail] of GOALS) {
       const chosen = id === 'smart' && this.phase === 'result' ? this.results.smart : undefined;
-      const b = this.option(name, chosen ? `ha scelto ${GOAL_NAME[chosen.goal]}` : detail, id === this.goal);
+      const b = el('button', 'an-goal' + (id === this.goal ? ' sel' : ''));
+      b.type = 'button';
+      b.setAttribute('aria-pressed', String(id === this.goal));
+      const head = el('span', 'an-goal-head');
+      head.append(svgIcon(icon), el('span', 'an-goal-name', name));
+      b.append(head, el('span', 'an-goal-detail', chosen ? `Ha scelto ${GOAL_NAME[chosen.goal]}` : detail));
       b.addEventListener('click', () => this.pickGoal(id));
       box.appendChild(b);
     }
@@ -222,33 +242,73 @@ export class AnalysisDialog {
     const r = this.results[this.goal];
     if (!r) return;
     this.bands = DEFAULT_FREQS.map((f, i) => ({ Freq: f, Gain: r.gains[i] ?? 0, Q: DEFAULT_Q }));
-    this.graph.setBands(this.bands);
-    $('anRecognized').textContent = this.goal === 'smart' && r.recognized
-      ? `Riconosciuto: ${r.recognized}   →   ${GOAL_NAME[r.goal]}`
-      : `Obiettivo: ${GOAL_NAME[r.goal]}`;
+    // cambiando obiettivo la curva proposta si trasforma: si vede la differenza tra uno e l'altro
+    this.graph.setBands(this.bands, true);
+    // cosa ha capito e cosa ne è uscito: due pill, non una frase con le frecce dentro
+    const box = $('anRecognized');
+    box.replaceChildren();
+    if (this.goal === 'smart' && r.recognized) {
+      box.append(pill(`Riconosciuto: ${r.recognized}`, ICONS.spark, 'on'));
+    }
+    const icon = GOALS.find(([id]) => id === r.goal)?.[1] ?? ICONS.target;
+    box.append(pill(GOAL_NAME[r.goal], icon));
     this.renderStatus();
   }
 
+  // Lo stato in pill: un'icona e due parole per fatto, invece di due righe di testo con dentro
+  // punti e a capo. Un problema non è uno stato: ha il suo posto, sopra (`anError`).
   private renderStatus(): void {
     const s = $('anStatus');
     const main = $<HTMLButtonElement>('anMain');
-    s.classList.toggle('err', !!this.error && this.phase === 'choose');
+    s.replaceChildren();
+    this.renderError();
     if (this.phase === 'choose') {
-      s.textContent = this.error || (this.app ? `Pronto ad ascoltare ${this.niceName(this.app)}. Servono almeno ${MIN_SECONDS} secondi di audio.` : '');
+      if (this.app) s.append(pill(`Servono ${MIN_SECONDS} s di audio`, ICONS.clock));
       main.disabled = !this.app;
-    } else if (this.phase === 'listen') {
-      const useful = this.listen?.useful ?? 0, total = this.listen?.total ?? 0;
-      s.textContent = `In ascolto: ${this.niceName(this.app ?? '')}   ·   audio utile ${clock(useful)} su ${clock(total)}\n`
-        + (useful < MIN_SECONDS ? `Ancora ${Math.ceil(MIN_SECONDS - useful)} s di audio prima di poter calcolare.`
-          : 'Puoi fermare quando vuoi (si ferma da solo dopo 10 minuti).');
-      main.disabled = useful < MIN_SECONDS;
-    } else {
-      const app = this.app ?? '';
-      const old = this.state().settings.Profiles.find(p => p.Apps.includes(app));
-      s.textContent = `Il profilo verrà collegato a ${app}: si attiverà da solo quando lo usi.`
-        + (old ? `\nOra ${app} è collegata a "${old.Name}": passerà a questo profilo nuovo.` : '');
-      main.disabled = false;
+      return;
     }
+    if (this.phase === 'listen') {
+      const useful = this.listen?.useful ?? 0;
+      const left = Math.ceil(MIN_SECONDS - useful);
+      s.append(left > 0
+        ? pill(`Ancora ${left} s di audio`, ICONS.clock)
+        : pill('Pronto: puoi fermare quando vuoi', ICONS.check, 'ok'));
+      main.disabled = useful < MIN_SECONDS;
+      this.renderMeter();
+      return;
+    }
+    const app = this.app ?? '';
+    const name = this.niceName(app);
+    const old = this.state().settings.Profiles.find(p => p.Apps.includes(app));
+    const link = pill(`Si collega a ${name}`, ICONS.link);
+    link.title = `Il profilo nuovo si attiverà da solo quando usi ${name}.`;
+    s.append(link);
+    if (old) {
+      const moved = pill(`Ora su ${old.Name}`, ICONS.alert, 'warn');
+      moved.title = `${name} è collegata al profilo «${old.Name}»: passerà a questo nuovo.`;
+      s.append(moved);
+    }
+    main.disabled = false;
+  }
+
+  private renderError(): void {
+    const box = $('anError');
+    const show = !!this.error && this.phase === 'choose';
+    box.replaceChildren();
+    box.hidden = !show;
+    if (show) box.append(svgIcon(ICONS.alert), el('span', '', this.error));
+  }
+
+  // Quanto manca, visto: la barra si riempie fino ai 30 secondi di audio utile e poi diventa
+  // verde. È l'unica cosa che conta mentre l'app ascolta.
+  private renderMeter(): void {
+    const useful = this.listen?.useful ?? 0, total = this.listen?.total ?? 0;
+    const k = Math.max(0, Math.min(1, useful / MIN_SECONDS));
+    const fill = $('anMeterFill');
+    fill.style.width = `${(k * 100).toFixed(1)}%`;
+    fill.classList.toggle('ok', k >= 1);
+    $('anMeterLabel').textContent = `In ascolto: ${this.niceName(this.app ?? '')}`;
+    $('anMeterTime').textContent = `${clock(useful)} di audio utile · ${clock(total)} in tutto`;
   }
 
   // ---------- barre dal vivo ----------

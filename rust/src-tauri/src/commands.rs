@@ -455,6 +455,28 @@ pub fn set_park_device(app: AppHandle, shared: State<'_, Shared>, id: String) ->
     Ok(())
 }
 
+/// L'uscita su cui vuoi sentire l'audio, scelta dentro MinimalEQ.
+#[tauri::command]
+pub fn set_output(app: AppHandle, shared: State<'_, Shared>, id: String) -> R<()> {
+    let v = str_ok(&id)?.to_string();
+    {
+        let mut c = shared.lock();
+        // solo un'uscita collegata adesso, e mai il cavo: da lì l'audio tornerebbe su se stesso
+        let ok = c
+            .engine
+            .per_app()
+            .devices
+            .iter()
+            .any(|d| d.id == v && !d.name.to_lowercase().starts_with("cable "));
+        if !ok {
+            return Err("uscita non valida".into());
+        }
+        c.engine.set_output(v);
+    }
+    emit::state(&app, &shared);
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn set_autostart(app: AppHandle, shared: State<'_, Shared>, on: bool) -> R<()> {
     let core = shared.inner().clone();

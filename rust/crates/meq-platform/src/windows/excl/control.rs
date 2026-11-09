@@ -29,6 +29,8 @@ struct Cfg {
     on: bool,
     channels: Vec<EngineChannel>,
     base: Option<EngineBase>,
+    /// l'uscita scelta dentro MinimalEQ (`None` = quella che usavi)
+    output: Option<String>,
 }
 
 struct Wanted {
@@ -83,10 +85,16 @@ impl NativeEngine {
     }
 
     /// `on` = il motore nuovo deve suonare (EQ per app acceso e motore nuovo scelto)
-    pub fn configure(self: &Arc<Self>, on: bool, channels: Vec<EngineChannel>, base: Option<EngineBase>) {
+    pub fn configure(
+        self: &Arc<Self>,
+        on: bool,
+        channels: Vec<EngineChannel>,
+        base: Option<EngineBase>,
+        output: Option<String>,
+    ) {
         {
             let mut w = self.want.lock();
-            w.cfg = Cfg { on, channels, base };
+            w.cfg = Cfg { on, channels, base, output };
             w.changed = true;
             if on {
                 *self.off.lock() = false;
@@ -131,6 +139,10 @@ impl NativeEngine {
         let me = Arc::clone(self);
         let _ = std::thread::Builder::new().name("motore nuovo".into()).spawn(move || {
             let _com = Com::init();
+            // si scrive subito: se il motore non arriva mai a suonare, il registro dice almeno
+            // fin dove è arrivato (il giro dopo scrive da solo una volta al secondo)
+            log::add("motore: controllo avviato".into());
+            log::flush();
             // un'uscita predefinita rimasta su CABLE da una chiusura brusca torna com'era
             restore_defaults(&me.exe);
             let mut ctl = Control::new(me.exe.clone());
@@ -287,6 +299,12 @@ struct Control {
     aligner: Aligner,
     cfg: Cfg,
     started_at: Instant,
+    /// ultimo motivo scritto nel registro: non si ripete a ogni giro
+    last_note: Option<String>,
+    /// uscita appena chiesta da MinimalEQ: si applica al primo giro utile, poi è storia
+    want_out: Option<String>,
+    /// uscite viste all'ultimo giro: dicono se l'audio del PC è cambiato
+    last_outs: Vec<String>,
 }
 
 impl Control {
@@ -317,6 +335,9 @@ impl Control {
             aligner: Aligner::new(),
             cfg: Cfg::default(),
             started_at: Instant::now(),
+            last_note: None,
+            last_outs: Vec::new(),
+            want_out: None,
         }
     }
 
@@ -346,6 +367,35 @@ impl Control {
         self.names.iter().find(|(i, _)| i == id).map(|(_, n)| n.clone()).unwrap_or_else(|| id.to_string())
     }
 
+    /// Si chiude la presa sull'audio di Windows: al giro dopo se ne apre una nuova. Serve quando
+    /// qualcosa cambia sotto (un driver installato adesso, il servizio audio riavviato): quella
+    /// di prima resta morta e non vedrebbe mai quello che è arrivato dopo. I nomi già letti si
+    /// tengono: sono quelli veri (si memorizzano solo quando Windows li dà davvero).
+    fn forget_audio(&mut self) {
+        self.en = None;
+    }
+
+    /// `true` se l'elenco delle uscite non è più quello dell'ultimo giro: si riparte da una presa
+    /// nuova sull'audio di Windows (quella di prima, dopo un riavvio del servizio audio, è morta).
+    fn audio_changed(&mut self) -> bool {
+        self.forget_audio();
+        let Ok(en) = wasapi::enumerator() else { return false };
+        let ids: Vec<String> = wasapi::outputs(&en).into_iter().map(|(id, _)| id).collect();
+        self.en = Some(en);
+        let changed = ids != self.last_outs;
+        self.last_outs = ids;
+        changed
+    }
+
+    /// una riga nel registro solo quando il motivo cambia (il giro è una volta al secondo)
+    fn note(&mut self, msg: &str) {
+        if self.last_note.as_deref() == Some(msg) {
+            return;
+        }
+        self.last_note = Some(msg.to_string());
+        log::add(msg.to_string());
+    }
+
     fn plan(&self, rate: u32) -> Arc<Plan> {
         let base = match &self.cfg.base {
             Some(b) => FilterSet::new(&b.filters, b.gain, rate),
@@ -364,6 +414,14 @@ impl Control {
     }
 
     fn set_cfg(&mut self, cfg: Cfg) {
+        // Hai scelto un'uscita dentro MinimalEQ: è una richiesta, e vale una volta. Non si
+        // riapplica a ogni giro, altrimenti litigherebbe con la scelta fatta dal menu del volume
+        // di Windows (che per il motore è altrettanto valida: è sempre la tua).
+        if cfg.output != self.cfg.output {
+            if let Some(id) = cfg.output.clone() {
+                self.want_out = Some(id);
+            }
+        }
         self.cfg = cfg;
         if let (Some(sh), Some(f)) = (&self.shared, &self.format) {
             *sh.plan.lock() = self.plan(f.rate);
@@ -375,8 +433,14 @@ impl Control {
     }
 
     fn start_pipeline(&mut self, failed: &Mutex<Option<String>>) {
-        let (Some(en), Some(id)) = (&self.en, self.out_id.clone()) else { return };
-        let Some(dev) = wasapi::device(en, &id) else { return };
+        let (Some(en), Some(id)) = (self.en.clone(), self.out_id.clone()) else { return };
+        let Some(dev) = wasapi::device(&en, &id) else {
+            // l'uscita c'era nell'elenco ma non si apre: la presa sull'audio di Windows non vale
+            // più (servizio audio riavviato). Si riparte da zero al giro dopo, senza restare fermi.
+            self.note("uscita non apribile: ricontrollo l'audio di Windows");
+            self.forget_audio();
+            return;
+        };
         let f = match OutFormat::pick(&dev) {
             Ok(f) => f,
             Err(why) => {
@@ -439,6 +503,21 @@ impl Control {
         self.format = None;
     }
 
+    /// L'uscita su cui vuoi sentire, da qualunque parte tu l'abbia scelta (MinimalEQ o il menu
+    /// del volume di Windows): diventa l'uscita vera, si ricorda, e il suono riparte lì.
+    fn choose(&mut self, id: Option<String>, cable: &str) {
+        self.out_id = id.clone();
+        if let Some(s) = self.saved.as_mut() {
+            s[0] = id.clone();
+            s[1] = id.clone();
+            if self.manage_comm {
+                s[2] = id;
+            }
+        }
+        save_state(self.saved.as_ref().unwrap(), cable, &self.exe);
+        self.stop_pipeline();
+    }
+
     fn stop_all(&mut self) {
         self.stop_pipeline();
         if self.saved.is_some() {
@@ -450,9 +529,20 @@ impl Control {
 
     fn tick(&mut self, cfg: &Cfg, failed: &Mutex<Option<String>>) -> EngineStatus {
         let mut error: Option<String> = None;
-        if !cfg.on || failed.lock().is_some() {
+        if !cfg.on {
             self.stop_all();
             return self.status(None, failed);
+        }
+        if failed.lock().is_some() {
+            self.stop_all();
+            // Il motore si è arreso su quest'uscita. Se da allora l'audio del PC è cambiato
+            // (VB-CABLE installato adesso, cuffie collegate, servizio audio riavviato) vale la
+            // pena riprovare subito: non si resta fermi fino al riavvio del PC.
+            if !self.audio_changed() {
+                return self.status(None, failed);
+            }
+            *failed.lock() = None;
+            self.note("l'audio del PC è cambiato: il motore riprova");
         }
         if self.en.is_none() {
             match wasapi::enumerator() {
@@ -466,19 +556,40 @@ impl Control {
         let outs: Vec<String> = wasapi::outputs(&en)
             .into_iter()
             .map(|(id, d)| {
+                // il nome si tiene solo quando Windows lo dà davvero: un dispositivo appena
+                // installato può non averlo ancora pronto, e un nome sbagliato resterebbe per
+                // sempre (VB-CABLE non riconosciuto fino al riavvio)
                 if !self.names.iter().any(|(i, _)| *i == id) {
-                    let n = wasapi::friendly_name(&d).unwrap_or_else(|| id.clone());
-                    self.names.push((id.clone(), n));
+                    if let Some(n) = wasapi::friendly_name(&d) {
+                        self.names.push((id.clone(), n));
+                    }
                 }
                 id
             })
             .collect();
+        self.last_outs = outs.clone();
         self.cable_id = outs.iter().find(|id| self.name(id).to_lowercase().starts_with("cable input")).cloned();
         let Some(cable) = self.cable_id.clone() else {
             self.stop_all();
+            // Niente cavo: può essere davvero assente, oppure questa presa sull'audio di Windows
+            // non vale più (l'installazione di VB-CABLE riavvia il servizio audio: le interfacce
+            // aperte prima restano morte e non vedranno mai il cavo nuovo). Si riparte da zero al
+            // giro dopo: se il cavo c'è, il motore si avvia da solo senza riavviare il PC.
+            let seen = if outs.is_empty() {
+                "nessuna".to_string()
+            } else {
+                outs.iter().map(|o| self.name(o)).collect::<Vec<_>>().join(", ")
+            };
+            self.forget_audio();
+            self.note(&format!(
+                "nessun VB-CABLE tra le uscite ({seen}): ricontrollo l'audio di Windows"
+            ));
             return self.status(Some("serve VB-CABLE (Impostazioni → Configurazione audio)".into()), failed);
         };
         let real = |me: &Self, id: Option<&str>| id.is_some_and(|id| outs.iter().any(|o| o == id) && !is_cable(&me.name(id)));
+
+        // l'uscita chiesta da MinimalEQ, se è davvero collegata adesso
+        let want = self.want_out.take().filter(|id| real(self, Some(id)));
 
         let def = wasapi::defaults(&en);
         if self.saved.is_none() {
@@ -499,11 +610,11 @@ impl Control {
                     saved[r] = def[r].clone();
                 }
             }
-            let prev = if real(self, saved[0].as_deref()) {
-                saved[0].clone()
-            } else {
-                outs.iter().find(|o| real(self, Some(o))).cloned()
-            };
+            // all'avvio vale l'uscita che hai scelto l'ultima volta dentro MinimalEQ
+            let prev = want
+                .clone()
+                .or_else(|| saved[0].clone().filter(|s| real(self, Some(s))))
+                .or_else(|| outs.iter().find(|o| real(self, Some(o))).cloned());
             let Some(prev) = prev else {
                 return self.status(Some("nessuna uscita audio a cui mandare il suono".into()), failed);
             };
@@ -518,19 +629,13 @@ impl Control {
             save_state(&saved, &cable, &self.exe);
             self.saved = Some(saved);
             self.out_id = Some(prev);
+        } else if let Some(w) = want.filter(|w| Some(w) != self.saved.as_ref().unwrap()[0].as_ref()) {
+            // hai scelto l'uscita dentro MinimalEQ
+            log::add(format!("uscita scelta da MinimalEQ: {}", self.name(&w)));
+            self.choose(Some(w), &cable);
         } else if def[0].as_deref() != Some(cable.as_str()) && real(self, def[0].as_deref()) && def[0] != self.out_id {
-            // hai scelto un'altra uscita dal menu del volume di Windows: diventa l'uscita vera
-            let d = def[0].clone();
-            self.out_id = d.clone();
-            if let Some(s) = self.saved.as_mut() {
-                s[0] = d.clone();
-                s[1] = d.clone();
-                if self.manage_comm {
-                    s[2] = d;
-                }
-            }
-            save_state(self.saved.as_ref().unwrap(), &cable, &self.exe);
-            self.stop_pipeline();
+            // hai scelto un'altra uscita dal menu del volume di Windows: vale come quella scelta qui
+            self.choose(def[0].clone(), &cable);
         } else if self.out_id != self.saved.as_ref().unwrap()[0] && real(self, self.saved.as_ref().unwrap()[0].as_deref()) {
             // l'uscita scelta è tornata (DAC ricollegato, cuffie Bluetooth riconnesse): si torna lì
             self.stop_pipeline();
@@ -728,6 +833,8 @@ impl Control {
 
     fn status(&self, err: Option<String>, failed: &Mutex<Option<String>>) -> EngineStatus {
         let running = self.render.as_ref().is_some_and(|h| !h.is_finished());
+        // l'uscita scelta si sa anche quando è staccata: il nome resta in memoria
+        let chosen = self.saved.as_ref().and_then(|s| s[0].clone());
         let sh = self.shared.as_ref();
         let mut seen = HashSet::new();
         let apps = self
@@ -743,12 +850,13 @@ impl Control {
             })
             .collect();
         EngineStatus {
+            // solo le uscite collegate adesso: è l'elenco da cui si sceglie
             devices: self
-                .names
+                .last_outs
                 .iter()
-                .map(|(id, n)| AudioDevice {
+                .map(|id| AudioDevice {
                     id: id.clone(),
-                    name: n.clone(),
+                    name: self.name(id),
                     default: Some(id) == self.cable_id.as_ref() && self.saved.is_some(),
                 })
                 .collect(),
@@ -759,6 +867,9 @@ impl Control {
             skipped: self.skipped.iter().map(|(a, w)| EngineSkipped { app: a.clone(), why: *w }).collect(),
             mode: EngineMode::Exclusive,
             output: if running { self.out_name.clone() } else { String::new() },
+            output_id: self.out_id.clone().unwrap_or_default(),
+            chosen_id: chosen.clone().unwrap_or_default(),
+            chosen_name: chosen.map(|id| self.name(&id)).unwrap_or_default(),
             format: if running { self.format.map(|f| f.describe()).unwrap_or_default() } else { String::new() },
             hw_volume: running && sh.is_some_and(|s| s.hw_volume.load(Ordering::Acquire)),
             fallback: failed.lock().clone(),

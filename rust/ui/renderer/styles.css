@@ -48,8 +48,10 @@
 .msg-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 .msg-btn {
   min-width: 78px; padding: 7px 14px; border: 0; border-radius: 8px; font-size: 12.5px;
-  background: var(--hover); color: var(--text); transition: background .12s;
+  background: var(--hover); color: var(--text);
+  transition: background .12s, transform .1s cubic-bezier(.2, .8, .3, 1);
 }
+.msg-btn:active { transform: scale(.97); }
 .msg-btn:hover { background: color-mix(in srgb, var(--hover) 80%, var(--text)); }
 .msg-btn.primary { background: var(--wave); color: #fff; font-weight: 600; }
 .msg-btn.primary:hover { background: color-mix(in srgb, var(--wave) 85%, #fff); }
@@ -89,7 +91,12 @@ button { cursor: pointer; }
   width: 40px; height: 40px; border: 0; border-radius: 50%; background: transparent; display: grid; place-items: center;
   transition: background-color .15s;
 }
-.gear svg { width: 22px; height: 22px; fill: none; stroke: var(--text); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.gear svg {
+  width: 22px; height: 22px; fill: none; stroke: var(--text); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
+  transition: transform .25s cubic-bezier(.2, .8, .3, 1);
+}
+/* l'ingranaggio gira di un dente quando il pannello è aperto: si capisce che è lui ad averlo aperto */
+.gear[aria-expanded="true"] svg { transform: rotate(30deg); }
 .gear:hover { background: color-mix(in srgb, var(--wave) 35%, transparent); }
 .gear[aria-expanded="true"] { background: color-mix(in srgb, var(--wave) 24%, transparent); }
 
@@ -127,10 +134,12 @@ button { cursor: pointer; }
 }
 .icon-btn {
   width: 34px; height: 34px; border: 0; border-radius: 9px; background: var(--card); color: var(--text);
-  display: grid; place-items: center; padding: 0; transition: background-color .12s, color .12s, opacity .12s, box-shadow .12s;
+  display: grid; place-items: center; padding: 0;
+  transition: background-color .12s, color .12s, opacity .12s, box-shadow .12s, transform .1s cubic-bezier(.2, .8, .3, 1);
 }
 .icon-btn svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .icon-btn:hover:not(:disabled) { background: var(--hover); }
+.icon-btn:active:not(:disabled) { transform: scale(.94); }
 .icon-btn:disabled { opacity: .35; cursor: default; }
 .icon-btn.save:not(:disabled) { background: var(--wave); color: #fff; box-shadow: 0 0 0 3px color-mix(in srgb, var(--wave) 22%, transparent); }
 .icon-btn.save:hover:not(:disabled) { background: color-mix(in srgb, var(--wave) 85%, #fff); }
@@ -143,6 +152,7 @@ button { cursor: pointer; }
   color: var(--text);
   background: color-mix(in srgb, #eab308 14%, transparent);
   border: 1px solid color-mix(in srgb, #eab308 38%, transparent);
+  animation: rise .18s cubic-bezier(.2, .8, .3, 1);
 }
 
 /* Stato dell'EQ: una riga breve con un pallino che ne dice lo stato a colpo d'occhio.
@@ -195,7 +205,10 @@ button { cursor: pointer; }
 .spec-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
 .spec-btn:hover { background: var(--hover); color: var(--text); }
 .spec-btn[aria-pressed="true"] { color: var(--wave); background: color-mix(in srgb, var(--wave) 16%, transparent); }
-.hint { margin: 8px 0 0 2px; color: var(--sub); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* I gesti del grafico: quattro pill invece di una riga di istruzioni tagliata a metà. Mentre
+   lavori sulla curva si fanno da parte: hai già capito come si fa. */
+.hint { margin: 10px 0 0 2px; min-height: 24px; transition: opacity .2s; }
+body.dragging .hint { opacity: .3; }
 
 .pre-row { display: flex; align-items: center; gap: 0; margin-top: 18px; height: 30px; }
 .pre-label { width: 198px; font-weight: 600; font-size: 13.5px; padding-left: 2px; white-space: pre; }
@@ -214,34 +227,97 @@ button { cursor: pointer; }
 .caps { color: var(--sub); font-size: 10.5px; font-weight: 600; letter-spacing: .04em; padding-left: 2px; }
 .btn {
   height: 30px; padding: 0 18px; border: 0; border-radius: 8px; background: var(--card); white-space: nowrap;
-  transition: background-color .12s;
+  transition: background-color .12s, transform .1s cubic-bezier(.2, .8, .3, 1);
 }
 .btn:hover { background: var(--hover); }
-.btn:active { background: var(--line); }
+.btn:active:not(:disabled) { background: var(--line); transform: scale(.97); }
 #addApp { width: 150px; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; min-height: 44px; max-height: 76px; overflow-y: auto; align-content: flex-start; }
-.chips-note { flex-basis: 100%; margin: 0; color: var(--sub); font-size: 12px; padding: 0 2px; }
-.chips .empty { color: var(--sub); font-size: 12px; padding: 6px 2px 0; }
-.chip { height: 32px; padding: 0 12px 0 7px; border: 0; border-radius: 8px; background: var(--card); display: inline-flex; align-items: center; gap: 8px; max-width: 260px; }
+/* nessuna app collegata: una riga con l'icona, non una frase lasciata lì */
+.chips-empty {
+  display: flex; align-items: center; gap: 9px; height: 32px; padding: 0 2px;
+  color: var(--sub); font-size: 12px;
+}
+.chips-empty svg {
+  width: 16px; height: 16px; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
+.chip {
+  height: 32px; padding: 0 12px 0 7px; border: 0; border-radius: 8px; background: var(--card);
+  display: inline-flex; align-items: center; gap: 8px; max-width: 260px;
+  transition: background-color .12s, transform .12s cubic-bezier(.2, .8, .3, 1);
+}
+/* l'EQ si è fatto da parte per questa app (microfono, chiamata): si vede, senza allarmare */
+.chip.paused .chip-icon img, .chip.paused .chip-icon.letter { filter: grayscale(1); opacity: .75; }
+.chip-tag {
+  flex: none; padding: 2px 7px; border-radius: 999px; background: var(--hover); color: var(--sub);
+  font-size: 10px; font-weight: 600; letter-spacing: .02em; white-space: nowrap;
+}
 .chip-icon { width: 20px; height: 20px; flex: none; border-radius: 5px; display: grid; place-items: center; overflow: hidden; }
 .chip-icon img { width: 18px; height: 18px; image-rendering: -webkit-optimize-contrast; }
 .chip-icon.letter { background: var(--hover); color: var(--sub); font-size: 11px; font-weight: 700; }
 .chip-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chip:hover { background: var(--hover); }
-.chip .x { color: var(--sub); font-size: 11px; }
+.chip:active { transform: scale(.97); }
+.chip .x { color: var(--sub); font-size: 11px; transition: color .12s; }
 .chip:hover .x { color: var(--text); }
 
 .footer { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 8px; min-height: 34px; }
-#footer { color: var(--sub); font-size: 12px; padding-left: 2px; }
-#footer.ok { color: var(--ok); }
-#footer.err { color: var(--accent); }
+/* Messaggio in basso: stesso linguaggio della riga di stato — un pallino e poche parole.
+   Lo stato arriva da data-state, non da un carattere dentro il testo. */
+#footer {
+  color: var(--sub); font-size: 12px; padding-left: 2px;
+  display: flex; align-items: baseline; gap: 9px; min-width: 0;
+}
+#footer::before {
+  content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; transform: translateY(-1px);
+  background: var(--sub); transition: background-color .15s, box-shadow .15s;
+}
+#footer[data-state="none"]::before, #footer:empty::before { display: none; }
+#footer[data-state="ok"] { color: var(--ok); }
+#footer[data-state="ok"]::before { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 18%, transparent); }
+#footer[data-state="err"] { color: var(--accent); }
+#footer[data-state="err"]::before { background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent); }
+#footer[data-state="warn"]::before { background: #eab308; box-shadow: 0 0 0 3px color-mix(in srgb, #eab308 20%, transparent); }
+#footer[data-state="wait"]::before { animation: statusPulse 1.4s ease-in-out infinite; }
 #backendBtn { width: 230px; }
 
+/* ---------- pill ----------
+   Un'icona e due parole al posto di una frase lasciata a galleggiare: si legge in un colpo
+   d'occhio e il colore ne dice il peso (normale, attivo, fatto, attenzione, problema). */
+.pill {
+  display: inline-flex; align-items: center; gap: 6px; flex: none;
+  height: 24px; padding: 0 10px; border-radius: 999px;
+  background: var(--card); color: var(--sub);
+  font-size: 11.5px; font-weight: 600; letter-spacing: .01em; white-space: nowrap;
+  transition: background-color .15s, color .15s;
+}
+.pill svg {
+  width: 13px; height: 13px; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round;
+}
+.pill-text { overflow: hidden; text-overflow: ellipsis; }
+.pill.on { color: var(--wave); background: color-mix(in srgb, var(--wave) 14%, transparent); }
+.pill.ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.pill.warn { color: #eab308; background: color-mix(in srgb, #eab308 15%, transparent); }
+.pill.err { color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, transparent); }
+/* fila di pill che va a capo da sola */
+.pills { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
 /* ---------- pannelli a tendina (profili, impostazioni) ---------- */
+/* Un pannello non esce mai dalla finestra: se il contenuto è tanto, scorre lui. */
 .panel {
   position: fixed; z-index: 10; width: 300px; padding: 6px 4px; background: var(--card);
   border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow);
   animation: drop .14s cubic-bezier(.2, .8, .3, 1);
+  max-height: calc(100vh - 52px); overflow-y: auto; overscroll-behavior: contain;
+  scrollbar-width: thin; scrollbar-color: var(--hover) transparent;
+}
+/* L'elenco delle uscite ha lo scorrimento suo: le voci sotto (tema, colore) restano raggiungibili
+   senza dover scorrere tutto il pannello. */
+.out-list {
+  max-height: 152px; overflow-y: auto; overscroll-behavior: contain;
+  scrollbar-width: thin; scrollbar-color: var(--hover) transparent;
 }
 @keyframes drop { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 .panel .caps { display: block; padding: 8px 10px 6px; }
@@ -286,6 +362,9 @@ button { cursor: pointer; }
 .opt.sel { font-weight: 600; }
 .opt.sel::before { content: ""; position: absolute; left: 0; top: 9px; bottom: 9px; width: 3px; border-radius: 2px; background: var(--wave); }
 .opt .check { margin-left: auto; color: var(--wave); }
+/* elenco delle uscite: il nome si accorcia, il segno (o l'avviso) resta a destra */
+.opt-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.opt .pill { margin-left: auto; height: 20px; padding: 0 8px; font-size: 10.5px; }
 .settings-toggle { padding: 6px 14px 10px; }
 .toggle.disabled { opacity: .45; cursor: default; }
 .panel-note { margin: 4px 14px 8px; color: var(--sub); font-size: 11.5px; line-height: 1.4; white-space: normal; }
@@ -365,7 +444,84 @@ button { cursor: pointer; }
 }
 .an-logo svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .an-block { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+.an-block .caps { margin-top: 6px; }
+.an-block .caps:first-child { margin-top: 0; }
 .an-list { display: flex; flex-direction: column; gap: 2px; padding: 4px; border-radius: 12px; background: var(--card); }
+
+/* ---------- i tre passi ---------- */
+.an-steps {
+  list-style: none; display: flex; align-items: center; gap: 8px;
+  margin: 0 0 14px; padding: 0;
+}
+.an-step {
+  display: flex; align-items: center; gap: 7px; flex: none;
+  height: 26px; padding: 0 11px 0 6px; border-radius: 999px;
+  background: var(--card); color: var(--sub); font-size: 11.5px; font-weight: 600;
+  transition: background-color .18s, color .18s;
+}
+/* una lineetta tra un passo e l'altro: sono in fila, non tre cose separate */
+.an-step + .an-step::before {
+  content: ""; position: absolute; width: 8px; height: 1px; margin-left: -16px; background: var(--line);
+}
+.an-step + .an-step { position: relative; margin-left: 8px; }
+.an-step-badge {
+  width: 18px; height: 18px; flex: none; border-radius: 50%; display: grid; place-items: center;
+  background: var(--hover); color: var(--sub); font-size: 10.5px; font-weight: 700;
+}
+.an-step-badge svg {
+  width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round;
+}
+.an-step.now { color: var(--wave); background: color-mix(in srgb, var(--wave) 14%, transparent); }
+.an-step.now .an-step-badge { background: var(--wave); color: #fff; }
+.an-step.done { color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); }
+.an-step.done .an-step-badge { background: color-mix(in srgb, var(--ok) 22%, transparent); color: var(--ok); }
+
+/* ---------- obiettivo: quattro schede ---------- */
+.an-goals { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.an-goal {
+  display: flex; flex-direction: column; gap: 3px; align-items: flex-start;
+  padding: 11px 13px; border: 1px solid transparent; border-radius: 12px;
+  background: var(--card); color: var(--text); text-align: left; cursor: pointer;
+  transition: background-color .14s, border-color .14s, transform .1s cubic-bezier(.2, .8, .3, 1);
+}
+.an-goal:hover { background: var(--hover); }
+.an-goal:active { transform: scale(.985); }
+.an-goal.sel { border-color: var(--wave); background: color-mix(in srgb, var(--wave) 10%, var(--card)); }
+.an-goal-head { display: flex; align-items: center; gap: 8px; }
+.an-goal-head svg {
+  width: 17px; height: 17px; flex: none; color: var(--sub);
+  fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+  transition: color .14s;
+}
+.an-goal.sel .an-goal-head svg { color: var(--wave); }
+.an-goal-name { font-size: 13.5px; font-weight: 600; }
+.an-goal-detail { color: var(--sub); font-size: 11.5px; line-height: 1.35; }
+
+/* ---------- quanto manca ---------- */
+.an-meter { display: flex; flex-direction: column; gap: 7px; padding: 2px 2px 4px; }
+.an-meter-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.an-meter-label { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.an-meter-time { color: var(--sub); font-size: 11.5px; white-space: nowrap; }
+.an-meter-bar { height: 6px; border-radius: 3px; background: var(--hover); overflow: hidden; }
+.an-meter-bar span {
+  display: block; height: 100%; width: 0; border-radius: 3px; background: var(--wave);
+  transition: width .3s cubic-bezier(.2, .8, .3, 1), background-color .3s;
+}
+.an-meter-bar span.ok { background: var(--ok); }
+
+/* ---------- un problema ---------- */
+.an-error {
+  display: flex; align-items: flex-start; gap: 9px; margin: 0 0 12px;
+  padding: 10px 12px; border-radius: 10px; font-size: 12.5px; line-height: 1.4;
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 34%, transparent);
+  animation: rise .18s cubic-bezier(.2, .8, .3, 1);
+}
+.an-error svg {
+  width: 16px; height: 16px; flex: none; margin-top: 1px; color: var(--accent);
+  fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round;
+}
 .an-opt {
   height: 32px; display: flex; align-items: center; gap: 12px; padding: 0 12px; border: 0; border-radius: 8px;
   background: transparent; text-align: left; width: 100%; cursor: pointer; transition: background-color .12s;
@@ -381,16 +537,23 @@ button { cursor: pointer; }
 .an-app-icon.letter { background: var(--hover); color: var(--sub); font-size: 12px; font-weight: 650; }
 .an-opt.sel .an-opt-title { color: var(--text); }
 .an-opt-detail { color: var(--sub); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.an-empty { margin: 0; padding: 12px; color: var(--sub); font-size: 12.5px; line-height: 1.45; }
+/* nessuna app sta suonando: una riga con l'icona, dentro il riquadro dell'elenco */
+.an-empty {
+  display: flex; align-items: center; gap: 10px; padding: 14px 12px;
+  color: var(--sub); font-size: 12.5px; line-height: 1.4;
+}
+.an-empty svg {
+  width: 18px; height: 18px; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
+}
 .an-bars { width: 100%; height: 210px; display: block; background: var(--card); border-radius: 12px; }
-.an-recognized { margin: 0 2px 2px; font-weight: 600; font-size: 13.5px; }
+#anRecognized { margin: 0 0 2px; }
 .an-graph { flex: none; height: 180px; margin-bottom: 6px; }
 .an-name {
   height: 36px; border: 1px solid transparent; border-radius: 8px; background: var(--card); padding: 0 12px; font-size: 14px; user-select: text;
 }
 .an-name:focus { outline: none; border-color: var(--wave); }
-.an-status { margin: 0 2px; min-height: 18px; color: var(--sub); font-size: 12.5px; line-height: 1.45; white-space: pre-line; }
-.an-status.err { color: var(--accent); }
+.an-status { margin: 0 2px; min-height: 24px; }
 .an-foot { justify-content: flex-end; margin-top: 10px; }
 .an-foot .btn { min-width: 120px; height: 34px; }
 .an-foot .btn:not(.primary) { background: var(--hover); }
@@ -440,5 +603,24 @@ button { cursor: pointer; }
 .pick-note.err { color: var(--accent); }
 .pick-foot { margin-top: 14px; }
 .pick-foot .btn { min-width: 120px; height: 34px; }
-.pick-foot .btn:not(.primary) { background: var(--hover); }/* profilo spento: la curva resta modificabile ma si vede in grigio */
+.pick-foot .btn:not(.primary) { background: var(--hover); }
+
+/* profilo spento: la curva resta modificabile ma si vede in grigio */
 .graph-card.off #graph { filter: grayscale(1); opacity: .5; }
+
+/* ---------- animazioni ridotte ----------
+   Windows ha un'impostazione per chi sta male con le animazioni ("Mostra animazioni in Windows"):
+   qui si rispetta. Tutto resta dov'è e fa quello che faceva, solo senza movimento — tranne il
+   giro di attesa, che senza movimento non vorrebbe più dire niente. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .sstep.busy .badge {
+    animation-duration: .8s !important;
+    animation-iteration-count: infinite !important;
+  }
+}

@@ -208,8 +208,9 @@ impl AudioBackend for PipeWireBackend {
         if !self.available() {
             return BackendStatus {
                 kind: BackendKind::Missing,
-                message: "\u{26a0}   PipeWire non trovato: i profili vengono salvati ma non \
-                          applicati all'audio."
+                // solo parole: il pallino accanto lo disegna l'interfaccia da `kind`
+                message: "PipeWire non trovato: i profili vengono salvati ma non applicati \
+                          all'audio."
                     .into(),
                 action: None,
             };
@@ -224,8 +225,8 @@ impl AudioBackend for PipeWireBackend {
         }
         BackendStatus {
             kind: BackendKind::Ready,
-            message: "\u{25cf}  PipeWire attivo: scegli \"MinimalEQ\" come uscita audio (lo fa da \
-                      solo all'avvio)."
+            message: "PipeWire attivo: scegli \"MinimalEQ\" come uscita audio (lo fa da solo \
+                      all'avvio)."
                 .into(),
             action: None,
         }

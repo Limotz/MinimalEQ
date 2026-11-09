@@ -346,6 +346,7 @@ pub fn run() {
             commands::set_autostart,
             commands::backend_action,
             commands::set_park_device,
+            commands::set_output,
             commands::setup_action,
             commands::save_profile,
             commands::revert_profile,
@@ -424,8 +425,8 @@ fn wire_platform(app: &AppHandle, shared: &Shared) {
             setup.on_sys(Box::new(move |sys| {
                 let park = {
                     let mut c = shared.lock();
-                    let (real, fallback) = c.engine_where();
-                    c.setup.set_engine(real, fallback);
+                    let (real, fallback, why) = c.engine_where();
+                    c.setup.set_engine(real, fallback, why);
                     let effects = c.setup.on_sys(sys);
                     // qualcosa è cambiato sotto: si rilegge anche il messaggio in basso
                     if effects.changed {
