@@ -58,7 +58,6 @@ export type UpdatePhase =
   | 'available'
   | 'downloading'
   | 'installing'    // l'installer sta partendo: l'app si chiude e si riapre da sé
-  | 'portable'      // questo è il portable: si aggiorna a mano, dal sito
   | 'error';
 
 export interface UpdateState {
@@ -229,7 +228,7 @@ export interface MeqApi {
   onSpectrum(cb: (levels: Uint8Array) => void): () => void;
   setSpectrum(on: boolean): Promise<void>;
   setNewEngine(on: boolean): Promise<void>;
-  openLink(id: 'vb-cable' | 'site'): Promise<void>;
+  openLink(id: 'vb-cable'): Promise<void>;
   // analisi intelligente
   analysisApps(): Promise<string[]>;               // app che stanno suonando adesso
   analysisStart(exe: string): Promise<void>;

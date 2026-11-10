@@ -559,8 +559,6 @@ pub async fn setup_action(app: AppHandle, shared: State<'_, Shared>, id: SetupAc
 pub fn open_link(app: AppHandle, id: String) -> R<()> {
     match id.as_str() {
         "vb-cable" => crate::open_link_safe(&app, "https://vb-audio.com/Cable/"),
-        // il portable si aggiorna a mano: da qui si scarica la versione nuova
-        "site" => crate::open_link_safe(&app, "https://minimaleq.netlify.app/"),
         _ => return Err("indirizzo non valido".into()),
     }
     Ok(())

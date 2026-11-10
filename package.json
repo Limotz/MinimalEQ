@@ -9,9 +9,7 @@
   "scripts": {
     "build": "node rust/scripts/prepare.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "dist": "node rust/scripts/dist.mjs",
-    "dist:installer": "node rust/scripts/dist.mjs --installer",
-    "dist:portable": "node rust/scripts/dist.mjs --portable"
+    "dist": "node rust/scripts/dist.mjs"
   },
   "devDependencies": {
     "@types/node": "24.19.2",

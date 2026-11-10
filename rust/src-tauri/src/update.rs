@@ -35,19 +35,7 @@ pub enum Phase {
     Downloading,
     /// l'installer sta partendo: MinimalEQ si chiude e si riapre da sé
     Installing,
-    /// questo è il portable: si aggiorna a mano, scaricando la versione nuova
-    Portable,
     Error,
-}
-
-/// Il portable non si aggiorna da sé: l'installer NSIS lo trasformerebbe in un'installazione
-/// vera, con il registro e il menu Start, e chi usa il portable l'ha scelto proprio per non
-/// averli. Il file accanto all'eseguibile ce lo mette `rust/scripts/dist.mjs`.
-fn portable() -> bool {
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join("minimaleq.portable").is_file()))
-        .unwrap_or(false)
 }
 
 /// Quello che l'interfaccia sa degli aggiornamenti: niente indirizzi, niente firme.
@@ -135,10 +123,6 @@ pub fn current(app: &AppHandle) -> UpdateState {
 /// vedi comunque, anche quando è "sei già aggiornato".
 pub fn check(app: &AppHandle, manual: bool) {
     let Some(up) = shared(app) else { return };
-    if portable() {
-        up.set(app, |s| s.phase = Phase::Portable);
-        return;
-    }
     if up.busy.swap(true, Ordering::SeqCst) {
         return; // ce n'è già uno in corso
     }
@@ -219,7 +203,7 @@ fn reason(e: &tauri_plugin_updater::Error, manual: bool) -> String {
 /// poche righe, e così si installa esattamente quello che il server offre in questo momento.
 pub fn install(app: &AppHandle) {
     let Some(up) = shared(app) else { return };
-    if portable() || up.busy.swap(true, Ordering::SeqCst) {
+    if up.busy.swap(true, Ordering::SeqCst) {
         return;
     }
     let app = app.clone();
@@ -313,12 +297,6 @@ pub fn install(app: &AppHandle) {
 // ---------- il filo che guarda ----------
 
 pub fn start(app: &AppHandle) {
-    if portable() {
-        if let Some(up) = shared(app) {
-            up.set(app, |s| s.phase = Phase::Portable);
-        }
-        return;
-    }
     let app = app.clone();
     std::thread::Builder::new()
         .name("meq-update".into())

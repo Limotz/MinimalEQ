@@ -20,7 +20,7 @@ npm run dist -- --notes "Cosa è cambiato in questa versione."
 ```
 
 Le `--notes` sono il testo che la gente legge nell'avviso dentro l'app: scrivile per loro, non per
-te. Finito, in `rust/release/` ci sono l'installer firmato, il portable, la firma e `latest.json`.
+te. Finito, in `rust/release/` ci sono l'installer firmato, la sua firma e `latest.json`.
 
 ### 3. Porta installer e manifest sul sito
 
@@ -95,11 +95,6 @@ regole che valgono sempre:
 | rotella → AGGIORNAMENTI | lo stato in una riga, e *Controlla aggiornamenti* quando non c'è nulla in corso |
 | premi *Aggiorna ora* | scarica (percentuale), salva i profili, rimette l'audio senza filtri, lancia l'installer e riparte |
 
-Il **portable non si aggiorna da sé**: l'installer NSIS lo trasformerebbe in un'installazione vera,
-con registro e menu Start, e il portable lo si sceglie proprio per non averli. Lo riconosce dal file
-`minimaleq.portable` che `dist.mjs` gli mette accanto (`update::portable()`); nel pannello legge che
-si aggiorna a mano, con il collegamento al sito.
-
 Prima che l'installer sostituisca l'eseguibile, l'app passa da `teardown()` (in `src-tauri/src/lib.rs`):
 gli stessi passi dell'uscita dal menu dell'icona — profili sul disco, uscita predefinita rimessa
 com'era, audio senza filtri. È la stessa funzione che usa `quit()`: un posto solo.
@@ -137,7 +132,6 @@ In `rust/release/` trovi:
 | `MinimalEQ-Setup-2.0.1.exe` | l'installer, firmato | sito, `public/updates/` |
 | `latest.json` | il manifest che l'app legge | sito, `public/updates/` |
 | `MinimalEQ-Setup-2.0.1.exe.sig` | la firma | da nessuna parte: è già dentro `latest.json` |
-| `MinimalEQ-2.0.1-portable.zip` | il portable, che non si aggiorna da sé | dove distribuisci i download |
 
 ### Il sito (Netlify)
 

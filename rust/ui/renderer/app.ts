@@ -551,7 +551,6 @@ function buildUpdates(panel: HTMLElement): void {
     available: `Versione ${upd.version} disponibile.`,
     downloading: `Scarico la versione ${upd.version}… ${pct}%`,
     installing: 'Installo: MinimalEQ si chiude e si riapre da sé.',
-    portable: `Versione ${st.version}: il portable si aggiorna a mano, scaricandolo dal sito.`,
     error: upd.error ?? 'Controllo non riuscito.',
   };
   panel.appendChild(el('p', upd.phase === 'error' ? 'panel-note warn' : 'panel-note', line[upd.phase]));
@@ -559,10 +558,6 @@ function buildUpdates(panel: HTMLElement): void {
     const b = el('button', 'opt', 'Aggiorna ora');
     b.appendChild(el('span', 'check', '●'));
     b.addEventListener('click', () => void meq.updateInstall());
-    panel.appendChild(b);
-  } else if (upd.phase === 'portable') {
-    const b = el('button', 'opt', 'Apri minimaleq.netlify.app');
-    b.addEventListener('click', () => void meq.openLink('site'));
     panel.appendChild(b);
   } else if (!busy) {
     const b = el('button', 'opt', 'Controlla aggiornamenti');

@@ -67,12 +67,11 @@ Non ci sono edizioni: una sola build, con tutto dentro (EQ per app, Analisi inte
 dal vivo). Le funzioni a pagamento si sbloccheranno con una licenza a runtime, non con una
 compilazione separata.
 
-### Pacchetti pronti (installer e portable)
+### Il pacchetto pronto (installer)
 
 ```bash
-node scripts/dist.mjs              # installer + portable  -> rust/release/
-node scripts/dist.mjs --installer  # solo l'installer NSIS
-node scripts/dist.mjs --portable   # solo il portable (riusa l'eseguibile già compilato)
+node scripts/dist.mjs                         # -> rust/release/
+node scripts/dist.mjs --notes "Cosa cambia."  # le note che l'app mostra nell'avviso
 ```
 
 Produce in `rust/release/`:
@@ -80,17 +79,15 @@ Produce in `rust/release/`:
 | | cos'è |
 |---|---|
 | `MinimalEQ-Setup-2.0.0.exe` | installer NSIS: voce nel menu Start, disinstallazione, avvio automatico |
-| `MinimalEQ-2.0.0-portable.zip` | eseguibile + `resources/`: si scompatta e si lancia, niente da installare |
 | `MinimalEQ-Setup-2.0.0.exe.sig` | la firma dell'installer, per l'aggiornamento automatico |
 | `latest.json` | il manifest che l'app legge per sapere se c'è una versione nuova |
 
 L'installer esce **firmato**: serve la chiave privata in `~/.tauri/minimaleq.key`, e senza quella
-`dist.mjs` si ferma prima di costruire. Come si genera, dove va caricato cosa e come si prova il
-giro completo in locale: **[`docs/aggiornamenti.md`](../docs/aggiornamenti.md)**.
+`dist.mjs` si ferma prima di costruire. Come si genera, dove va copiato cosa a ogni rilascio e come
+si prova il giro completo in locale: **[`docs/aggiornamenti.md`](../docs/aggiornamenti.md)**.
 
-Il portable funziona perché `resources()` in `src-tauri/src/lib.rs` cerca le icone **prima**
-accanto all'eseguibile: basta che `resources/` resti nella stessa cartella di `minimaleq.exe`.
-VB-CABLE però serve comunque, e per installarlo l'app chiede i permessi come sempre.
+C'è **un solo pacchetto**: l'installer. Niente portable — chi aggiorna da sé deve poter essere
+sostituito da un installer, e due strade da mantenere per la stessa cosa non le valeva nessuna.
 
 La CLI di Tauri arriva da `npx @tauri-apps/cli@^2` (binario già compilato, nessuna attesa). Se
 preferisci averla come comando `cargo`: `cargo install tauri-cli --version "^2" --locked`, poi
