@@ -1,17 +1,21 @@
 // Finestre di messaggio di MinimalEQ (stile "essenziale"): titolo, testo e bottoni, con i colori del
-// tema. Le chiede il processo principale; qui si mostrano e si risponde col bottone scelto.
+// tema. Le chiede il processo principale, oppure l'interfaccia stessa con `ask()` (es. "c'è una
+// versione nuova"); qui si mostrano e si risponde col bottone scelto.
 // Esc o clic fuori = annulla (ultimo bottone). Per le azioni distruttive il focus parte da "Annulla".
 import type { DialogRequest, MeqApi } from '../shared/api';
 
+/** una finestra in attesa e chi aspetta la risposta: il processo principale o l'interfaccia */
+interface Pending { d: DialogRequest; reply: (button: number) => void }
+
 export class MessageDialogs {
-  private queue: DialogRequest[] = [];
-  private current: DialogRequest | null = null;
+  private queue: Pending[] = [];
+  private current: Pending | null = null;
   private readonly root: HTMLElement;
   private readonly title: HTMLElement;
   private readonly text: HTMLElement;
   private readonly buttons: HTMLElement;
 
-  constructor(private readonly meq: MeqApi) {
+  constructor(meq: MeqApi) {
     this.root = document.createElement('div');
     this.root.className = 'msg-overlay';
     this.root.hidden = true;
@@ -44,17 +48,28 @@ export class MessageDialogs {
       else if (e.key === 'Tab') this.trapTab(e);
     });
 
-    meq.onDialog(d => { this.queue.push(d); if (!this.current) this.next(); });
+    meq.onDialog(d => this.push({ d, reply: i => void meq.dialogReply(d.id, i) }));
   }
 
   get open(): boolean { return this.current !== null; }
 
-  private cancelIndex(): number { return this.current ? this.current.buttons.length - 1 : 0; }
+  /** una finestra chiesta dall'interfaccia: la risposta va al callback, non al processo principale */
+  ask(d: Omit<DialogRequest, 'id'>, reply: (button: number) => void): void {
+    this.push({ d: { id: 0, ...d }, reply });
+  }
+
+  private push(p: Pending): void {
+    this.queue.push(p);
+    if (!this.current) this.next();
+  }
+
+  private cancelIndex(): number { return this.current ? this.current.d.buttons.length - 1 : 0; }
 
   private next(): void {
-    const d = this.queue.shift();
-    if (!d) { this.current = null; this.root.hidden = true; return; }
-    this.current = d;
+    const p = this.queue.shift();
+    if (!p) { this.current = null; this.root.hidden = true; return; }
+    this.current = p;
+    const d = p.d;
     this.title.textContent = d.title;
     this.text.textContent = d.message;
     this.text.hidden = !d.message;
@@ -73,9 +88,9 @@ export class MessageDialogs {
   }
 
   private answer(i: number): void {
-    const d = this.current;
-    if (!d) return;
-    void this.meq.dialogReply(d.id, i);
+    const p = this.current;
+    if (!p) return;
+    p.reply(i);
     this.next();
   }
 

@@ -30,3 +30,7 @@ tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-notification = "2"
+# Aggiornamenti: il controllo, lo scaricamento e l'installazione li fa il processo nativo, non la
+# pagina. Il riavvio dopo l'installazione è già in Tauri (`AppHandle::restart`): niente plugin
+# `process`, che servirebbe solo a dare quel comando anche alla pagina.
+tauri-plugin-updater = "2"

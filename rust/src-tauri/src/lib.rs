@@ -7,6 +7,7 @@ mod dialogs;
 mod emit;
 mod setup_run;
 mod tray;
+mod update;
 
 use crate::core::{Core, Shared};
 use meq_core::api::{BackendKind, BackendStatus};
@@ -159,6 +160,20 @@ fn refresh_backend_async(app: &AppHandle, shared: &Shared) {
         .ok();
 }
 
+/// Chiude in ordine la parte che tocca il sistema: i profili sul disco, l'uscita predefinita
+/// rimessa com'era e l'audio senza filtri. La usano sia l'uscita vera e propria sia
+/// l'aggiornamento, prima che l'installer sostituisca l'eseguibile.
+pub fn teardown(app: &AppHandle) {
+    if let Some(shared) = app.try_state::<Shared>() {
+        let shared = (*shared).clone();
+        let store = shared.lock().store.clone();
+        store.flush(Duration::from_millis(1500));
+        // il motore rimette l'uscita predefinita di prima e lascia l'audio senza filtri:
+        // va atteso, ma non oltre i 3 secondi: chiudere non deve mai sembrare un blocco
+        shared.lock().engine.dispose();
+    }
+}
+
 pub fn quit(app: &AppHandle) {
     if QUITTING.swap(true, Ordering::SeqCst) {
         return;
@@ -167,16 +182,7 @@ pub fn quit(app: &AppHandle) {
     std::thread::Builder::new()
         .name("meq-quit".into())
         .spawn(move || {
-            let done = Instant::now();
-            if let Some(shared) = app.try_state::<Shared>() {
-                let shared = (*shared).clone();
-                let store = shared.lock().store.clone();
-                store.flush(Duration::from_millis(1500));
-                // il motore rimette l'uscita predefinita di prima e lascia l'audio senza filtri:
-                // va atteso, ma non oltre i 3 secondi: chiudere non deve mai sembrare un blocco
-                shared.lock().engine.dispose();
-                let _ = done;
-            }
+            teardown(&app);
             app.exit(0);
         })
         .ok();
@@ -197,6 +203,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let handle = app.handle().clone();
             let settings_file = user_data_dir().join("settings.json");
@@ -244,6 +251,10 @@ pub fn run() {
             }
             refresh_backend_async(&handle, &shared);
             start_ticker(&handle, &shared);
+
+            // aggiornamenti: il primo sguardo dopo dieci secondi, poi ogni sei ore
+            app.manage(Arc::new(update::Updates::default()));
+            update::start(&handle);
 
             Ok(())
         })
@@ -359,6 +370,9 @@ pub fn run() {
             commands::analysis_stop,
             commands::analysis_create,
             commands::window_action,
+            commands::update_state,
+            commands::update_check,
+            commands::update_install,
         ])
         .build(tauri::generate_context!())
         .expect("MinimalEQ non si avvia")

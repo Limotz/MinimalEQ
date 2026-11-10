@@ -41,7 +41,34 @@ export const CH = {
   analysisCreate: 'meq:analysis-create',
   dialog: 'meq:dialog',          // main -> interfaccia: mostra una finestra di messaggio
   dialogReply: 'meq:dialog-reply',
+  update: 'meq:update',          // main -> interfaccia: com'è andato il controllo aggiornamenti
+  updateState: 'meq:update-state',
+  updateCheck: 'meq:update-check',
+  updateInstall: 'meq:update-install',
 } as const;
+
+// ---------- aggiornamenti ----------
+
+// Il controllo e lo scaricamento li fa il processo nativo: la pagina non ha rete e non vede
+// né l'indirizzo né la firma. Qui arriva solo "a che punto siamo".
+export type UpdatePhase =
+  | 'idle'          // non ancora guardato
+  | 'checking'
+  | 'current'       // questa è già l'ultima versione
+  | 'available'
+  | 'downloading'
+  | 'installing'    // l'installer sta partendo: l'app si chiude e si riapre da sé
+  | 'portable'      // questo è il portable: si aggiorna a mano, dal sito
+  | 'error';
+
+export interface UpdateState {
+  phase: UpdatePhase;
+  version: string | null;    // la versione nuova, quando c'è
+  notes: string | null;      // note di rilascio, se ce ne sono
+  percent: number | null;    // 0-100 mentre scarica
+  error: string | null;
+  announce: number;          // cresce a ogni versione nuova da annunciare: si mostra una volta sola
+}
 
 // ---------- finestre di messaggio (disegnate dall'interfaccia, non quelle di Windows) ----------
 
@@ -202,7 +229,7 @@ export interface MeqApi {
   onSpectrum(cb: (levels: Uint8Array) => void): () => void;
   setSpectrum(on: boolean): Promise<void>;
   setNewEngine(on: boolean): Promise<void>;
-  openLink(id: 'vb-cable'): Promise<void>;
+  openLink(id: 'vb-cable' | 'site'): Promise<void>;
   // analisi intelligente
   analysisApps(): Promise<string[]>;               // app che stanno suonando adesso
   analysisStart(exe: string): Promise<void>;
@@ -214,4 +241,9 @@ export interface MeqApi {
   // finestre di messaggio: il processo principale chiede, l'interfaccia risponde col bottone scelto
   onDialog(cb: (d: DialogRequest) => void): () => void;
   dialogReply(id: number, button: number): Promise<void>;
+  // aggiornamenti: guarda se c'è una versione nuova, e installala quando te lo chiedono
+  updateState(): Promise<UpdateState>;
+  onUpdate(cb: (u: UpdateState) => void): () => void;
+  updateCheck(): Promise<void>;
+  updateInstall(): Promise<void>;
 }

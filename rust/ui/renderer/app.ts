@@ -1,5 +1,5 @@
 // Interfaccia di MinimalEQ. Nessun accesso a Node: parla col processo principale solo tramite window.meq.
-import type { AppState, MeqApi } from '../shared/api';
+import type { AppState, MeqApi, UpdateState } from '../shared/api';
 import { DEFAULT_Q, LIMITS, themeOf, waveOf, WAVES, type Band, type Profile, type ThemeName } from '../shared/model';
 import { effectivePreamp, fmtGain } from '../shared/dsp';
 import { EqGraph } from './graph';
@@ -15,6 +15,10 @@ const meq = window.meq;
 let st: AppState;
 let sel: Profile;            // copia locale del profilo mostrato
 let pendingState: AppState | null = null;
+// aggiornamenti: lo stato che arriva dal processo nativo, e quale versione nuova è già stata detta
+let upd: UpdateState = { phase: 'idle', version: null, notes: null, percent: null, error: null, announce: 0 };
+let announced = 0;
+let announcePending = false;
 // al prossimo stato la curva si trasforma invece di saltare (annulla le modifiche, analisi)
 let morphOnce = false;
 
@@ -526,8 +530,68 @@ function buildSettingsPanel(): void {
       panel.appendChild(b);
     }
   }
+  buildUpdates(panel);
   panel.append(el('div', 'sep'), el('span', 'caps', 'TEMA'));
   buildTheme(panel);
+}
+
+// ---------- aggiornamenti ----------
+//
+// Una riga che dice a che punto siamo e, quando serve, un bottone solo. Lo scaricamento e la
+// firma li verifica il processo nativo: qui si vede soltanto il risultato.
+
+function buildUpdates(panel: HTMLElement): void {
+  panel.append(el('div', 'sep'), el('span', 'caps', 'AGGIORNAMENTI'));
+  const busy = upd.phase === 'checking' || upd.phase === 'downloading' || upd.phase === 'installing';
+  const pct = upd.percent ?? 0;
+  const line: Record<UpdateState['phase'], string> = {
+    idle: `Versione ${st.version}`,
+    checking: 'Controllo…',
+    current: `Versione ${st.version}: è l'ultima.`,
+    available: `Versione ${upd.version} disponibile.`,
+    downloading: `Scarico la versione ${upd.version}… ${pct}%`,
+    installing: 'Installo: MinimalEQ si chiude e si riapre da sé.',
+    portable: `Versione ${st.version}: il portable si aggiorna a mano, scaricandolo dal sito.`,
+    error: upd.error ?? 'Controllo non riuscito.',
+  };
+  panel.appendChild(el('p', upd.phase === 'error' ? 'panel-note warn' : 'panel-note', line[upd.phase]));
+  if (upd.phase === 'available') {
+    const b = el('button', 'opt', 'Aggiorna ora');
+    b.appendChild(el('span', 'check', '●'));
+    b.addEventListener('click', () => void meq.updateInstall());
+    panel.appendChild(b);
+  } else if (upd.phase === 'portable') {
+    const b = el('button', 'opt', 'Apri minimaleq.netlify.app');
+    b.addEventListener('click', () => void meq.openLink('site'));
+    panel.appendChild(b);
+  } else if (!busy) {
+    const b = el('button', 'opt', 'Controlla aggiornamenti');
+    b.addEventListener('click', () => void meq.updateCheck());
+    panel.appendChild(b);
+  }
+}
+
+// Una versione nuova si annuncia una volta sola, e solo con la finestra davanti agli occhi: a
+// finestra chiusa l'avviso lo ha già dato l'area di notifica.
+function onUpdate(u: UpdateState): void {
+  upd = u;
+  if (!$('settingsPanel').hidden) buildSettingsPanel();
+  if (u.phase === 'available' && u.announce > announced) announce();
+}
+
+function announce(): void {
+  if (document.hidden) { announcePending = true; return; }
+  announcePending = false;
+  announced = upd.announce;
+  const notes = upd.notes?.trim();
+  dialogs.ask({
+    title: `Versione ${upd.version} disponibile`,
+    message: notes
+      ? notes.slice(0, 400)
+      : 'Scarico e installo io: MinimalEQ si chiude e si riapre come l\'hai lasciata, con i suoi profili.',
+    buttons: ['Aggiorna ora', 'Più tardi'],
+    danger: false,
+  }, i => { if (i === 0) void meq.updateInstall(); });
 }
 
 // Dove vuoi sentire l'audio: lo decide MinimalEQ, non più il menu del volume di Windows (che
@@ -625,6 +689,10 @@ function wire(): void {
     closeSettingsPanel();
   });
   window.addEventListener('resize', () => { closeProfilePanel(); closeSettingsPanel(); });
+  // la versione nuova trovata a finestra chiusa si annuncia quando la finestra torna davanti
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && announcePending && upd.phase === 'available') announce();
+  });
 
   const nameBox = $<HTMLInputElement>('nameBox');
   const commitName = async () => {
@@ -733,7 +801,11 @@ function buildHint(): void {
 async function init(): Promise<void> {
   wire();
   meq.onState(render);
+  meq.onUpdate(onUpdate);
   render(await meq.getState());
+  // lo stato degli aggiornamenti c'è già se un controllo è passato prima che la pagina aprisse
+  // (es. riaprendo la finestra dall'area di notifica)
+  onUpdate(await meq.updateState());
   $('graph').focus({ preventScroll: true });
 }
 

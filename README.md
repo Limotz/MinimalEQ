@@ -68,7 +68,12 @@ funzionare. Suonano col profilo di base. L'elenco sta in `meq-core/src/model.rs`
 
 - L'app **non gira mai come amministratore**. Si rilancia come amministratore (`--admin`) solo per
   installare VB-CABLE, e quella copia esce appena ha finito.
-- La pagina **non ha rete**: la CSP la mette Tauri nell'intestazione, con il suo nonce.
+- La pagina **non ha rete**: la CSP la mette Tauri nell'intestazione, con il suo nonce. Anche gli
+  aggiornamenti li scarica il processo nativo, non la pagina: l'interfaccia ha due comandi,
+  *guarda* e *aggiorna*, e non vede né l'indirizzo né la firma.
+- **Un aggiornamento si installa solo se è firmato con la nostra chiave**: l'installer scaricato
+  viene verificato con la chiave pubblica compilata nell'app. Vedi
+  [`docs/aggiornamenti.md`](docs/aggiornamenti.md).
 - I permessi di Tauri sono elencati uno per uno in `src-tauri/capabilities/default.json`: niente
   filesystem, niente shell.
 - **Un comando per azione**, ognuno con la sua validazione: nessun canale generico tipo "esegui

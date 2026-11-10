@@ -559,6 +559,8 @@ pub async fn setup_action(app: AppHandle, shared: State<'_, Shared>, id: SetupAc
 pub fn open_link(app: AppHandle, id: String) -> R<()> {
     match id.as_str() {
         "vb-cable" => crate::open_link_safe(&app, "https://vb-audio.com/Cable/"),
+        // il portable si aggiorna a mano: da qui si scarica la versione nuova
+        "site" => crate::open_link_safe(&app, "https://minimaleq.netlify.app/"),
         _ => return Err("indirizzo non valido".into()),
     }
     Ok(())
@@ -622,6 +624,26 @@ pub fn analysis_create(
     let created = shared.lock().engine.create_from_analysis(&n, b, &a);
     emit::state(&app, &shared);
     Ok(Some(created))
+}
+
+// ---------- aggiornamenti ----------
+//
+// Tre comandi, e nessuno di loro prende un indirizzo: l'unico endpoint è quello scritto in
+// `tauri.conf.json`, la firma la verifica il plugin. La pagina chiede "guarda" e "aggiorna".
+
+#[tauri::command]
+pub fn update_state(app: AppHandle) -> crate::update::UpdateState {
+    crate::update::current(&app)
+}
+
+#[tauri::command]
+pub fn update_check(app: AppHandle) {
+    crate::update::check(&app, true);
+}
+
+#[tauri::command]
+pub fn update_install(app: AppHandle) {
+    crate::update::install(&app);
 }
 
 // ---------- finestra ----------

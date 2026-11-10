@@ -75,12 +75,18 @@ node scripts/dist.mjs --installer  # solo l'installer NSIS
 node scripts/dist.mjs --portable   # solo il portable (riusa l'eseguibile già compilato)
 ```
 
-Produce due cose in `rust/release/`:
+Produce in `rust/release/`:
 
 | | cos'è |
 |---|---|
 | `MinimalEQ-Setup-2.0.0.exe` | installer NSIS: voce nel menu Start, disinstallazione, avvio automatico |
 | `MinimalEQ-2.0.0-portable.zip` | eseguibile + `resources/`: si scompatta e si lancia, niente da installare |
+| `MinimalEQ-Setup-2.0.0.exe.sig` | la firma dell'installer, per l'aggiornamento automatico |
+| `latest.json` | il manifest che l'app legge per sapere se c'è una versione nuova |
+
+L'installer esce **firmato**: serve la chiave privata in `~/.tauri/minimaleq.key`, e senza quella
+`dist.mjs` si ferma prima di costruire. Come si genera, dove va caricato cosa e come si prova il
+giro completo in locale: **[`docs/aggiornamenti.md`](../docs/aggiornamenti.md)**.
 
 Il portable funziona perché `resources()` in `src-tauri/src/lib.rs` cerca le icone **prima**
 accanto all'eseguibile: basta che `resources/` resti nella stessa cartella di `minimaleq.exe`.
