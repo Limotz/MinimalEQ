@@ -152,13 +152,11 @@ L'indirizzo è scritto in `src-tauri/tauri.conf.json` → `plugins.updater.endpo
 significa che le copie già installate continueranno a guardare il vecchio: se un giorno il sito si
 sposta, tieni in piedi un redirect da `/updates/latest.json`.
 
-Se un giorno il repo dell'app diventa pubblico e preferisci spostare gli installer su GitHub
-Releases (banda e spazio non tuoi), la base dell'indirizzo si cambia senza toccare il codice:
-
-```powershell
-$env:MEQ_UPDATE_URL_BASE = "https://github.com/Limotz/MinimalEQ/releases/download/v2.0.1"
-npm run dist
-```
+Gli installer stanno sul sito e non su GitHub Releases perché **il repo dell'app è privato**: gli
+allegati di un rilascio privato vogliono le credenziali, e l'aggiornamento prenderebbe un 404.
+Se un giorno gli installer dovessero stare altrove (un repo pubblico, un CDN), la base
+dell'indirizzo che finisce nel manifest si cambia senza toccare il codice —
+`MEQ_UPDATE_URL_BASE=…` prima di `npm run dist`.
 
 ## Provarlo prima di pubblicare
 

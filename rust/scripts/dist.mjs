@@ -38,10 +38,9 @@ const version = conf.version;
 
 // Il nome del file che l'aggiornamento scaricherà: lo stesso che carichi su GitHub Releases.
 const setupName = `MinimalEQ-Setup-${version}.exe`;
-// Dove sta il file: il manifest lo dice all'app. Il sito, non GitHub Releases: il repo è privato,
-// e gli allegati di un rilascio privato non si scaricano senza credenziali — l'aggiornamento
-// prenderebbe un 404. Se un giorno il repo diventa pubblico basta cambiare questa base:
-//   $env:MEQ_UPDATE_URL_BASE = "https://github.com/Limotz/MinimalEQ/releases/download/v2.0.1"
+// Dove sta l'installer: il manifest lo dice all'app. Sta sul sito, accanto al manifest stesso.
+// (Non su GitHub Releases: il repo è privato, e gli allegati di un rilascio privato non si
+// scaricano senza credenziali — l'aggiornamento prenderebbe un 404.)
 const urlBase = process.env.MEQ_UPDATE_URL_BASE ?? 'https://minimaleq.netlify.app/updates';
 // La chiave privata che firma l'aggiornamento: fuori dal repo, mai dentro.
 const keyPath = process.env.TAURI_SIGNING_PRIVATE_KEY
