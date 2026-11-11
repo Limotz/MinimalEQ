@@ -141,7 +141,19 @@ fn build(app: &AppHandle, now: &Shown) -> tauri::Result<(Menu<Wry>, Items)> {
 
 /// Allinea il vassoio allo stato. Se non è cambiato niente esce subito: la chiama anche
 /// l'orologio di fondo, fino a sessanta volte al secondo.
+///
+/// Il lavoro vero si fa SEMPRE sul thread principale. Dal thread principale (comandi
+/// dell'interfaccia, menu) `run_on_main_thread` esegue subito; dall'orologio di fondo
+/// (`meq-tick`) mette in coda e torna senza aspettare. Prima `update` girava su entrambi i
+/// thread: l'orologio teneva `SHOWN` e dentro `set_icon` aspettava il thread principale, che
+/// intanto (es. `set_look` dopo il cambio del colore delle onde) aspettava `SHOWN`. Stallo:
+/// l'app si bloccava ("Non risponde").
 pub fn update(app: &AppHandle, shared: &Shared) {
+    let (a, s) = (app.clone(), shared.clone());
+    let _ = app.run_on_main_thread(move || apply(&a, &s));
+}
+
+fn apply(app: &AppHandle, shared: &Shared) {
     let Some(tray) = app.tray_by_id(TRAY_ID) else { return };
     let now = snapshot(shared);
 
