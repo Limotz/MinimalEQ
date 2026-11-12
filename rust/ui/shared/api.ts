@@ -33,6 +33,7 @@ export const CH = {
   setSpectrum: 'meq:set-spectrum',
   setEqualLoudness: 'meq:set-equal-loudness',
   setLoudness: 'meq:set-loudness',
+  setTips: 'meq:set-tips',
   setNewEngine: 'meq:set-new-engine',
   openLink: 'meq:open-link',
   analysis: 'meq:analysis',      // main -> interfaccia, durante l'analisi intelligente
@@ -89,6 +90,8 @@ export interface AnalysisProposal {
   gains: number[];              // 10 bande standard (31 Hz - 16 kHz)
   goal: Exclude<AnalysisGoal, 'smart'>;
   recognized: string | null;    // solo per "smart": cosa ha riconosciuto
+  bands: Band[];                // il profilo proposto, filtro per filtro (mensole, passa-alto, notch…)
+  filters: string[];            // cosa ha scelto oltre alle campane, in parole
 }
 
 export type AnalysisMsg =
@@ -233,6 +236,7 @@ export interface MeqApi {
   setSpectrum(on: boolean): Promise<void>;
   setEqualLoudness(on: boolean): Promise<void>;
   setLoudness(on: boolean, level: number): Promise<void>;
+  setTips(on: boolean): Promise<void>;
   setNewEngine(on: boolean): Promise<void>;
   openLink(id: 'vb-cable'): Promise<void>;
   // analisi intelligente

@@ -129,7 +129,7 @@ impl Analysis {
     }
 }
 
-/// cattura mono 48 kHz dell'app (e dei suoi sotto-processi) finché `stop`
+/// cattura stereo 48 kHz dell'app (e dei suoi sotto-processi) finché `stop`
 fn listen(pid: u32, an: &Mutex<BandAnalyzer>, stop: &AtomicBool) -> Result<(), String> {
     let cl = capture::activate(pid, false)?;
     let fmt = wasapi::float_format(RATE);
@@ -143,7 +143,7 @@ fn listen(pid: u32, an: &Mutex<BandAnalyzer>, stop: &AtomicBool) -> Result<(), S
             cl.SetEventHandle(ev).map_err(|_| "cattura non disponibile".to_string())?;
             let cap: IAudioCaptureClient = cl.GetService().map_err(|_| "cattura non disponibile".to_string())?;
             cl.Start().map_err(|_| "cattura non avviata".to_string())?;
-            let mut mono = vec![0f32; RATE as usize];
+            let mut lr = vec![0f32; RATE as usize * 2];
             while !stop.load(Ordering::Acquire) {
                 WaitForSingleObject(ev, 100);
                 while !stop.load(Ordering::Acquire) {
@@ -156,20 +156,18 @@ fn listen(pid: u32, an: &Mutex<BandAnalyzer>, stop: &AtomicBool) -> Result<(), S
                     if cap.GetBuffer(&mut data, &mut fr, &mut fl, None, None).is_err() {
                         break;
                     }
-                    let frames = fr as usize;
-                    if frames > mono.len() {
-                        mono.resize(frames, 0.0);
+                    // stereo: quanto è largo l'audio aiuta a riconoscerlo (i podcast sono mono)
+                    let n = fr as usize * 2;
+                    if n > lr.len() {
+                        lr.resize(n, 0.0);
                     }
                     if fl & 2 != 0 || data.is_null() {
-                        mono[..frames].fill(0.0);
+                        lr[..n].fill(0.0);
                     } else {
-                        let raw = std::slice::from_raw_parts(data as *const f32, frames * 2);
-                        for i in 0..frames {
-                            mono[i] = 0.5 * (raw[2 * i] + raw[2 * i + 1]);
-                        }
+                        lr[..n].copy_from_slice(std::slice::from_raw_parts(data as *const f32, n));
                     }
                     let _ = cap.ReleaseBuffer(fr);
-                    an.lock().add(&mono[..frames]);
+                    an.lock().add_stereo(&lr[..n]);
                 }
             }
             let _ = cl.Stop();

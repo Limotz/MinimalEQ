@@ -110,6 +110,13 @@ pub struct Settings {
     /// dentro le app e tiene Windows al massimo. Vale il più alto tra questo e il volume di Windows
     #[serde(default = "default_loudness_level")]
     pub loudness_level: f64,
+    /// consigli sull'equalizzazione (es. l'avviso sui medio-alti sotto il grafico): accesi di serie
+    #[serde(default = "yes")]
+    pub tips: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// "di solito ascolto" di partenza: 0, cioè il loudness segue solo il volume di Windows. Il
@@ -456,6 +463,7 @@ pub fn sanitize_settings(raw: Option<&Value>) -> Settings {
         equal_loudness: r.get("EqualLoudness") == Some(&Value::Bool(true)),
         loudness: r.get("Loudness") == Some(&Value::Bool(true)),
         loudness_level: r.get("LoudnessLevel").and_then(|v| v.as_f64()).filter(|v| v.is_finite()).map_or(default_loudness_level(), |v| v.clamp(0.0, 40.0)),
+        tips: r.get("Tips") != Some(&Value::Bool(false)),
     };
 
     let mut seen_apps: HashSet<String> = HashSet::new();

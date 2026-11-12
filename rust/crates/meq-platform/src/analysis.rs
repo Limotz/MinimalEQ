@@ -1,7 +1,9 @@
-//! Analisi intelligente: dall'audio di una sola app (mono, 48 kHz) lo spettro medio sulle 10 bande
+//! Analisi intelligente: dall'audio di una sola app (stereo, 48 kHz) lo spettro medio sulle 10 bande
 //! dell'EQ, il riconoscimento del tipo di audio e i profili proposti per ogni obiettivo.
 
 use meq_core::api::{AnalysisGoal, AnalysisMsg, AnalysisProposal};
+use meq_core::dsp::band_db;
+use meq_core::model::{Band, FilterKind, DEFAULT_Q};
 use std::collections::BTreeMap;
 
 pub const RATE: u32 = 48000;
@@ -32,6 +34,136 @@ const MUSIC_APPS: &[&str] = &[
     "qobuz.exe",
 ];
 
+/// browser e lettori: da qui arrivano film, serie, video, ma anche musica e podcast (decide
+/// l'ascolto). Un programma che non è in nessun elenco è quasi sempre un gioco
+const VIDEO_APPS: &[&str] = &[
+    "msedge.exe",
+    "chrome.exe",
+    "firefox.exe",
+    "brave.exe",
+    "opera.exe",
+    "vivaldi.exe",
+    "arc.exe",
+    "librewolf.exe",
+    "waterfox.exe",
+    "vlc.exe",
+    "mpv.exe",
+    "mpc-hc.exe",
+    "mpc-hc64.exe",
+    "mpc-be.exe",
+    "mpc-be64.exe",
+    "potplayer.exe",
+    "potplayermini.exe",
+    "potplayermini64.exe",
+    "smplayer.exe",
+    "wmplayer.exe",
+    "video.ui.exe",
+    "microsoft.media.player.exe",
+    "wwahost.exe",
+    "primevideo.exe",
+    "netflix.exe",
+    "kodi.exe",
+    "plex.exe",
+    "stremio.exe",
+    "jellyfin media player.exe",
+];
+
+/// chiamate e chat vocali
+const VOICE_APPS: &[&str] = &[
+    "discord.exe",
+    "ms-teams.exe",
+    "teams.exe",
+    "zoom.exe",
+    "skype.exe",
+    "whatsapp.exe",
+    "whatsapp.root.exe",
+    "telegram.exe",
+    "teamspeak.exe",
+    "ts3client_win64.exe",
+];
+
+/// da dove arriva l'audio
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppKind {
+    Music,
+    Video,
+    Voice,
+    /// non in elenco: di solito un gioco
+    Other,
+}
+
+pub fn app_kind(exe: &str) -> AppKind {
+    let exe = exe.to_lowercase();
+    if MUSIC_APPS.contains(&exe.as_str()) {
+        AppKind::Music
+    } else if VIDEO_APPS.contains(&exe.as_str()) {
+        AppKind::Video
+    } else if VOICE_APPS.contains(&exe.as_str()) {
+        AppKind::Voice
+    } else {
+        AppKind::Other
+    }
+}
+
+/// Le misure del carattere dell'audio, tarate su campioni veri (musica di sei generi, film,
+/// serie, video parlati, podcast, giochi)
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Traits {
+    /// colpi improvvisi negli acuti al secondo (spari, passi, impatti)
+    pub hits: f64,
+    /// quanto è stereo: energia dei lati / energia del centro (0 = mono)
+    pub width: f64,
+    /// piattezza dello spettro (0 = note pure, 1 = fruscio)
+    pub flat: f64,
+    /// stabilità dello spettro a 250 ms di distanza: note tenute
+    pub stab: f64,
+    /// ritmo: quanto si ripetono gli attacchi tra 0.25 e 1.5 s
+    pub beat: f64,
+    /// quota di micro-pause (10 dB sotto il secondo attorno): le pause tra le sillabe
+    pub pauses: f64,
+    /// bassi profondi attorno ai 62 Hz rispetto ai medi (dB)
+    pub sub: f64,
+}
+
+/// ritmo regolare, note tenute, o suono "pulito" e senza pause
+fn sounds_like_music(t: &Traits) -> bool {
+    t.beat >= 0.23 || t.stab >= 0.75 || (t.flat < 0.022 && t.pauses < 0.1)
+}
+
+/// tante micro-pause, quasi mono, niente bassi profondi
+fn sounds_like_voice(t: &Traits) -> bool {
+    t.pauses >= 0.14 && t.width < 0.1 && t.sub < -2.0
+}
+
+/// che tipo di audio è (e l'obiettivo che gli si addice), dal programma e dal suono
+pub fn classify(kind: AppKind, t: &Traits) -> (AnalysisGoal, &'static str) {
+    match kind {
+        AppKind::Music => return (AnalysisGoal::Balanced, "musica"),
+        AppKind::Voice => return (AnalysisGoal::Balanced, "voce"),
+        _ => {}
+    }
+    if sounds_like_music(t) {
+        return (AnalysisGoal::Balanced, "musica");
+    }
+    if sounds_like_voice(t) {
+        return (AnalysisGoal::Balanced, "voce o podcast");
+    }
+    match kind {
+        AppKind::Video => (AnalysisGoal::Cinematic, "film o serie"),
+        _ if t.hits >= 0.5 => (AnalysisGoal::Competitive, "gioco d'azione"),
+        _ => (AnalysisGoal::Cinematic, "gioco"),
+    }
+}
+
+/// finestra corta per il carattere (~43 ms, un passo ogni ~21 ms)
+const CN: usize = 2048;
+const CHOP: usize = 1024;
+/// stabilità: spettri a 12 passi (~250 ms) di distanza
+const STAB_LAG: usize = 12;
+/// banda per piattezza e stabilità: 100 Hz - 8 kHz; inviluppo del parlato: 300 - 3400 Hz
+const CHAR_HZ: (f64, f64) = (100.0, 8000.0);
+const SPEECH_HZ: (f64, f64) = (300.0, 3400.0);
+
 /// carattere aggiunto da ciascun obiettivo, sopra la correzione
 fn style(g: AnalysisGoal) -> [f64; 10] {
     match g {
@@ -55,11 +187,35 @@ pub struct BandAnalyzer {
     frames: u32,
     silent: u32,
     transients: u32,
-    level_sum: f64,
-    level_sq: f64,
-    voice_sum: f64,
     prev_high: f64,
+    /// ronzio: in quanti fotogrammi c'è un picco stretto a 50, 100, 60, 120 Hz (`HUM_HZ`)
+    hum_hits: [u32; 4],
+    // ---- carattere (`Traits`), su finestre corte ----
+    since_chop: usize,
+    cwin: Vec<f64>,
+    cre: Vec<f64>,
+    cim: Vec<f64>,
+    /// spettri (dB) degli ultimi passi, per la stabilità
+    hist: std::collections::VecDeque<Vec<f64>>,
+    /// per passo non muto: attacchi (flusso spettrale) e livello della banda del parlato
+    onset: Vec<f32>,
+    speech: Vec<f32>,
+    flat_sum: f64,
+    flat_n: f64,
+    stab_sum: f64,
+    stab_n: f64,
+    /// energia del centro e dei lati (stereo)
+    mid: f64,
+    side: f64,
+    scratch: Vec<f32>,
 }
+
+/// le frequenze dei ronzii elettrici: la rete a 50 Hz (Europa) col primo armonico, e a 60 Hz (USA)
+const HUM_HZ: [f64; 4] = [50.0, 100.0, 60.0, 120.0];
+/// un picco è "stretto" se sta almeno così sopra le frequenze a fianco (dB)
+const HUM_PEAK_DB: f64 = 12.0;
+/// un ronzio c'è quasi sempre: in almeno questa quota dei fotogrammi. Una nota di basso cambia
+const HUM_FRACTION: f64 = 0.7;
 
 impl Default for BandAnalyzer {
     fn default() -> Self {
@@ -91,11 +247,37 @@ impl BandAnalyzer {
             frames: 0,
             silent: 0,
             transients: 0,
-            level_sum: 0.0,
-            level_sq: 0.0,
-            voice_sum: 0.0,
             prev_high: f64::NAN,
+            hum_hits: [0; 4],
+            since_chop: 0,
+            cwin: (0..CN).map(|i| 0.5 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / (CN - 1) as f64).cos()).collect(),
+            cre: vec![0.0; CN],
+            cim: vec![0.0; CN],
+            hist: std::collections::VecDeque::with_capacity(STAB_LAG + 1),
+            onset: Vec::new(),
+            speech: Vec::new(),
+            flat_sum: 0.0,
+            flat_n: 0.0,
+            stab_sum: 0.0,
+            stab_n: 0.0,
+            mid: 0.0,
+            side: 0.0,
+            scratch: Vec::new(),
         }
+    }
+
+    /// campioni stereo interlacciati (sinistro, destro) a 48 kHz: come `add`, più quanto è largo
+    pub fn add_stereo(&mut self, lr: &[f32]) {
+        let mut mono = std::mem::take(&mut self.scratch);
+        mono.clear();
+        for f in lr.chunks_exact(2) {
+            let (m, s) = (0.5 * (f[0] + f[1]) as f64, 0.5 * (f[0] - f[1]) as f64);
+            self.mid += m * m;
+            self.side += s * s;
+            mono.push(0.5 * (f[0] + f[1]));
+        }
+        self.add(&mono);
+        self.scratch = mono;
     }
 
     pub fn useful_seconds(&self) -> f64 {
@@ -132,6 +314,11 @@ impl BandAnalyzer {
             self.ring[self.filled % N] = v;
             self.filled += 1;
             self.since_hop += 1;
+            self.since_chop += 1;
+            if self.since_chop >= CHOP && self.filled >= CN {
+                self.since_chop = 0;
+                self.char_frame(self.filled % N);
+            }
             if self.since_hop >= HOP && self.filled >= N {
                 self.since_hop = 0;
                 self.frame(self.filled % N);
@@ -164,9 +351,6 @@ impl BandAnalyzer {
             band[b] = s;
             total += s;
         }
-        let voice: f64 = ((250.0 / hz) as usize..=(4000.0 / hz) as usize)
-            .map(|k| self.re[k] * self.re[k] + self.im[k] * self.im[k])
-            .sum();
         if total <= 0.0 {
             self.silent += 1;
             return;
@@ -177,9 +361,6 @@ impl BandAnalyzer {
             self.shape_sum[b] += db;
             self.live[b] = self.live[b] * 0.6 + db * 0.4;
         }
-        self.level_sum += rms_db;
-        self.level_sq += rms_db * rms_db;
-        self.voice_sum += voice / total;
         // colpi improvvisi negli acuti (passi, spari, impatti): salto di almeno 6 dB tra un
         // fotogramma e l'altro
         let high = 10.0 * (band[6] + band[7] + band[8] + 1e-20).log10();
@@ -187,33 +368,126 @@ impl BandAnalyzer {
             self.transients += 1;
         }
         self.prev_high = high;
+        // ronzio: un picco stretto (un paio di righe dello spettro, 6 Hz l'una) ben sopra le
+        // frequenze a fianco, alla frequenza della rete elettrica
+        let power = |k: usize| self.re[k] * self.re[k] + self.im[k] * self.im[k];
+        for (i, f) in HUM_HZ.iter().enumerate() {
+            let c = f / hz;
+            let centre = power(c.floor() as usize).max(power(c.ceil() as usize));
+            // a fianco: oltre il lobo della finestra di Hann (±2 righe), da tutte e due le parti
+            let k = c.round() as usize;
+            let side = (power(k - 4) + power(k - 3) + power(k + 3) + power(k + 4)) / 4.0;
+            if centre > side * 10f64.powf(HUM_PEAK_DB / 10.0) {
+                self.hum_hits[i] += 1;
+            }
+        }
     }
 
-    /// che tipo di audio è (e l'obiettivo che gli si addice)
-    pub fn recognize(&self, exe: &str) -> (AnalysisGoal, &'static str) {
-        if MUSIC_APPS.contains(&exe.to_lowercase().as_str()) {
-            return (AnalysisGoal::Balanced, "musica");
+    /// un passo corto (gli ultimi `CN` campioni, che finiscono in `end`) per il carattere
+    fn char_frame(&mut self, end: usize) {
+        if self.onset.len() as f64 * CHOP as f64 / RATE as f64 > MAX_SECONDS {
+            return;
         }
-        if self.frames == 0 {
+        let mut sum_sq = 0.0;
+        for i in 0..CN {
+            let v = self.ring[(end + N - CN + i) % N] as f64;
+            sum_sq += v * v;
+            self.cre[i] = v * self.cwin[i];
+            self.cim[i] = 0.0;
+        }
+        // i passi muti non contano: l'app in pausa non è "parlato con pause"
+        if 10.0 * (sum_sq / CN as f64 + 1e-20).log10() < SILENCE_DB {
+            self.hist.clear();
+            return;
+        }
+        fft(&mut self.cre, &mut self.cim);
+        let hz = RATE as f64 / CN as f64;
+        let power = |k: usize| self.cre[k] * self.cre[k] + self.cim[k] * self.cim[k];
+        let (lo, hi) = ((CHAR_HZ.0 / hz) as usize, (CHAR_HZ.1 / hz) as usize);
+        let p: Vec<f64> = (lo..hi).map(|k| power(k) + 1e-12).collect();
+        let speech: f64 = ((SPEECH_HZ.0 / hz) as usize..(SPEECH_HZ.1 / hz) as usize).map(power).sum();
+        let mean = p.iter().sum::<f64>() / p.len() as f64;
+        let db: Vec<f64> = p.iter().map(|x| 10.0 * x.log10()).collect();
+        if mean > 1e-7 {
+            let geo = (db.iter().sum::<f64>() / db.len() as f64 / 10.0 * std::f64::consts::LN_10).exp();
+            self.flat_sum += geo / mean;
+            self.flat_n += 1.0;
+        }
+        let flux = match self.hist.back() {
+            Some(prev) => db.iter().zip(prev).map(|(a, b)| (a - b).max(0.0)).sum::<f64>() / db.len() as f64,
+            None => 0.0,
+        };
+        self.onset.push(flux as f32);
+        self.speech.push((10.0 * (speech + 1e-12).log10()) as f32);
+        if self.hist.len() == STAB_LAG {
+            if let Some(r) = correlation(&db, &self.hist[0]) {
+                self.stab_sum += r;
+                self.stab_n += 1.0;
+            }
+            self.hist.pop_front();
+        }
+        self.hist.push_back(db);
+    }
+
+    /// il carattere dell'audio ascoltato finora
+    pub fn traits(&self) -> Traits {
+        let secs = self.useful_seconds().max(1e-9);
+        // ritmo: autocorrelazione degli attacchi, il picco tra 0.25 e 1.5 s
+        let n = self.onset.len();
+        let m = self.onset.iter().map(|&x| x as f64).sum::<f64>() / n.max(1) as f64;
+        let o: Vec<f64> = self.onset.iter().map(|&x| x as f64 - m).collect();
+        let r0: f64 = o.iter().map(|x| x * x).sum::<f64>() + 1e-12;
+        let mut beat: f64 = 0.0;
+        for lag in 12..70.min(n) {
+            let r: f64 = (lag..n).map(|t| o[t] * o[t - lag]).sum::<f64>() / r0;
+            beat = beat.max(r);
+        }
+        // micro-pause: passi 10 dB sotto la media di potenza del secondo attorno
+        let w = 24;
+        let mut pauses = 0.0;
+        if self.speech.len() > 2 * w {
+            let lin: Vec<f64> = self.speech.iter().map(|&x| 10f64.powf(x as f64 / 10.0)).collect();
+            let mut run: f64 = lin[..2 * w].iter().sum();
+            for t in w..lin.len() - w {
+                if t > w {
+                    run += lin[t + w - 1] - lin[t - w - 1];
+                }
+                let around = 10.0 * (run.max(1e-30) / (2 * w) as f64).log10();
+                if (self.speech[t] as f64) < around - 10.0 {
+                    pauses += 1.0;
+                }
+            }
+            pauses /= (lin.len() - 2 * w) as f64;
+        }
+        Traits {
+            hits: self.transients as f64 / secs,
+            width: self.side / (self.mid + 1e-12),
+            flat: if self.flat_n > 0.0 { self.flat_sum / self.flat_n } else { 1.0 },
+            stab: if self.stab_n > 0.0 { self.stab_sum / self.stab_n } else { 0.0 },
+            beat,
+            pauses,
+            sub: self.shape()[1],
+        }
+    }
+
+    /// Il ronzio elettrico, se c'è: la frequenza della rete (50 o 60 Hz) e se c'è anche il suo
+    /// primo armonico (100 o 120 Hz). Una nota di basso a 50 Hz dura poco; un ronzio c'è sempre
+    pub fn hum(&self) -> Option<(f64, bool)> {
+        if self.frames < 20 {
+            return None;
+        }
+        let share = |i: usize| self.hum_hits[i] as f64 / self.frames as f64;
+        let (base, harm) = if share(0) >= share(2) { (0, 1) } else { (2, 3) };
+        (share(base) >= HUM_FRACTION).then(|| (HUM_HZ[base], share(harm) >= HUM_FRACTION))
+    }
+
+    /// che tipo di audio è (e l'obiettivo che gli si addice): dal programma e dal suono
+    pub fn recognize(&self, exe: &str) -> (AnalysisGoal, &'static str) {
+        let kind = app_kind(exe);
+        if self.frames == 0 && kind != AppKind::Music {
             return (AnalysisGoal::Balanced, "audio");
         }
-        let f = self.frames as f64;
-        let secs = f * HOP as f64 / RATE as f64;
-        let mean = self.level_sum / f;
-        let dyn_ = (self.level_sq / f - mean * mean).max(0.0).sqrt();
-        let gaps = self.silent as f64 / (self.frames + self.silent) as f64;
-        let hits = self.transients as f64 / secs;
-        let voice = self.voice_sum / f;
-        if hits > 0.8 || (dyn_ > 7.0 && gaps > 0.1) {
-            return (AnalysisGoal::Competitive, "gioco con molti effetti");
-        }
-        if voice > 0.55 && dyn_ > 4.0 {
-            return (AnalysisGoal::Cinematic, "film o gioco con molti dialoghi");
-        }
-        if dyn_ < 4.5 {
-            return (AnalysisGoal::Balanced, "musica");
-        }
-        (AnalysisGoal::Cinematic, "gioco o film")
+        classify(kind, &self.traits())
     }
 
     pub fn compute(&self, goal: AnalysisGoal, exe: &str) -> Option<AnalysisProposal> {
@@ -244,8 +518,12 @@ impl BandAnalyzer {
         smooth[0] = smooth[0].min(3.0); // niente rimbombo nei sub-bassi
         smooth[9] = smooth[9].min(3.0); // molti audio compressi non hanno nulla sopra i 16 kHz
         let st = style(goal);
-        let gains = (0..10).map(|b| ((smooth[b] + st[b]).clamp(-6.0, 6.0) * 2.0).round() / 2.0).collect();
-        Some(AnalysisProposal { gains, goal, recognized: what })
+        let mut g = [0.0; 10];
+        for b in 0..10 {
+            g[b] = ((smooth[b] + st[b]).clamp(-6.0, 6.0) * 2.0).round() / 2.0;
+        }
+        let (bands, filters) = choose_filters(&g, self.hum());
+        Some(AnalysisProposal { gains: g.to_vec(), goal, recognized: what, bands, filters })
     }
 
     /// stato dal vivo per l'interfaccia
@@ -274,6 +552,76 @@ impl BandAnalyzer {
         }
         AnalysisMsg::Result { useful: (self.useful_seconds() * 100.0).round() / 100.0, results }
     }
+}
+
+/// correlazione di Pearson tra due spettri (None se uno è piatto)
+fn correlation(a: &[f64], b: &[f64]) -> Option<f64> {
+    let ma = a.iter().sum::<f64>() / a.len() as f64;
+    let mb = b.iter().sum::<f64>() / b.len() as f64;
+    let (mut num, mut da, mut db) = (0.0, 0.0, 0.0);
+    for (x, y) in a.iter().zip(b) {
+        let (x, y) = (x - ma, y - mb);
+        num += x * y;
+        da += x * x;
+        db += y * y;
+    }
+    (da > 0.0 && db > 0.0).then(|| num / (da * db).sqrt())
+}
+
+// ---------- dai guadagni ai filtri ----------
+
+/// due bande vicine vogliono la stessa cosa (alzare o abbassare, di quantità simili): è
+/// un'inclinazione, e una mensola la fa con un filtro solo, più dolce di due campane
+fn same_tilt(a: f64, b: f64) -> bool {
+    a.abs() >= 1.0 && b.abs() >= 1.0 && a.signum() == b.signum() && (a - b).abs() <= 1.5
+}
+
+fn half(v: f64) -> f64 {
+    (v.clamp(-6.0, 6.0) * 2.0).round() / 2.0
+}
+
+/// Le correzioni volute (10 guadagni sulle frequenze standard) come profilo, filtro per filtro:
+/// - **sub-bassi in eccesso** (taglia i 31 Hz più dei 62): un passa-alto a 30 Hz;
+/// - **inclinazione sui bassi** (31 e 62 Hz insieme): una mensola bassi a 100 Hz;
+/// - **inclinazione sugli acuti** (8 e 16 kHz insieme): una mensola acuti a 7 kHz;
+/// - **ronzio** elettrico: un notch stretto sulla sua frequenza (e sull'armonico, se c'è).
+///
+/// Dove una mensola o un passa-alto prende il posto di una campana, la banda vicina si corregge
+/// di quanto il nuovo filtro le aggiunge, così la curva resta quella voluta.
+pub fn choose_filters(g: &[f64; 10], hum: Option<(f64, bool)>) -> (Vec<Band>, Vec<String>) {
+    let peak = |freq: f64, gain: f64| Band { freq, gain, q: DEFAULT_Q, kind: FilterKind::Peak };
+    let mut bands: Vec<Band> = (0..10).map(|b| peak(FREQS[b], g[b])).collect();
+    let mut notes = Vec::new();
+
+    if g[0] <= -1.5 && g[1] > g[0] + 1.0 {
+        let hp = Band { freq: 30.0, gain: 0.0, q: 0.71, kind: FilterKind::HighPass };
+        bands[1].gain = half(g[1] - band_db(FREQS[1], &hp));
+        bands[0] = hp;
+        notes.push("passa-alto a 30 Hz: via il rimbombo".to_string());
+    } else if same_tilt(g[0], g[1]) {
+        let shelf = Band { freq: 100.0, gain: half((g[0] + g[1]) / 2.0), q: 0.71, kind: FilterKind::LowShelf };
+        bands[2].gain = half(g[2] - band_db(FREQS[2], &shelf));
+        bands[0] = peak(FREQS[0], 0.0);
+        bands[1] = shelf;
+        notes.push(format!("mensola sui bassi ({}{} dB)", if shelf.gain > 0.0 { "+" } else { "" }, shelf.gain));
+    }
+
+    if same_tilt(g[8], g[9]) {
+        let shelf = Band { freq: 7000.0, gain: half((g[8] + g[9]) / 2.0), q: 0.71, kind: FilterKind::HighShelf };
+        bands[7].gain = half(g[7] - band_db(FREQS[7], &shelf));
+        bands[8] = shelf;
+        bands[9] = peak(FREQS[9], 0.0);
+        notes.push(format!("mensola sugli acuti ({}{} dB)", if shelf.gain > 0.0 { "+" } else { "" }, shelf.gain));
+    }
+
+    if let Some((f, harmonic)) = hum {
+        bands.push(Band { freq: f, gain: 0.0, q: 8.0, kind: FilterKind::Notch });
+        if harmonic {
+            bands.push(Band { freq: 2.0 * f, gain: 0.0, q: 8.0, kind: FilterKind::Notch });
+        }
+        notes.push(format!("ronzio a {f} Hz eliminato"));
+    }
+    (bands, notes)
 }
 
 fn fft(re: &mut [f64], im: &mut [f64]) {
@@ -351,6 +699,113 @@ mod tests {
         assert!(p.gains.iter().all(|g| (-6.0..=6.0).contains(g) && (g * 2.0).fract() == 0.0));
     }
 
+    // ---------- filtri nelle proposte ----------
+
+    fn gains(v: [(usize, f64); 2]) -> [f64; 10] {
+        let mut g = [0.0; 10];
+        for (b, x) in v {
+            g[b] = x;
+        }
+        g
+    }
+
+    /// la curva dei filtri scelti resta quella voluta (le campane di partenza), entro poco
+    fn curve_kept(g: &[f64; 10], bands: &[Band]) {
+        let peaks: Vec<Band> =
+            (0..10).map(|b| Band { freq: FREQS[b], gain: g[b], q: DEFAULT_Q, kind: FilterKind::Peak }).collect();
+        for f in [62.0, 125.0, 250.0, 1000.0, 4000.0] {
+            let (want, got) = (meq_core::dsp::response_db(&peaks, f), meq_core::dsp::response_db(bands, f));
+            assert!((want - got).abs() < 2.5, "a {f} Hz: voluto {want:.1}, ottenuto {got:.1}");
+        }
+    }
+
+    #[test]
+    fn bassi_inclinati_diventano_una_mensola() {
+        let g = gains([(0, 3.0), (1, 3.5)]);
+        let (bands, notes) = choose_filters(&g, None);
+        assert_eq!((bands[1].kind, bands[1].gain), (FilterKind::LowShelf, 3.5));
+        assert_eq!(bands[0].gain, 0.0);
+        assert!(notes[0].contains("bassi"), "{notes:?}");
+        curve_kept(&g, &bands);
+    }
+
+    #[test]
+    fn acuti_inclinati_diventano_una_mensola() {
+        let g = gains([(8, 2.0), (9, 3.0)]);
+        let (bands, notes) = choose_filters(&g, None);
+        assert_eq!((bands[8].kind, bands[8].gain), (FilterKind::HighShelf, 2.5));
+        assert_eq!(bands[9].gain, 0.0);
+        assert!(notes[0].contains("acuti"));
+        curve_kept(&g, &bands);
+    }
+
+    #[test]
+    fn troppi_sub_bassi_diventano_un_passa_alto() {
+        let g = gains([(0, -3.0), (1, 0.0)]);
+        let (bands, notes) = choose_filters(&g, None);
+        assert_eq!(bands[0].kind, FilterKind::HighPass);
+        assert!(notes[0].contains("passa-alto"));
+        curve_kept(&g, &bands);
+    }
+
+    /// correzioni sparse, niente inclinazioni: restano campane, come prima
+    #[test]
+    fn senza_inclinazioni_restano_campane() {
+        let g = [1.5, -1.0, 0.5, 0.0, -0.5, 0.0, 1.0, 2.0, -1.0, 2.0];
+        let (bands, notes) = choose_filters(&g, None);
+        assert!(notes.is_empty(), "{notes:?}");
+        assert!(bands.iter().all(|b| b.kind == FilterKind::Peak) && bands.len() == 10);
+        assert!(bands.iter().zip(g).all(|(b, x)| b.gain == x));
+    }
+
+    #[test]
+    fn un_ronzio_aggiunge_i_notch() {
+        let (bands, notes) = choose_filters(&[0.0; 10], Some((50.0, true)));
+        assert_eq!(bands.len(), 12);
+        assert_eq!((bands[10].kind, bands[10].freq), (FilterKind::Notch, 50.0));
+        assert_eq!((bands[11].kind, bands[11].freq), (FilterKind::Notch, 100.0));
+        assert!(notes[0].contains("50 Hz"));
+    }
+
+    fn sine(n: usize, hz: f64, amp: f32) -> impl Iterator<Item = f32> {
+        (0..n).map(move |t| (std::f64::consts::TAU * hz * t as f64 / RATE as f64).sin() as f32 * amp)
+    }
+
+    /// un ronzio a 50 Hz (col suo armonico) sotto del rumore: si trova
+    #[test]
+    fn trova_il_ronzio_a_50_hz() {
+        let n = RATE as usize * 10;
+        let mut s = noise(n, 4, 0.3);
+        for (v, (h1, h2)) in s.iter_mut().zip(sine(n, 50.0, 0.05).zip(sine(n, 100.0, 0.03))) {
+            *v += h1 + h2;
+        }
+        let mut a = BandAnalyzer::new();
+        a.add(&s);
+        assert_eq!(a.hum(), Some((50.0, true)));
+        let p = a.compute(AnalysisGoal::Balanced, "x.exe").unwrap();
+        assert!(p.bands.iter().any(|b| b.kind == FilterKind::Notch && b.freq == 50.0));
+        // senza ronzio, niente notch
+        let mut b = BandAnalyzer::new();
+        b.add(&noise(n, 4, 0.3));
+        assert_eq!(b.hum(), None);
+    }
+
+    /// una linea di basso che cambia nota ogni mezzo secondo (49, 55, 65, 41 Hz) non è un ronzio,
+    /// anche se a volte suona proprio a 50 Hz
+    #[test]
+    fn una_linea_di_basso_non_e_un_ronzio() {
+        let mut s = noise(RATE as usize * 10, 5, 0.1);
+        let notes = [49.0, 55.0, 65.0, 41.0];
+        let half_s = RATE as usize / 2;
+        for (i, v) in s.iter_mut().enumerate() {
+            let f = notes[(i / half_s) % notes.len()];
+            *v += (std::f64::consts::TAU * f * i as f64 / RATE as f64).sin() as f32 * 0.4;
+        }
+        let mut a = BandAnalyzer::new();
+        a.add(&s);
+        assert_eq!(a.hum(), None);
+    }
+
     #[test]
     fn music_apps_are_recognized_by_name() {
         let a = BandAnalyzer::new();
@@ -362,5 +817,112 @@ mod tests {
         assert_eq!(results["smart"].goal, AnalysisGoal::Balanced);
         assert_eq!(results["smart"].recognized.as_deref(), Some("musica"));
         assert_eq!(results["competitive"].goal, AnalysisGoal::Competitive);
+    }
+
+    /// Le misure dei campioni veri registrati per la taratura (12/11/2026):
+    /// (nome, programma, hits, width, flat, stab, beat, pauses, sub, riconoscimento atteso)
+    const SAMPLES: &[(&str, AppKind, [f64; 7], &str)] = &[
+        ("harry potter, azione", AppKind::Video, [0.25, 0.502, 0.057, 0.690, 0.067, 0.000, -5.0], "film o serie"),
+        ("the lioness, azione", AppKind::Video, [1.09, 0.097, 0.065, 0.655, 0.041, 0.017, 8.9], "film o serie"),
+        ("world invasion, azione", AppKind::Video, [1.09, 0.165, 0.088, 0.549, 0.085, 0.055, 3.0], "film o serie"),
+        ("harry potter, dialogo", AppKind::Video, [1.05, 0.183, 0.043, 0.639, 0.060, 0.145, 3.9], "film o serie"),
+        // l'unico sbagliato: dialogo mono, senza bassi, a ritmo di parlato. Suona come un podcast
+        ("the lioness, dialogo", AppKind::Video, [2.14, 0.000, 0.050, 0.479, 0.071, 0.321, -13.6], "voce o podcast"),
+        ("world invasion, dialogo", AppKind::Video, [2.09, 0.096, 0.031, 0.585, 0.066, 0.232, 5.6], "film o serie"),
+        ("metro", AppKind::Other, [0.93, 0.218, 0.068, 0.573, 0.043, 0.093, 8.5], "gioco d'azione"),
+        ("need for speed, con musica", AppKind::Other, [0.16, 0.036, 0.061, 0.664, 0.134, 0.009, 1.6], "gioco"),
+        ("need for speed, senza musica", AppKind::Other, [0.07, 0.028, 0.055, 0.674, 0.043, 0.012, -7.9], "gioco"),
+        ("rainbow six", AppKind::Other, [1.46, 0.234, 0.071, 0.593, 0.034, 0.263, 4.4], "gioco d'azione"),
+        ("acustica 1", AppKind::Video, [1.10, 0.254, 0.017, 0.682, 0.220, 0.073, -5.9], "musica"),
+        ("acustica 2", AppKind::Video, [1.22, 0.223, 0.019, 0.555, 0.055, 0.079, -13.6], "musica"),
+        ("acustica 3", AppKind::Video, [1.30, 0.035, 0.019, 0.551, 0.384, 0.038, -7.9], "musica"),
+        ("classica 1", AppKind::Video, [0.17, 0.227, 0.000, 0.912, 0.204, 0.000, -12.7], "musica"),
+        ("classica 2", AppKind::Video, [0.17, 0.159, 0.002, 0.778, 0.169, 0.001, -13.4], "musica"),
+        ("classica 3", AppKind::Video, [0.73, 0.822, 0.000, 0.890, 0.104, 0.016, -3.5], "musica"),
+        ("elettronica 1", AppKind::Video, [1.75, 0.040, 0.091, 0.384, 0.586, 0.086, 9.2], "musica"),
+        ("elettronica 2", AppKind::Video, [1.64, 0.023, 0.059, 0.489, 0.779, 0.135, 12.2], "musica"),
+        ("elettronica 3", AppKind::Video, [1.01, 0.041, 0.074, 0.500, 0.713, 0.076, 0.5], "musica"),
+        ("pop 1", AppKind::Video, [0.65, 0.158, 0.052, 0.529, 0.246, 0.035, -0.5], "musica"),
+        ("pop 2", AppKind::Video, [0.50, 0.187, 0.105, 0.400, 0.383, 0.032, -1.4], "musica"),
+        ("pop 3", AppKind::Video, [0.80, 0.184, 0.044, 0.551, 0.512, 0.007, 4.6], "musica"),
+        ("rap 1", AppKind::Video, [1.60, 0.033, 0.025, 0.610, 0.401, 0.041, 7.7], "musica"),
+        ("rap 2", AppKind::Video, [1.24, 0.023, 0.028, 0.664, 0.621, 0.013, 12.9], "musica"),
+        ("rap 3", AppKind::Video, [1.19, 0.065, 0.034, 0.637, 0.680, 0.019, 11.3], "musica"),
+        ("rock 1", AppKind::Video, [1.37, 0.079, 0.052, 0.524, 0.429, 0.056, -2.0], "musica"),
+        ("rock 2", AppKind::Video, [0.40, 0.155, 0.071, 0.509, 0.254, 0.027, -5.3], "musica"),
+        ("rock 3", AppKind::Video, [1.24, 0.387, 0.029, 0.679, 0.517, 0.082, -2.2], "musica"),
+        ("video parlato 1", AppKind::Video, [1.45, 0.083, 0.042, 0.574, 0.114, 0.150, -3.0], "voce o podcast"),
+        ("video parlato 2", AppKind::Video, [1.67, 0.002, 0.043, 0.560, 0.076, 0.312, -9.6], "voce o podcast"),
+        ("video parlato 3", AppKind::Video, [2.67, 0.001, 0.028, 0.476, 0.042, 0.312, -13.4], "voce o podcast"),
+        ("podcast 1", AppKind::Video, [2.09, 0.000, 0.053, 0.464, 0.041, 0.312, -16.5], "voce o podcast"),
+        ("podcast 2", AppKind::Video, [3.21, 0.000, 0.031, 0.374, 0.078, 0.355, -26.9], "voce o podcast"),
+        ("podcast 3", AppKind::Video, [3.08, 0.000, 0.019, 0.455, 0.051, 0.347, -26.0], "voce o podcast"),
+    ];
+
+    fn traits(v: [f64; 7]) -> Traits {
+        Traits { hits: v[0], width: v[1], flat: v[2], stab: v[3], beat: v[4], pauses: v[5], sub: v[6] }
+    }
+
+    #[test]
+    fn i_campioni_veri_sono_riconosciuti() {
+        for (name, kind, v, want) in SAMPLES {
+            assert_eq!(classify(*kind, &traits(*v)).1, *want, "{name}");
+        }
+    }
+
+    #[test]
+    fn una_serie_d_azione_non_e_un_gioco_competitivo() {
+        // il caso segnalato: The Lioness era finita in "Competitivo"
+        let t = traits(SAMPLES[1].2);
+        assert_eq!(classify(AppKind::Video, &t), (AnalysisGoal::Cinematic, "film o serie"));
+        // lo stesso suono da un gioco (.exe sconosciuto, molti colpi) è un gioco d'azione
+        assert_eq!(classify(AppKind::Other, &t), (AnalysisGoal::Competitive, "gioco d'azione"));
+    }
+
+    #[test]
+    fn il_programma_decide_per_musica_e_chiamate() {
+        let podcast = traits(SAMPLES[33].2);
+        assert_eq!(classify(AppKind::Music, &podcast).0, AnalysisGoal::Balanced);
+        assert_eq!(classify(AppKind::Voice, &traits(SAMPLES[1].2)), (AnalysisGoal::Balanced, "voce"));
+        assert_eq!(app_kind("MSEdge.exe"), AppKind::Video);
+        assert_eq!(app_kind("RainbowSix.exe"), AppKind::Other);
+    }
+
+    #[test]
+    fn mono_e_stereo() {
+        let n = noise(RATE as usize * 3, 4, 0.4);
+        let mut mono = BandAnalyzer::new();
+        mono.add_stereo(&n.iter().flat_map(|&v| [v, v]).collect::<Vec<_>>());
+        assert!(mono.traits().width < 1e-6);
+        let m = noise(RATE as usize * 3, 77, 0.4);
+        let mut wide = BandAnalyzer::new();
+        wide.add_stereo(&n.iter().zip(&m).flat_map(|(&l, &r)| [l, r]).collect::<Vec<_>>());
+        assert!(wide.traits().width > 0.8);
+    }
+
+    #[test]
+    fn colpi_a_tempo_sono_ritmo_e_una_nota_tenuta_e_stabile() {
+        // un colpo di rumore ogni mezzo secondo, sopra un fondo debole
+        let mut beat = BandAnalyzer::new();
+        let mut s = noise(RATE as usize * 8, 3, 0.02);
+        let burst = noise(2400, 5, 0.8);
+        for start in (0..s.len() - 2400).step_by(RATE as usize / 2) {
+            for (i, b) in burst.iter().enumerate() {
+                s[start + i] += b;
+            }
+        }
+        beat.add(&s);
+        assert!(beat.traits().beat >= 0.23, "{:?}", beat.traits());
+        // un accordo tenuto
+        let mut held = BandAnalyzer::new();
+        let chord: Vec<f32> = sine(RATE as usize * 5, 220.0, 0.3)
+            .zip(sine(RATE as usize * 5, 330.0, 0.2))
+            .zip(sine(RATE as usize * 5, 440.0, 0.1))
+            .map(|((a, b), c)| a + b + c)
+            .collect();
+        held.add(&chord);
+        let t = held.traits();
+        assert!(t.stab >= 0.75 && t.pauses < 0.01, "{t:?}");
+        assert_eq!(classify(AppKind::Video, &t).1, "musica");
     }
 }

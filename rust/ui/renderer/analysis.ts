@@ -4,6 +4,7 @@ import type { AnalysisGoal, AnalysisMsg, AnalysisProposal, AppState, MeqApi } fr
 import { DEFAULT_FREQS, DEFAULT_Q, type Band } from '../shared/model';
 import { fmtFreq } from '../shared/dsp';
 import { EqGraph } from './graph';
+import { rememberFromAnalysis } from './fromAnalysis';
 import { appIconEl, type AppInfo } from './appinfo';
 import { $, el, ICONS, pill, svgIcon, type IconPath } from './ui';
 
@@ -134,7 +135,8 @@ export class AnalysisDialog {
       void this.meq.analysisFinish();
     } else if (this.app) {
       const name = $<HTMLInputElement>('anName').value.trim() || this.niceName(this.app);
-      await this.meq.analysisCreate(name, this.bands, this.app);
+      const created = await this.meq.analysisCreate(name, this.bands, this.app);
+      if (created) rememberFromAnalysis(created, this.bands);
       this.close();
     }
   }
@@ -241,7 +243,11 @@ export class AnalysisDialog {
   private applyResult(): void {
     const r = this.results[this.goal];
     if (!r) return;
-    this.bands = DEFAULT_FREQS.map((f, i) => ({ Freq: f, Gain: r.gains[i] ?? 0, Q: DEFAULT_Q }));
+    // il profilo proposto con i suoi filtri (mensole, passa-alto, notch); da una versione vecchia
+    // del motore senza `bands`, le campane di sempre
+    this.bands = r.bands?.length
+      ? r.bands.map(b => ({ ...b }))
+      : DEFAULT_FREQS.map((f, i) => ({ Freq: f, Gain: r.gains[i] ?? 0, Q: DEFAULT_Q }));
     // cambiando obiettivo la curva proposta si trasforma: si vede la differenza tra uno e l'altro
     this.graph.setBands(this.bands, true);
     // cosa ha capito e cosa ne è uscito: due pill, non una frase con le frecce dentro
@@ -252,6 +258,12 @@ export class AnalysisDialog {
     }
     const icon = GOALS.find(([id]) => id === r.goal)?.[1] ?? ICONS.target;
     box.append(pill(GOAL_NAME[r.goal], icon));
+    // i filtri scelti oltre alle campane: una pill ciascuno
+    for (const f of r.filters ?? []) {
+      const p = pill(f.charAt(0).toUpperCase() + f.slice(1), ICONS.spark);
+      p.title = 'Scelto dall\'analisi al posto delle campane: col tasto destro sul punto puoi cambiarlo.';
+      box.append(p);
+    }
     this.renderStatus();
   }
 

@@ -30,11 +30,16 @@ pub enum AnalysisGoal {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AnalysisProposal {
-    /// 10 bande standard (31 Hz - 16 kHz)
+    /// 10 bande standard (31 Hz - 16 kHz): la correzione voluta, banda per banda
     pub gains: Vec<f64>,
     pub goal: AnalysisGoal,
     /// solo per "smart": cosa ha riconosciuto
     pub recognized: Option<String>,
+    /// il profilo proposto, filtro per filtro: le stesse correzioni di `gains`, ma con mensole,
+    /// passa-alto e notch dove fanno meglio delle campane (più eventuali notch sui ronzii)
+    pub bands: Vec<crate::model::Band>,
+    /// cosa ha scelto oltre alle campane, in parole (es. "mensola sui bassi")
+    pub filters: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

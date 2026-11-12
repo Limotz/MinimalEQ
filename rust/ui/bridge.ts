@@ -66,6 +66,7 @@ const api: MeqApi = {
   setSpectrum: on_ => call('set_spectrum', { on: on_ }),
   setEqualLoudness: on_ => call('set_equal_loudness', { on: on_ }),
   setLoudness: (on_, level) => call('set_loudness', { on: on_, level }),
+  setTips: on_ => call('set_tips', { on: on_ }),
   setNewEngine: on_ => call('set_new_engine', { on: on_ }),
   openLink: id => call('open_link', { id }),
   analysisApps: () => call<string[]>('analysis_apps'),

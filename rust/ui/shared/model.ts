@@ -44,6 +44,7 @@ export interface Settings {
   EqualLoudness: boolean;
   Loudness: boolean;         // più bassi e acuti quando si ascolta piano (dsp.rs loudness_bands)
   LoudnessLevel: number;     // "di solito ascolto": dB più piano del volume pieno (0–40)
+  Tips: boolean;             // consigli sull'equalizzazione (avviso sui medio-alti): accesi di serie
 }
 
 export const DEFAULT_FREQS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000] as const;
@@ -243,6 +244,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     EqualLoudness: r.EqualLoudness === true, // spento di serie: abbassa un po' tutti i profili
     Loudness: r.Loudness === true,
     LoudnessLevel: typeof r.LoudnessLevel === 'number' && Number.isFinite(r.LoudnessLevel) ? Math.min(40, Math.max(0, r.LoudnessLevel)) : 0,
+    Tips: r.Tips !== false,
   };
   const seenApps = new Set<string>();
   const list = Array.isArray(r.Profiles) ? r.Profiles.slice(0, LIMITS.maxProfiles) : [];

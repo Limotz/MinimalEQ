@@ -207,6 +207,13 @@ impl Engine {
         windows.max(self.s.loudness_level).min(40.0).round()
     }
 
+    /// consigli sull'equalizzazione (solo interfaccia: l'audio non cambia)
+    pub fn set_tips(&mut self, on: bool) {
+        self.s.tips = on;
+        self.save(false);
+        self.mark_changed();
+    }
+
     /// il volume di Windows in dB, se il motore lo conosce
     pub fn windows_volume_db(&self) -> Option<f64> {
         self.engine_status.as_ref().and_then(|x| x.volume_db)

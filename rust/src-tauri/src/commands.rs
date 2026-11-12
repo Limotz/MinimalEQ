@@ -398,6 +398,12 @@ pub fn set_bypass(app: AppHandle, shared: State<'_, Shared>, on: bool) {
 }
 
 #[tauri::command]
+pub fn set_tips(app: AppHandle, shared: State<'_, Shared>, on: bool) {
+    shared.lock().engine.set_tips(on);
+    emit::state(&app, &shared);
+}
+
+#[tauri::command]
 pub fn set_loudness(app: AppHandle, shared: State<'_, Shared>, on: bool, level: f64) {
     shared.lock().engine.set_loudness(on, level);
     emit::state(&app, &shared);

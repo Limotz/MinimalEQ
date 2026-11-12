@@ -3,6 +3,7 @@ import type { AppState, MeqApi, UpdateState } from '../shared/api';
 import { DEFAULT_Q, LIMITS, themeOf, waveOf, WAVES, type Band, type Profile, type ThemeName } from '../shared/model';
 import { fmtGain, profilePreamp } from '../shared/dsp';
 import { fatigueWarning } from '../shared/zones';
+import { untouchedFromAnalysis } from './fromAnalysis';
 import { EqGraph } from './graph';
 import { AnalysisDialog } from './analysis';
 import { AppPicker } from './picker';
@@ -144,9 +145,12 @@ function loudnessTitle(s: AppState): string {
   return `${what}\n\nOra compensa come se ascoltassi ${Math.round(s.loudnessAtten)} dB più piano del massimo${win}.`;
 }
 
-// avviso se la curva alza troppo i medio-alti o le sibilanti (si aggiorna mentre trascini)
+// avviso se la curva alza troppo i medio-alti o le sibilanti (si aggiorna mentre trascini).
+// Niente avviso se i consigli sono spenti, né su un profilo appena creato dall'analisi finché
+// resta com'è nato: la proposta è sua, l'avviso serve quando sei tu ad alzare troppo
 function updateFatigue(): void {
-  const msg = fatigueWarning(sel.Bands);
+  const asProposed = untouchedFromAnalysis(sel.Name, sel.Bands);
+  const msg = st.settings.Tips && !asProposed ? fatigueWarning(sel.Bands) : null;
   const box = $('eqWarn');
   box.hidden = !msg;
   if (msg && box.textContent !== msg) box.textContent = msg;
@@ -304,8 +308,22 @@ function renderFooter(): void {
 
 let seenSetupSeq = 0;
 const CHECK = ICONS.check;
+// aperta dall'app (controllo all'avvio) e non ancora toccata: se il controllo va a buon fine si
+// richiude da sola; resta aperta se c'è un errore o qualcosa da fare
+let setupAuto = false;
+let setupAutoTimer = 0;
+// apertura chiesta all'avvio ma rimandata: si aspetta di vedere se il motore parte
+let setupDeferred = false;
+const SETUP_SEEN = 'meq.setupSeen';
+function setupSeenBefore(): boolean {
+  try { return localStorage.getItem(SETUP_SEEN) === '1'; } catch { return false; }
+}
+function markSetupSeen(): void {
+  try { localStorage.setItem(SETUP_SEEN, '1'); } catch { /* niente: al prossimo avvio si rivede */ }
+}
 
-function openSetup(): void {
+function openSetup(auto = false): void {
+  setupAuto = auto;
   closeProfilePanel();
   closeSettingsPanel();
   $('setup').hidden = false;
@@ -314,6 +332,8 @@ function openSetup(): void {
 }
 
 function closeSetup(): void {
+  setupAuto = false;
+  clearTimeout(setupAutoTimer);
   $('setup').hidden = true;
   $('graph').focus({ preventScroll: true });
 }
@@ -324,7 +344,21 @@ function renderSetup(): void {
   // l'app chiede di mostrarla (primo avvio, nuova uscita senza EQ, EQ per app senza VB-CABLE)
   if (s.openSeq > seenSetupSeq) {
     seenSetupSeq = s.openSeq;
-    if ($('setup').hidden) { openSetup(); return; }
+    // Al primo avvio la configurazione si vede sempre. Dopo, il controllo resta in sottofondo: il
+    // motore audio ci mette qualche secondo a partire, e se è l'unica cosa in sospeso non si apre
+    // niente; la finestra compare solo se poi qualcosa va storto
+    if ($('setup').hidden) {
+      if (!setupSeenBefore()) { markSetupSeen(); openSetup(); return; }
+      if (s.steps.every(x => x.state === 'done' || x.state === 'busy')) setupDeferred = true;
+      else { openSetup(true); return; }
+    }
+  }
+  if (setupDeferred) {
+    if (s.ready) setupDeferred = false;
+    else if (!s.steps.every(x => x.state === 'done' || x.state === 'busy')) {
+      setupDeferred = false;
+      if ($('setup').hidden) { openSetup(true); return; }
+    }
   }
   if ($('setup').hidden) return;
   const list = $('setupSteps');
@@ -355,7 +389,7 @@ function renderSetup(): void {
       const b = el('button', 'btn' + (step.optional ? '' : ' primary'), label);
       // un'azione alla volta: mentre una è in corso gli altri pulsanti aspettano
       b.disabled = s.steps.some(x => x.state === 'busy');
-      b.addEventListener('click', () => { b.disabled = true; void meq.setupAction(id); });
+      b.addEventListener('click', () => { setupAuto = false; b.disabled = true; void meq.setupAction(id); });
       li.appendChild(b);
     }
     list.appendChild(li);
@@ -366,6 +400,11 @@ function renderSetup(): void {
   sum.textContent = s.ready ? '●  Tutto pronto: l\'EQ è attivo su tutto l\'audio.' : busy ? 'Un momento…' : '';
   sum.className = 'setup-summary' + (s.ready ? ' ok' : '');
   $('setupClose').textContent = s.ready ? 'Fatto' : 'Più tardi';
+  // controllo all'avvio andato bene: si vede un attimo "Tutto pronto" e si chiude
+  clearTimeout(setupAutoTimer);
+  if (setupAuto && s.ready && !busy && !s.steps.some(x => x.state === 'error')) {
+    setupAutoTimer = window.setTimeout(() => { if (setupAuto) closeSetup(); }, 800);
+  }
 }
 
 // ---------- pannello profili ----------
@@ -507,6 +546,17 @@ function buildSettingsPanel(): void {
   lab.append(cb, el('span', 'track'), document.createTextNode(st.platform === 'darwin' ? 'Avvia al login' : st.platform === 'linux' ? 'Avvia all\'accesso' : 'Avvia con Windows'));
   wrap.appendChild(lab);
   panel.append(wrap);
+  // consigli sull'equalizzazione (l'avviso sui medio-alti e sulle sibilanti sotto il grafico)
+  const wt = el('div', 'settings-toggle');
+  const lt = el('label', 'toggle');
+  lt.title = 'Avvisi sotto il grafico quando alzi troppo le zone che affaticano l\'ascolto (2–6 kHz) o fanno fischiare le "s"';
+  const ct = el('input');
+  ct.type = 'checkbox';
+  ct.checked = st.settings.Tips;
+  ct.addEventListener('change', () => void meq.setTips(ct.checked));
+  lt.append(ct, el('span', 'track'), document.createTextNode('Consigli sull\'equalizzazione'));
+  wt.appendChild(lt);
+  panel.appendChild(wt);
   // Loudness: "di solito ascolto", per chi tiene Windows al massimo e abbassa dentro le app
   // (quel volume MinimalEQ non lo vede). Vale il più alto tra questo e il volume di Windows
   if (st.settings.Loudness) {
