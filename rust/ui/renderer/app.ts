@@ -2,6 +2,7 @@
 import type { AppState, MeqApi, UpdateState } from '../shared/api';
 import { DEFAULT_Q, LIMITS, themeOf, waveOf, WAVES, type Band, type Profile, type ThemeName } from '../shared/model';
 import { fmtGain, profilePreamp } from '../shared/dsp';
+import { fatigueWarning } from '../shared/zones';
 import { EqGraph } from './graph';
 import { AnalysisDialog } from './analysis';
 import { AppPicker } from './picker';
@@ -132,7 +133,16 @@ function render(s: AppState): void {
   picker.onState();
 }
 
+// avviso se la curva alza troppo i medio-alti o le sibilanti (si aggiorna mentre trascini)
+function updateFatigue(): void {
+  const msg = fatigueWarning(sel.Bands);
+  const box = $('eqWarn');
+  box.hidden = !msg;
+  if (msg && box.textContent !== msg) box.textContent = msg;
+}
+
 function updatePreamp(force = false): void {
+  updateFatigue();
   const pre = profilePreamp(sel, st.settings);
   $('preLabel').textContent = `Preamp   ${fmtGain(pre)} dB`;
   const box = $<HTMLInputElement>('preNum');

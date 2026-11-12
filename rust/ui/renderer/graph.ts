@@ -1,6 +1,7 @@
 // Grafico dell'EQ su canvas: griglia, curva di risposta e punti trascinabili (uno per banda).
 import { DEFAULT_Q, LIMITS, type Band } from '../shared/model';
 import { fmtFreq, fmtGain, peakDb, responseDb } from '../shared/dsp';
+import { describe, ZONES } from '../shared/zones';
 
 const MIN_F = 20, MAX_F = 20000, RANGE = 12;
 // la curva passa da un profilo all'altro in questo tempo (chi ha ridotto le animazioni: subito)
@@ -266,6 +267,21 @@ export class EqGraph {
       g.fillStyle = c.sub;
       g.fillText(db > 0 ? `+${db}` : String(db), r.l - 8, y);
     }
+
+    // le zone, in cima: il nome al centro della zona e un trattino al confine. Una zona troppo
+    // stretta per il suo nome (finestra piccola) resta senza, invece di accavallarsi
+    g.font = '600 10.5px Quicksand, "Segoe UI", system-ui, sans-serif';
+    g.textAlign = 'center'; g.textBaseline = 'top';
+    for (const z of ZONES) {
+      const x0 = this.x(Math.max(MIN_F, z.from)), x1 = this.x(Math.min(MAX_F, z.to));
+      if (z.from > MIN_F) {
+        g.strokeStyle = withAlpha(c.sub, 0.35);
+        g.beginPath(); g.moveTo(Math.round(x0) + 0.5, r.t); g.lineTo(Math.round(x0) + 0.5, r.t + 7); g.stroke();
+      }
+      if (g.measureText(z.label).width + 8 > x1 - x0) continue;
+      g.fillStyle = withAlpha(c.sub, 0.75);
+      g.fillText(z.label, (x0 + x1) / 2, r.t + 3);
+    }
     if (this.bands.length === 0) return;
 
     // curva
@@ -316,9 +332,16 @@ export class EqGraph {
       const b = this.bands[idx];
       const q = b.Q.toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       const txt = `${fmtFreq(b.Freq)} Hz   ${fmtGain(b.Gain)} dB   Q ${q}`;
-      g.font = '600 11.5px Quicksand, "Segoe UI", system-ui, sans-serif';
+      // seconda riga: cosa fa questa frequenza, per chi non sa cosa vuol dire "4 kHz"
+      const what = describe(b.Freq);
+      const bold = '600 11.5px Quicksand, "Segoe UI", system-ui, sans-serif';
+      const light = '500 10.5px Quicksand, "Segoe UI", system-ui, sans-serif';
+      g.font = bold;
+      const w1 = g.measureText(txt).width;
+      g.font = light;
+      const w2 = g.measureText(what).width;
       const x = this.x(b.Freq), y = this.y(this.dotDb(idx));
-      const bw =Math.ceil(g.measureText(txt).width) + 18, bh = 24;
+      const bw = Math.ceil(Math.max(w1, w2)) + 18, bh = 38;
       const bx = Math.max(2, Math.min(this.w - bw - 2, x - bw / 2));
       let by = y - bh - 14;
       if (by < 2) by = y + 14;
@@ -328,7 +351,12 @@ export class EqGraph {
       g.fill();
       g.fillStyle = '#ffffff';
       g.textAlign = 'left'; g.textBaseline = 'middle';
-      g.fillText(txt, bx + 9, by + bh / 2 + 0.5);
+      g.font = bold;
+      g.fillText(txt, bx + 9, by + 12.5);
+      g.font = light;
+      g.globalAlpha = 0.9;
+      g.fillText(what, bx + 9, by + 27);
+      g.globalAlpha = 1;
     }
   }
 

@@ -155,6 +155,9 @@ button { cursor: pointer; }
   animation: rise .18s cubic-bezier(.2, .8, .3, 1);
 }
 
+/* sotto il grafico (l'avviso sopra ha margini pensati per stare sotto la riga di stato) */
+.engine-note.eq-warn { margin: 10px 0 0; }
+
 /* Stato dell'EQ: una riga breve con un pallino che ne dice lo stato a colpo d'occhio.
    Niente elenchi di app né nomi di uscite: quelli stanno nelle icone sotto il grafico e nel
    pannello delle impostazioni. */
