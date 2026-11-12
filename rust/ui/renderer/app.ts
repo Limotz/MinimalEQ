@@ -802,6 +802,7 @@ function buildHint(): void {
     pill('Ctrl: passi fini', ICONS.keys),
     pill('Rotella: larghezza', ICONS.wheel),
     pill('Doppio clic: azzera', ICONS.tap),
+    pill('Tasto destro: tipo di filtro', ICONS.tap),
   );
 }
 

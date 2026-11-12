@@ -1,8 +1,36 @@
 // Le zone di frequenza con il loro nome, per chi non sa cosa vuol dire "4 kHz".
 // Nomi ed effetti dalla guida "Equalizzatore audio: utilizzarlo efficacemente" (fabiocasamento.com),
 // adattati all'ascolto: cosa dà ogni zona e cosa succede se la alzi troppo.
-import type { Band } from './model';
+import type { Band, FilterKind } from './model';
 import { responseDb } from './dsp';
+
+// ---------- i tipi di filtro, per come li vede chi usa MinimalEQ ----------
+
+export const KIND_NAME: Record<FilterKind, string> = {
+  peak: 'Campana', lowshelf: 'Mensola bassi', highshelf: 'Mensola acuti',
+  highpass: 'Passa-alto', lowpass: 'Passa-basso', notch: 'Notch',
+};
+
+// sotto il punto, al posto del guadagno, per i filtri che non ne hanno
+export const KIND_SHORT: Record<FilterKind, string> = {
+  peak: '', lowshelf: '', highshelf: '', highpass: 'PA', lowpass: 'PB', notch: 'notch',
+};
+
+// cosa fa, in una riga (menu e fumetto)
+export const KIND_WHAT: Record<FilterKind, string> = {
+  peak: 'alza o abbassa una zona attorno alla frequenza',
+  lowshelf: 'alza o abbassa tutto sotto la frequenza',
+  highshelf: 'alza o abbassa tutto sopra la frequenza',
+  highpass: 'toglie tutto sotto la frequenza (rimbombo, vibrazioni)',
+  lowpass: 'toglie tutto sopra la frequenza',
+  notch: 'taglio strettissimo, per un ronzio (la corrente: 50 Hz)',
+};
+
+// Q di partenza scegliendo un tipo: le mensole e i passa-alto/basso stanno bene a 0,71 (niente
+// gobbe), il notch è stretto, la campana è quella di sempre
+export const KIND_Q: Record<FilterKind, number> = {
+  peak: 1.41, lowshelf: 0.71, highshelf: 0.71, highpass: 0.71, lowpass: 0.71, notch: 8,
+};
 
 export interface Zone { from: number; to: number; label: string }
 

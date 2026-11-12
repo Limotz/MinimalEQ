@@ -12,6 +12,53 @@ pub struct Band {
     pub freq: f64,
     pub gain: f64,
     pub q: f64,
+    /// che filtro è. Manca nei file vecchi (e non si scrive per le campane): così i profili di
+    /// sempre restano identici e le versioni precedenti li leggono ancora
+    #[serde(rename = "Type", default, skip_serializing_if = "FilterKind::is_peak")]
+    pub kind: FilterKind,
+}
+
+/// I tipi di filtro (formule "Audio EQ Cookbook" di R. Bristow-Johnson, `dsp::coeffs`).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum FilterKind {
+    /// campana: alza o abbassa una zona attorno alla frequenza
+    #[default]
+    Peak,
+    /// mensola sui bassi: alza o abbassa tutto SOTTO la frequenza, con una rampa dolce
+    LowShelf,
+    /// mensola sugli acuti: alza o abbassa tutto SOPRA la frequenza
+    HighShelf,
+    /// passa-alto: toglie tutto sotto la frequenza (rimbombo, vibrazioni)
+    HighPass,
+    /// passa-basso: toglie tutto sopra la frequenza
+    LowPass,
+    /// taglio strettissimo alla frequenza (es. il ronzio della corrente a 50 Hz)
+    Notch,
+}
+
+impl FilterKind {
+    pub fn is_peak(&self) -> bool {
+        *self == FilterKind::Peak
+    }
+
+    /// ha un guadagno (campana e mensole); passa-alto, passa-basso e notch no
+    pub fn has_gain(&self) -> bool {
+        matches!(self, FilterKind::Peak | FilterKind::LowShelf | FilterKind::HighShelf)
+    }
+
+    /// Il filtro col guadagno opposto lo annulla esattamente: vale per campana e mensole. Un
+    /// passa-alto/basso o un notch toglie davvero quelle frequenze, e non si può rimettere
+    pub fn invertible(&self) -> bool {
+        self.has_gain()
+    }
+}
+
+impl Band {
+    /// fa qualcosa all'audio: un filtro col guadagno solo se il guadagno non è quasi zero
+    pub fn active(&self) -> bool {
+        !self.kind.has_gain() || self.gain.abs() >= 0.05
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -173,7 +220,7 @@ pub fn flat_profile(name: &str) -> Profile {
         auto_preamp: true,
         bands: DEFAULT_FREQS
             .iter()
-            .map(|f| Band { freq: *f, gain: 0.0, q: DEFAULT_Q })
+            .map(|f| Band { freq: *f, gain: 0.0, q: DEFAULT_Q, kind: FilterKind::Peak })
             .collect(),
         apps: Vec::new(),
         off: false,
@@ -288,13 +335,18 @@ pub fn clean_band(v: &Value) -> Option<Band> {
     if q <= 0.0 {
         q = DEFAULT_Q;
     }
+    // un tipo sconosciuto (da una versione futura) vale come campana, invece di rifiutare il profilo
+    let kind: FilterKind = o.get("Type").and_then(|t| serde_json::from_value(t.clone()).ok()).unwrap_or_default();
     Some(Band {
         freq: clamp(freq, limits::FREQ_MIN, limits::FREQ_MAX),
-        gain: round_to(
-            clamp(as_num(o.get("Gain")).unwrap_or(0.0), -limits::GAIN, limits::GAIN),
-            2,
-        ),
+        // senza guadagno (passa-alto, passa-basso, notch): sempre 0, così i confronti tornano
+        gain: if kind.has_gain() {
+            round_to(clamp(as_num(o.get("Gain")).unwrap_or(0.0), -limits::GAIN, limits::GAIN), 2)
+        } else {
+            0.0
+        },
         q: round_to(clamp(q, limits::Q_MIN, limits::Q_MAX), 2),
+        kind,
     })
 }
 
@@ -327,7 +379,7 @@ pub fn profile_file(p: &Profile) -> String {
         "Name": p.name,
         "Preamp": p.preamp,
         "AutoPreamp": p.auto_preamp,
-        "Bands": p.bands.iter().map(|b| serde_json::json!({ "Freq": b.freq, "Gain": b.gain, "Q": b.q })).collect::<Vec<_>>(),
+        "Bands": p.bands.iter().map(|b| serde_json::to_value(b).unwrap_or_default()).collect::<Vec<_>>(),
         "Apps": p.apps,
     });
     serde_json::to_string_pretty(&v).unwrap_or_default() + "\n"

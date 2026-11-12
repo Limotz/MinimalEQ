@@ -294,15 +294,19 @@ impl Engine {
                     Vec::new()
                 } else {
                     let own = if p.off { &[][..] } else { &p.bands[..] };
+                    // i suoi filtri, poi l'inverso di quelli del profilo di base. Si annullano
+                    // esattamente solo campane e mensole (guadagno opposto): un passa-alto, un
+                    // passa-basso o un notch del profilo di base toglie davvero quelle frequenze,
+                    // e vale anche per le app con un profilo proprio
                     own.iter()
-                        .filter(|b| b.gain.abs() >= 0.05)
-                        .map(|b| [b.freq, b.gain, b.q])
+                        .filter(|b| b.active())
+                        .copied()
                         .chain(
                             base.map(|b| &b.bands[..])
                                 .unwrap_or(&[])
                                 .iter()
-                                .filter(|b| b.gain.abs() >= 0.05)
-                                .map(|b| [b.freq, -b.gain, b.q]),
+                                .filter(|b| b.active() && b.kind.invertible())
+                                .map(|b| crate::model::Band { gain: -b.gain, ..*b }),
                         )
                         .collect()
                 },
@@ -312,12 +316,7 @@ impl Engine {
         let base_cfg = match base {
             Some(b) if !s.bypass => Some(EngineBase {
                 gain: (profile_preamp(b, s) * 100.0).round() / 100.0,
-                filters: b
-                    .bands
-                    .iter()
-                    .filter(|x| x.gain.abs() >= 0.05)
-                    .map(|x| [x.freq, x.gain, x.q])
-                    .collect(),
+                filters: b.bands.iter().filter(|x| x.active()).copied().collect(),
             }),
             _ => None,
         };
@@ -1312,8 +1311,38 @@ mod tests {
         assert_eq!(cfg.channels.len(), 1);
         let f = &cfg.channels[0].filters;
         // il filtro del canale, poi l'inverso del profilo di base
-        assert_eq!(f[0], [100.0, 2.0, 1.0]);
-        assert_eq!(f[1], [1000.0, -3.0, 1.0]);
+        assert_eq!((f[0].freq, f[0].gain, f[0].q), (100.0, 2.0, 1.0));
+        assert_eq!((f[1].freq, f[1].gain, f[1].q), (1000.0, -3.0, 1.0));
+    }
+
+    /// Nel profilo di base, una mensola si annulla per le app con un profilo proprio; un
+    /// passa-alto no: toglie davvero i bassi, e vale anche per loro. I filtri del profilo dell'app
+    /// arrivano col loro tipo
+    #[test]
+    fn il_passa_alto_del_profilo_di_base_vale_per_tutti() {
+        use crate::model::FilterKind;
+        let per_app = Arc::new(FakePerApp(Mutex::new(None)));
+        let raw = serde_json::json!({
+            "Profiles": [
+                { "Name": "Predefinito", "Bands": [
+                    { "Freq": 30, "Gain": 0, "Q": 0.71, "Type": "highpass" },
+                    { "Freq": 8000, "Gain": 4, "Q": 0.71, "Type": "highshelf" },
+                ] },
+                { "Name": "Film", "Apps": ["vlc.exe"], "Bands": [{ "Freq": 100, "Gain": 3, "Q": 0.71, "Type": "lowshelf" }] },
+            ],
+            "DefaultProfile": "Predefinito",
+        });
+        let mut e = Engine::new(sanitize_settings(Some(&raw)), platform(Some(Arc::clone(&per_app))), None);
+        e.start();
+        let cfg = e.engine_config();
+        let base = cfg.base.unwrap();
+        assert_eq!(base.filters.len(), 2, "il passa-alto senza guadagno è un filtro vero");
+        let f = &cfg.channels[0].filters;
+        assert_eq!(f.len(), 2, "{f:?}");
+        assert_eq!((f[0].kind, f[0].gain), (FilterKind::LowShelf, 3.0));
+        // la mensola del profilo di base si annulla, il passa-alto no
+        assert_eq!((f[1].kind, f[1].gain), (FilterKind::HighShelf, -4.0));
+        assert!(f.iter().all(|x| x.kind != FilterKind::HighPass));
     }
 
     /// l'EQ per app non si accende: c'è un motore, quindi c'è

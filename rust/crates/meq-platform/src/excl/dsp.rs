@@ -4,6 +4,9 @@
 //! Tutto quello che gira nel thread audio lavora su memoria preparata prima: nessuna allocazione
 //! mentre il suono scorre.
 
+use meq_core::dsp::coeffs;
+use meq_core::model::Band;
+
 /// massimo numero di filtri in una catena (il profilo ne ha al massimo poche decine)
 pub const MAX_STAGES: usize = 64;
 /// blocco massimo filtrato in un colpo (i blocchi più lunghi si fanno a pezzi)
@@ -18,29 +21,17 @@ pub struct FilterSet {
 }
 
 impl FilterSet {
-    /// `filters` = [frequenza, guadagno dB, Q]; quelli sotto 0,05 dB non cambiano niente e si saltano
-    pub fn new(filters: &[[f64; 3]], gain_db: f64, rate: u32) -> Self {
-        let rate = rate as f64;
+    /// I filtri delle bande (campane, mensole, passa-alto…): i coefficienti sono quelli di
+    /// `meq_core::dsp::coeffs`, gli stessi con cui l'interfaccia disegna la curva. Quelli che non
+    /// cambiano niente (campana o mensola sotto 0,05 dB) si saltano
+    pub fn new(filters: &[Band], gain_db: f64, rate: u32) -> Self {
         let c = filters
             .iter()
-            .filter(|f| f[1].abs() >= 0.05 && f[0].is_finite() && f[1].is_finite())
+            .filter(|b| b.active() && b.freq.is_finite() && b.gain.is_finite())
             .take(MAX_STAGES)
-            .map(|f| {
-                // oltre metà della frequenza di campionamento il filtro non esiste
-                let f0 = f[0].clamp(1.0, rate * 0.49);
-                let q = if f[2].is_finite() { f[2].max(0.1) } else { 1.0 };
-                let a = 10f64.powf(f[1] / 40.0);
-                let w0 = 2.0 * std::f64::consts::PI * f0 / rate;
-                let alpha = w0.sin() / (2.0 * q);
-                let cw = w0.cos();
-                let a0 = 1.0 + alpha / a;
-                [
-                    (1.0 + alpha * a) / a0,
-                    -2.0 * cw / a0,
-                    (1.0 - alpha * a) / a0,
-                    -2.0 * cw / a0,
-                    (1.0 - alpha / a) / a0,
-                ]
+            .map(|b| {
+                let [b0, b1, b2, a0, a1, a2] = coeffs(b, rate as f64);
+                [b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0]
             })
             .collect();
         let gain = if gain_db.is_finite() { 10f64.powf(gain_db / 20.0) } else { 1.0 };
@@ -298,6 +289,29 @@ impl Resampler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meq_core::model::FilterKind;
+
+    fn pk(freq: f64, gain: f64, q: f64) -> Band {
+        Band { freq, gain, q, kind: FilterKind::Peak }
+    }
+
+    /// un passa-alto a 100 Hz nel motore: un tono a 30 Hz quasi sparisce, uno a 1 kHz passa intatto
+    #[test]
+    fn il_passa_alto_toglie_i_bassi_nel_motore() {
+        let f = FilterSet::new(&[Band { freq: 100.0, gain: 0.0, q: 0.71, kind: FilterKind::HighPass }], 0.0, 48000);
+        assert_eq!(f.stages(), 1, "senza guadagno, ma è un filtro vero");
+        let level = |hz: f32| {
+            let mut s: Vec<f32> = (0..48000 * 2)
+                .map(|i| (std::f32::consts::TAU * hz * (i / 2) as f32 / 48000.0).sin() * 0.5)
+                .collect();
+            EqState::new().run(&f, &mut s, 48000);
+            // ultimo mezzo secondo, a regime
+            let tail = &s[48000..];
+            (tail.iter().map(|v| v * v).sum::<f32>() / tail.len() as f32).sqrt() / (0.5 / 2f32.sqrt())
+        };
+        assert!(level(30.0) < 0.15, "30 Hz: {}", level(30.0));
+        assert!((level(1000.0) - 1.0).abs() < 0.02, "1 kHz: {}", level(1000.0));
+    }
 
     /// riferimento: la stessa formula del C#, campione per campione
     fn reference(f: &FilterSet, s: &mut [f32]) {
@@ -332,7 +346,7 @@ mod tests {
 
     #[test]
     fn filters_match_reference() {
-        let f = FilterSet::new(&[[100.0, 6.0, 0.7], [1000.0, -4.0, 1.4], [8000.0, 3.0, 2.0]], -2.5, 48000);
+        let f = FilterSet::new(&[pk(100.0, 6.0, 0.7), pk(1000.0, -4.0, 1.4), pk(8000.0, 3.0, 2.0)], -2.5, 48000);
         let src = noise(5000 * 2);
         let mut a = src.clone();
         let mut b = src.clone();
@@ -347,10 +361,10 @@ mod tests {
 
     #[test]
     fn identity_and_skip() {
-        assert!(FilterSet::new(&[[1000.0, 0.01, 1.0]], 0.0, 48000).identity());
+        assert!(FilterSet::new(&[pk(1000.0, 0.01, 1.0)], 0.0, 48000).identity());
         assert!(!FilterSet::new(&[], -1.0, 48000).identity());
         // oltre Nyquist non esplode
-        let f = FilterSet::new(&[[30000.0, 6.0, 1.0]], 0.0, 44100);
+        let f = FilterSet::new(&[pk(30000.0, 6.0, 1.0)], 0.0, 44100);
         let mut s = noise(2000);
         EqState::new().run(&f, &mut s, 1000);
         assert!(s.iter().all(|v| v.is_finite()));

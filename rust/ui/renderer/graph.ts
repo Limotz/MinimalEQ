@@ -1,7 +1,7 @@
 // Grafico dell'EQ su canvas: griglia, curva di risposta e punti trascinabili (uno per banda).
-import { DEFAULT_Q, LIMITS, type Band } from '../shared/model';
-import { fmtFreq, fmtGain, peakDb, responseDb } from '../shared/dsp';
-import { describe, ZONES } from '../shared/zones';
+import { DEFAULT_FREQS, DEFAULT_Q, FILTER_KINDS, hasGain, LIMITS, type Band, type FilterKind } from '../shared/model';
+import { bandDb, fmtFreq, fmtGain, responseDb } from '../shared/dsp';
+import { describe, KIND_NAME, KIND_Q, KIND_SHORT, KIND_WHAT, ZONES } from '../shared/zones';
 
 const MIN_F = 20, MAX_F = 20000, RANGE = 12;
 // la curva passa da un profilo all'altro in questo tempo (chi ha ridotto le animazioni: subito)
@@ -36,6 +36,81 @@ export class EqGraph {
     canvas.addEventListener('wheel', e => this.onWheel(e), { passive: false });
     canvas.addEventListener('dblclick', e => this.onDouble(e));
     canvas.addEventListener('keydown', e => this.onKey(e));
+    // tasto destro su un punto: il menu per scegliere il tipo di filtro
+    canvas.addEventListener('contextmenu', e => this.onMenu(e));
+    document.addEventListener('pointerdown', e => { if (this.menu && !this.menu.contains(e.target as Node)) this.closeMenu(); }, true);
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') this.closeMenu(); });
+    window.addEventListener('blur', () => this.closeMenu());
+  }
+
+  // ---------- tipo di filtro (tasto destro) ----------
+
+  private menu: HTMLElement | null = null;
+
+  private closeMenu(): void {
+    this.menu?.remove();
+    this.menu = null;
+  }
+
+  private onMenu(e: MouseEvent): void {
+    const { px, py } = this.local(e);
+    const i = this.hit(px, py);
+    if (i < 0) return;
+    e.preventDefault();
+    this.closeMenu();
+    const current: FilterKind = this.bands[i].Type ?? 'peak';
+    const m = document.createElement('div');
+    m.className = 'panel band-menu';
+    m.setAttribute('role', 'menu');
+    const caps = document.createElement('span');
+    caps.className = 'caps';
+    caps.textContent = `FILTRO · ${fmtFreq(this.bands[i].Freq)} Hz`;
+    m.appendChild(caps);
+    for (const k of FILTER_KINDS) {
+      const row = document.createElement('div');
+      row.className = 'row' + (k === current ? ' sel' : '');
+      row.setAttribute('role', 'menuitem');
+      row.tabIndex = 0;
+      row.title = KIND_WHAT[k];
+      const label = document.createElement('span');
+      label.className = 'label';
+      label.textContent = KIND_NAME[k];
+      row.appendChild(label);
+      const pick = () => { this.closeMenu(); this.setKind(i, k); };
+      row.addEventListener('click', pick);
+      row.addEventListener('keydown', ev => { if (ev.key === 'Enter') pick(); });
+      m.appendChild(row);
+    }
+    document.body.appendChild(m);
+    // vicino al mouse, ma dentro la finestra
+    const r = m.getBoundingClientRect();
+    m.style.left = `${Math.max(6, Math.min(window.innerWidth - r.width - 6, e.clientX))}px`;
+    m.style.top = `${Math.max(6, Math.min(window.innerHeight - r.height - 6, e.clientY))}px`;
+    this.menu = m;
+  }
+
+  // Cambia il tipo di una banda. Il Q riparte da quello adatto al tipo (le mensole a 0,71 non fanno
+  // gobbe, il notch è stretto); i filtri senza guadagno (passa-alto, passa-basso, notch) vanno a 0 dB
+  private setKind(i: number, kind: FilterKind): void {
+    const b = this.bands[i];
+    if ((b.Type ?? 'peak') === kind) return;
+    this.stopMorph();
+    if (kind === 'peak') delete b.Type; else b.Type = kind;
+    b.Q = KIND_Q[kind];
+    if (!hasGain(kind)) b.Gain = 0;
+    this.emit(true);
+    this.draw();
+  }
+
+  // Torna una campana a 0 dB, come una banda nuova. Con le 10 bande standard torna anche alla sua
+  // frequenza (31, 62, 125… Hz): un passa-alto o un notch spostato in orizzontale, tornando
+  // campana, resterebbe altrimenti dove l'hai lasciato, e una campana non si sposta in orizzontale
+  private resetBand(i: number): void {
+    const b = this.bands[i];
+    delete b.Type;
+    b.Gain = 0;
+    b.Q = DEFAULT_Q;
+    if (this.bands.length === DEFAULT_FREQS.length) b.Freq = DEFAULT_FREQS[i];
   }
 
   get dragging(): boolean { return this.drag >= 0; }
@@ -195,6 +270,7 @@ export class EqGraph {
   private x(f: number) { const r = this.plot; return r.l + (r.w * Math.log(f / MIN_F)) / Math.log(MAX_F / MIN_F); }
   private y(db: number) { const r = this.plot; return r.t + (r.h * (RANGE - db)) / (2 * RANGE); }
   private fromY(py: number) { const r = this.plot; return RANGE - ((py - r.t) / r.h) * 2 * RANGE; }
+  private fromX(px: number) { const r = this.plot; return MIN_F * Math.pow(MAX_F / MIN_F, (px - r.l) / r.w); }
 
   // Il pallino sta sulla curva: la risposta totale alla frequenza della banda (la sua banda più
   // quello che aggiungono le vicine), non il solo guadagno della banda. Se la somma supera la scala
@@ -207,7 +283,7 @@ export class EqGraph {
   private othersDb(i: number): number {
     const f = this.bands[i].Freq;
     let s = 0;
-    this.bands.forEach((b, j) => { if (j !== i) s += peakDb(f, b.Freq, b.Gain, b.Q); });
+    this.bands.forEach((b, j) => { if (j !== i) s += bandDb(f, b); });
     return s;
   }
 
@@ -292,15 +368,10 @@ export class EqGraph {
       const db = Math.max(-RANGE - 2, Math.min(RANGE + 2, responseDb(this.bands, f)));
       pts.push([this.x(f), this.y(db)]);
     }
+    // solo la linea: l'area colorata sotto la curva si tagliava di netto sul bordo quando un
+    // passa-alto, un passa-basso o un notch portano la curva molto sotto i -12 dB
     g.save();
     g.beginPath(); g.rect(r.l, r.t, r.w, r.h); g.clip();
-    g.beginPath();
-    g.moveTo(r.l, this.y(0));
-    for (const [x, y] of pts) g.lineTo(x, y);
-    g.lineTo(r.l + r.w, this.y(0));
-    g.closePath();
-    g.fillStyle = withAlpha(c.wave, 0.15);
-    g.fill();
     g.beginPath();
     pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
     g.strokeStyle = c.wave; g.lineWidth = 2.2; g.lineJoin = 'round';
@@ -322,8 +393,15 @@ export class EqGraph {
       g.fillStyle = c.sub;
       g.fillText(fmtFreq(b.Freq), x, r.t + r.h + 8);
       g.font = '600 11.5px Quicksand, "Segoe UI", system-ui, sans-serif';
-      g.fillStyle = Math.abs(shown[i].Gain) < 0.05 ? c.sub : c.text;
-      g.fillText(fmtGain(shown[i].Gain), x, r.t + r.h + 24);
+      // senza guadagno, al suo posto il tipo (PA, PB, notch)
+      const kind = shown[i]?.Type ?? 'peak';
+      if (!hasGain(kind)) {
+        g.fillStyle = c.wave;
+        g.fillText(KIND_SHORT[kind], x, r.t + r.h + 24);
+      } else {
+        g.fillStyle = Math.abs(shown[i].Gain) < 0.05 ? c.sub : c.text;
+        g.fillText(fmtGain(shown[i].Gain), x, r.t + r.h + 24);
+      }
     });
 
     // valore del punto attivo in un fumetto sopra il punto (sotto, se in cima non c'è spazio)
@@ -331,9 +409,13 @@ export class EqGraph {
     if (idx >= 0) {
       const b = this.bands[idx];
       const q = b.Q.toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-      const txt = `${fmtFreq(b.Freq)} Hz   ${fmtGain(b.Gain)} dB   Q ${q}`;
-      // seconda riga: cosa fa questa frequenza, per chi non sa cosa vuol dire "4 kHz"
-      const what = describe(b.Freq);
+      const kind = b.Type ?? 'peak';
+      // la campana come sempre; gli altri dicono anche che filtro sono
+      const txt = kind === 'peak' ? `${fmtFreq(b.Freq)} Hz   ${fmtGain(b.Gain)} dB   Q ${q}`
+        : hasGain(kind) ? `${KIND_NAME[kind]}   ${fmtFreq(b.Freq)} Hz   ${fmtGain(b.Gain)} dB   Q ${q}`
+          : `${KIND_NAME[kind]}   ${fmtFreq(b.Freq)} Hz   Q ${q}`;
+      // seconda riga: cosa fa questa frequenza (campana) o questo filtro (gli altri)
+      const what = kind === 'peak' ? describe(b.Freq) : KIND_WHAT[kind];
       const bold = '600 11.5px Quicksand, "Segoe UI", system-ui, sans-serif';
       const light = '500 10.5px Quicksand, "Segoe UI", system-ui, sans-serif';
       g.font = bold;
@@ -385,6 +467,15 @@ export class EqGraph {
     const { px, py } = this.local(e);
     if (this.drag >= 0) {
       const b = this.bands[this.drag];
+      // senza guadagno (passa-alto, passa-basso, notch) il punto si sposta in orizzontale: la
+      // frequenza. Arrotondata come si legge: 1 Hz sotto i 1000, 10 Hz sopra
+      if (!hasGain(b.Type)) {
+        const raw = Math.max(LIMITS.freqMin, Math.min(LIMITS.freqMax, this.fromX(px)));
+        const f = raw < 1000 ? Math.round(raw) : Math.round(raw / 10) * 10;
+        if (f !== b.Freq) { b.Freq = f; this.emit(false); }
+        this.draw();
+        return;
+      }
       const step = e.ctrlKey || e.metaKey ? 0.1 : 0.5;
       // la curva deve passare dal mouse: guadagno della banda = punto voluto - contributo delle altre
       const target = Math.max(-RANGE, Math.min(RANGE, this.fromY(py)));
@@ -397,7 +488,7 @@ export class EqGraph {
     const h = this.hit(px, py);
     if (h !== this.hover) {
       this.hover = h;
-      this.canvas.style.cursor = h >= 0 ? 'ns-resize' : 'default';
+      this.canvas.style.cursor = h < 0 ? 'default' : hasGain(this.bands[h].Type) ? 'ns-resize' : 'ew-resize';
       this.draw();
     }
   }
@@ -428,8 +519,7 @@ export class EqGraph {
     const { px, py } = this.local(e);
     const i = this.hit(px, py);
     if (i < 0) return;
-    this.bands[i].Gain = 0;
-    this.bands[i].Q = DEFAULT_Q;
+    this.resetBand(i);
     this.emit(true);
     this.draw();
   }
@@ -445,12 +535,13 @@ export class EqGraph {
       case 'ArrowRight': i = Math.min(this.bands.length - 1, i + 1); break;
       case 'ArrowUp': case 'ArrowDown': {
         const b = this.bands[i];
+        if (!hasGain(b.Type)) break; // niente guadagno da cambiare
         b.Gain = Math.round(Math.max(-RANGE, Math.min(RANGE, b.Gain + (e.key === 'ArrowUp' ? step : -step))) * 10) / 10;
         this.emit(true);
         break;
       }
       case 'Delete': case 'Backspace':
-        this.bands[i].Gain = 0; this.bands[i].Q = DEFAULT_Q; this.emit(true); break;
+        this.resetBand(i); this.emit(true); break;
       default: return;
     }
     e.preventDefault();

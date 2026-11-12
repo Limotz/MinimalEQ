@@ -26,14 +26,14 @@ pub struct EngineChannel {
     pub apps: Vec<String>,
     /// dB
     pub gain: f64,
-    /// [frequenza, guadagno dB, Q]
-    pub filters: Vec<[f64; 3]>,
+    /// i filtri, ciascuno col suo tipo (campana, mensola, passa-alto…)
+    pub filters: Vec<crate::model::Band>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct EngineBase {
     pub gain: f64,
-    pub filters: Vec<[f64; 3]>,
+    pub filters: Vec<crate::model::Band>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]

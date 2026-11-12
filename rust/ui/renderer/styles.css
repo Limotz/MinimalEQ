@@ -323,6 +323,8 @@ body.dragging .hint { opacity: .3; }
   scrollbar-width: thin; scrollbar-color: var(--hover) transparent;
 }
 @keyframes drop { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+/* menu del tipo di filtro (tasto destro su un punto del grafico): stretto, vicino al mouse */
+.band-menu { width: 190px; z-index: 30; }
 .panel .caps { display: block; padding: 8px 10px 6px; }
 .panel .sep { height: 1px; background: var(--line); margin: 6px 6px; }
 .row {

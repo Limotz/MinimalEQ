@@ -5,6 +5,16 @@ export interface Band {
   Freq: number;
   Gain: number;
   Q: number;
+  // che filtro è (gemello di FilterKind in model.rs). Manca = campana, come nei file di sempre
+  Type?: FilterKind;
+}
+
+export type FilterKind = 'peak' | 'lowshelf' | 'highshelf' | 'highpass' | 'lowpass' | 'notch';
+export const FILTER_KINDS: readonly FilterKind[] = ['peak', 'lowshelf', 'highshelf', 'highpass', 'lowpass', 'notch'];
+
+// campana e mensole hanno un guadagno; passa-alto, passa-basso e notch no
+export function hasGain(kind: FilterKind | undefined): boolean {
+  return kind === undefined || kind === 'peak' || kind === 'lowshelf' || kind === 'highshelf';
 }
 
 export interface Profile {
@@ -142,11 +152,15 @@ export function cleanBand(v: unknown): Band | null {
   if (!Number.isFinite(freq)) return null;
   let q = num(b.Q, DEFAULT_Q);
   if (q <= 0) q = DEFAULT_Q;
-  return {
+  // un tipo sconosciuto vale come campana (come in model.rs)
+  const kind = FILTER_KINDS.includes(b.Type as FilterKind) ? b.Type as FilterKind : 'peak';
+  const out: Band = {
     Freq: clamp(freq, LIMITS.freqMin, LIMITS.freqMax),
-    Gain: Math.round(clamp(num(b.Gain, 0), -LIMITS.gain, LIMITS.gain) * 100) / 100,
+    Gain: hasGain(kind) ? Math.round(clamp(num(b.Gain, 0), -LIMITS.gain, LIMITS.gain) * 100) / 100 : 0,
     Q: Math.round(clamp(q, LIMITS.qMin, LIMITS.qMax) * 100) / 100,
   };
+  if (kind !== 'peak') out.Type = kind;
+  return out;
 }
 
 export function cleanBands(v: unknown): Band[] | null {

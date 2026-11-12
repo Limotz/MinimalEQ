@@ -9,7 +9,7 @@
 use crate::run::{command, has_command, run};
 use meq_core::api::{BackendKind, BackendStatus};
 use meq_core::dsp::{effective_preamp, to_fixed};
-use meq_core::model::Profile;
+use meq_core::model::{FilterKind, Profile};
 use meq_core::platform::{
     AppMonitor, AppSnapshot, AudioBackend, Autostart, Platform, SnapshotCb,
 };
@@ -45,17 +45,31 @@ fn default_sink_name() -> Option<String> {
     (r.code == 0 && !name.is_empty()).then_some(name)
 }
 
-fn chain_config(band_count: usize, target: Option<&str>) -> String {
-    // preamp = filtro shelf a 0 Hz (sposta tutta la curva), poi una bq_peaking per banda
+/// il filtro di PipeWire per ogni tipo di banda (gli stessi RBJ di `meq_core::dsp::coeffs`)
+fn label(kind: FilterKind) -> &'static str {
+    match kind {
+        FilterKind::Peak => "bq_peaking",
+        FilterKind::LowShelf => "bq_lowshelf",
+        FilterKind::HighShelf => "bq_highshelf",
+        FilterKind::HighPass => "bq_highpass",
+        FilterKind::LowPass => "bq_lowpass",
+        FilterKind::Notch => "bq_notch",
+    }
+}
+
+fn chain_config(kinds: &[FilterKind], target: Option<&str>) -> String {
+    // preamp = filtro shelf a 0 Hz (sposta tutta la curva), poi un filtro per banda, del suo tipo
     let mut nodes = vec![
         "{ type = builtin name = pre label = bq_highshelf control = { \"Freq\" = 0 \"Q\" = 1.0 \"Gain\" = 0.0 } }"
             .to_string(),
     ];
     let mut links: Vec<String> = Vec::new();
     let mut prev = "pre".to_string();
-    for i in 1..=band_count {
+    for (k, kind) in kinds.iter().enumerate() {
+        let i = k + 1;
+        let l = label(*kind);
         nodes.push(format!(
-            "{{ type = builtin name = b{i} label = bq_peaking control = {{ \"Freq\" = 1000 \"Q\" = 1.41 \"Gain\" = 0.0 }} }}"
+            "{{ type = builtin name = b{i} label = {l} control = {{ \"Freq\" = 1000 \"Q\" = 1.41 \"Gain\" = 0.0 }} }}"
         ));
         links.push(format!("{{ output = \"{prev}:Out\" input = \"b{i}:In\" }}"));
         prev = format!("b{i}");
@@ -99,7 +113,8 @@ context.modules = [
 #[derive(Default)]
 struct ChainState {
     proc: Option<Child>,
-    bands: usize,
+    /// il tipo di ogni filtro della catena: se cambia, la catena si rifà
+    kinds: Vec<FilterKind>,
     node_id: Option<u64>,
     available: Option<bool>,
     last_error: String,
@@ -125,10 +140,10 @@ impl PipeWireBackend {
         v
     }
 
-    fn ensure_chain(&self, band_count: usize) {
+    fn ensure_chain(&self, kinds: &[FilterKind]) {
         {
             let st = self.state.lock().unwrap();
-            if st.proc.is_some() && st.bands == band_count && st.node_id.is_some() {
+            if st.proc.is_some() && st.kinds == kinds && st.node_id.is_some() {
                 return;
             }
         }
@@ -141,7 +156,7 @@ impl PipeWireBackend {
             return;
         }
         let conf = dir.join("minimaleq-filter-chain.conf");
-        if std::fs::write(&conf, chain_config(band_count, target)).is_err() {
+        if std::fs::write(&conf, chain_config(kinds, target)).is_err() {
             self.state.lock().unwrap().last_error = "configurazione non scrivibile".into();
             return;
         }
@@ -156,7 +171,7 @@ impl PipeWireBackend {
             Ok(c) => {
                 let mut st = self.state.lock().unwrap();
                 st.proc = Some(c);
-                st.bands = band_count;
+                st.kinds = kinds.to_vec();
             }
             Err(e) => {
                 self.state.lock().unwrap().last_error = e.to_string();
@@ -236,7 +251,8 @@ impl AudioBackend for PipeWireBackend {
         if !self.available() {
             return Ok(());
         }
-        self.ensure_chain(p.bands.len());
+        let kinds: Vec<FilterKind> = p.bands.iter().map(|b| b.kind).collect();
+        self.ensure_chain(&kinds);
         let Some(id) = self.state.lock().unwrap().node_id else { return Ok(()) };
         let mut params: Vec<String> = vec![format!(
             "\"pre:Gain\" {}",
@@ -244,7 +260,15 @@ impl AudioBackend for PipeWireBackend {
         )];
         for (i, b) in p.bands.iter().enumerate() {
             let n = i + 1;
-            params.push(format!("\"b{n}:Freq\" {}", b.freq.round() as i64));
+            // EQ spento: le campane e le mensole vanno a 0 dB; i filtri senza guadagno si portano
+            // dove non toccano niente di udibile (passa-alto a 5 Hz, passa-basso e notch fuori banda)
+            let freq = match (bypass, b.kind) {
+                (true, FilterKind::HighPass) => 5.0,
+                (true, FilterKind::LowPass) => 23000.0,
+                (true, FilterKind::Notch) => 1.0,
+                _ => b.freq,
+            };
+            params.push(format!("\"b{n}:Freq\" {}", freq.round() as i64));
             params.push(format!("\"b{n}:Q\" {}", to_fixed(b.q, 2)));
             params.push(format!(
                 "\"b{n}:Gain\" {}",
@@ -511,7 +535,7 @@ mod tests {
 
     #[test]
     fn la_catena_ha_un_filtro_per_banda() {
-        let c = chain_config(3, Some("alsa_output.pci"));
+        let c = chain_config(&[FilterKind::Peak; 3], Some("alsa_output.pci"));
         assert_eq!(c.matches("bq_peaking").count(), 3);
         assert!(c.contains("name = b3"));
         assert!(c.contains("{ output = \"b2:Out\" input = \"b3:In\" }"));
@@ -521,7 +545,15 @@ mod tests {
 
     #[test]
     fn senza_uscita_vera_non_c_e_il_target() {
-        let c = chain_config(1, None);
+        let c = chain_config(&[FilterKind::Peak], None);
         assert!(!c.contains("target.object"));
+    }
+
+    #[test]
+    fn ogni_banda_ha_il_filtro_del_suo_tipo() {
+        let c = chain_config(&[FilterKind::HighPass, FilterKind::Peak, FilterKind::HighShelf], None);
+        assert!(c.contains("name = b1 label = bq_highpass"));
+        assert!(c.contains("name = b2 label = bq_peaking"));
+        assert!(c.contains("name = b3 label = bq_highshelf"));
     }
 }
