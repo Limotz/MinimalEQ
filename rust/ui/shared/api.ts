@@ -31,6 +31,7 @@ export const CH = {
   revertProfile: 'meq:revert-profile',
   spectrum: 'meq:spectrum',      // main -> interfaccia, ~30 volte al secondo
   setSpectrum: 'meq:set-spectrum',
+  setEqualLoudness: 'meq:set-equal-loudness',
   setNewEngine: 'meq:set-new-engine',
   openLink: 'meq:open-link',
   analysis: 'meq:analysis',      // main -> interfaccia, durante l'analisi intelligente
@@ -227,6 +228,7 @@ export interface MeqApi {
   // spettro: livelli 0-255 (= -90..0 dB) su bande logaritmiche da 20 Hz a 20 kHz
   onSpectrum(cb: (levels: Uint8Array) => void): () => void;
   setSpectrum(on: boolean): Promise<void>;
+  setEqualLoudness(on: boolean): Promise<void>;
   setNewEngine(on: boolean): Promise<void>;
   openLink(id: 'vb-cable'): Promise<void>;
   // analisi intelligente

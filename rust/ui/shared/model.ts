@@ -30,6 +30,8 @@ export interface Settings {
   // EQ per app con il motore nuovo (in prova): uscita vera in modalità esclusiva, niente audio doppio
   // nelle dirette e condivisioni dello schermo (docs/motore-esclusivo.md)
   NewEngine: boolean;
+  // volume uguale: i profili col preamp automatico suonano tutti forte uguale (dsp.ts profilePreamp)
+  EqualLoudness: boolean;
 }
 
 export const DEFAULT_FREQS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000] as const;
@@ -222,6 +224,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     ParkDevice: typeof r.ParkDevice === 'string' && r.ParkDevice.length < 300 ? r.ParkDevice : null,
     Spectrum: r.Spectrum === true, // spento di serie: lo accendi tu (MinimalEQ è pensato anche per giocare: zero lavoro inutile)
     NewEngine: r.NewEngine === true,
+    EqualLoudness: r.EqualLoudness === true, // spento di serie: abbassa un po' tutti i profili
   };
   const seenApps = new Set<string>();
   const list = Array.isArray(r.Profiles) ? r.Profiles.slice(0, LIMITS.maxProfiles) : [];

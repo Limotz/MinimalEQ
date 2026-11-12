@@ -47,6 +47,8 @@
       <div class="toggles">
         <!-- "Cambio automatico" serve solo dove non c'è l'EQ per app: con lui ogni app ha già il suo profilo -->
         <label class="toggle" id="autoToggle" title="Attiva da solo il profilo dell'app collegata che usi (es. Spotify) e lo tiene finché resta aperta" hidden><input type="checkbox" id="tAuto"><span class="track"></span>Cambio automatico</label>
+        <!-- volume uguale: vale per tutti i profili col preamp automatico, non solo per questo -->
+        <label class="toggle" id="loudToggle" title="Tutti i profili col preamp automatico suonano forte uguale: cambiando profilo cambia il colore del suono, non il volume. Tutto si abbassa di qualche dB: alza il volume di Windows."><input type="checkbox" id="tLoud"><span class="track"></span>Volume uguale</label>
         <label class="toggle power" title="Accende o spegne questo profilo (spento = audio originale per le sue app, gli altri profili non cambiano)"><input type="checkbox" id="tPower"><span class="track"></span><span id="powerLabel">ON</span></label>
       </div>
     </section>

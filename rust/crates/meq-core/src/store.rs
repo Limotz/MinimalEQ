@@ -36,7 +36,14 @@ impl Store {
                     Err(_) => sanitize_settings(None),
                 }
             }
-            Err(_) => sanitize_settings(None),
+            // niente file: è la prima volta. Chi parte da zero trova il volume uguale già acceso;
+            // chi aggiorna (il file c'è, senza "EqualLoudness") lo trova spento finché non lo
+            // accende, così il volume non gli cambia da solo con un aggiornamento
+            Err(_) => {
+                let mut s = sanitize_settings(None);
+                s.equal_loudness = true;
+                s
+            }
         }
     }
 
@@ -163,6 +170,22 @@ fn write_atomic(file: &Path, json: &str) -> std::io::Result<()> {
 mod tests {
     use super::*;
     use crate::model::sanitize_settings;
+
+    /// installazione nuova: volume uguale acceso. Aggiornamento (file senza la chiave): spento,
+    /// così il volume non cambia da solo. E una volta scelto, resta quello
+    #[test]
+    fn volume_uguale_acceso_solo_per_chi_parte_da_zero() {
+        let dir = std::env::temp_dir().join(format!("meq-store-loud-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+        let _ = std::fs::remove_file(&file);
+        assert!(Store::load(&file).equal_loudness, "installazione nuova");
+        std::fs::write(&file, r#"{ "Profiles": [{ "Name": "Predefinito" }], "DefaultProfile": "Predefinito" }"#).unwrap();
+        assert!(!Store::load(&file).equal_loudness, "aggiornamento da una versione precedente");
+        std::fs::write(&file, r#"{ "Profiles": [{ "Name": "Predefinito" }], "EqualLoudness": true }"#).unwrap();
+        assert!(Store::load(&file).equal_loudness, "acceso da te");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn salva_e_rilegge() {

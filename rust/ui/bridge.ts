@@ -64,6 +64,7 @@ const api: MeqApi = {
   // lo spettro arriva come array di byte: l'interfaccia vuole una Uint8Array
   onSpectrum: cb => on<number[]>('meq:spectrum', levels => cb(new Uint8Array(levels))),
   setSpectrum: on_ => call('set_spectrum', { on: on_ }),
+  setEqualLoudness: on_ => call('set_equal_loudness', { on: on_ }),
   setNewEngine: on_ => call('set_new_engine', { on: on_ }),
   openLink: id => call('open_link', { id }),
   analysisApps: () => call<string[]>('analysis_apps'),

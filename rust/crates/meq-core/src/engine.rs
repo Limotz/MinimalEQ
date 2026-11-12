@@ -9,7 +9,7 @@ use crate::api::{
     BackendKind, BackendStatus, EngineMode, EditPatch, PerAppApp, PerAppState, SkippedApp,
 };
 use crate::apply::Applier;
-use crate::dsp::effective_preamp;
+use crate::dsp::profile_preamp;
 use crate::model::{
     clone_profile, find_index, flat_profile, is_listenable_app, limits, short_output_name,
     unique_name, Band, Profile, Settings,
@@ -276,7 +276,7 @@ impl Engine {
             Some(p) if !s.bypass && !p.off => Some(p),
             _ => None,
         };
-        let base_pre = base.map(effective_preamp).unwrap_or(0.0);
+        let base_pre = base.map(|b| profile_preamp(b, s)).unwrap_or(0.0);
         let channels = s
             .profiles
             .iter()
@@ -287,7 +287,7 @@ impl Engine {
                 gain: if s.bypass {
                     0.0
                 } else {
-                    let own = if p.off { 0.0 } else { effective_preamp(p) };
+                    let own = if p.off { 0.0 } else { profile_preamp(p, s) };
                     ((own - base_pre) * 100.0).round() / 100.0
                 },
                 filters: if s.bypass {
@@ -311,7 +311,7 @@ impl Engine {
         // motore nuovo: tutto passa dal motore, che applica anche il profilo di base (prima delle uscite)
         let base_cfg = match base {
             Some(b) if !s.bypass => Some(EngineBase {
-                gain: (effective_preamp(b) * 100.0).round() / 100.0,
+                gain: (profile_preamp(b, s) * 100.0).round() / 100.0,
                 filters: b
                     .bands
                     .iter()
@@ -616,9 +616,23 @@ impl Engine {
         self.push_engine();
         self.apply_at = None;
         let Some(i) = find_index(&self.s, Some(&self.active)) else { return };
-        let p = self.s.profiles[i].clone();
+        let mut p = self.s.profiles[i].clone();
+        // volume uguale: il preamp dipende anche dagli altri profili, che chi applica (Linux,
+        // Mac) non vede. Gli arriva già deciso
+        if self.s.equal_loudness && p.auto_preamp {
+            p.preamp = profile_preamp(&p, &self.s);
+            p.auto_preamp = false;
+        }
         let bypass = self.s.bypass || p.off;
         self.applier.apply(p, bypass);
+    }
+
+    /// volume uguale tra i profili (vedi `dsp::profile_preamp`)
+    pub fn set_equal_loudness(&mut self, on: bool) {
+        self.s.equal_loudness = on;
+        self.apply_now();
+        self.save(false);
+        self.mark_changed();
     }
 
     fn apply_soon(&mut self) {

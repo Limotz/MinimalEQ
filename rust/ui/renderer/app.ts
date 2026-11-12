@@ -1,7 +1,7 @@
 // Interfaccia di MinimalEQ. Nessun accesso a Node: parla col processo principale solo tramite window.meq.
 import type { AppState, MeqApi, UpdateState } from '../shared/api';
 import { DEFAULT_Q, LIMITS, themeOf, waveOf, WAVES, type Band, type Profile, type ThemeName } from '../shared/model';
-import { effectivePreamp, fmtGain } from '../shared/dsp';
+import { fmtGain, profilePreamp } from '../shared/dsp';
 import { EqGraph } from './graph';
 import { AnalysisDialog } from './analysis';
 import { AppPicker } from './picker';
@@ -101,6 +101,7 @@ function render(s: AppState): void {
   $('autoToggle').hidden = s.perApp.supported;
   // interruttore ON/OFF del profilo mostrato (solo lui: l'EQ generale si spegne dal menu dell'icona)
   $<HTMLInputElement>('tPower').checked = !sel.Off;
+  $<HTMLInputElement>('tLoud').checked = s.settings.EqualLoudness;
   $('powerLabel').textContent = sel.Off ? 'OFF' : 'ON';
   $('graph').closest('.graph-card')!.classList.toggle('off', !!sel.Off);
   $('status').textContent = s.statusText;
@@ -132,7 +133,7 @@ function render(s: AppState): void {
 }
 
 function updatePreamp(force = false): void {
-  const pre = effectivePreamp(sel);
+  const pre = profilePreamp(sel, st.settings);
   $('preLabel').textContent = `Preamp   ${fmtGain(pre)} dB`;
   const box = $<HTMLInputElement>('preNum');
   const auto = sel.AutoPreamp;
@@ -704,6 +705,7 @@ function wire(): void {
 
   $<HTMLInputElement>('tAuto').addEventListener('change', e => void meq.setAutoSwitch((e.target as HTMLInputElement).checked));
   $<HTMLInputElement>('tPower').addEventListener('change', e => void meq.setProfileOn(sel.Name, (e.target as HTMLInputElement).checked));
+  $<HTMLInputElement>('tLoud').addEventListener('change', e => void meq.setEqualLoudness((e.target as HTMLInputElement).checked));
 
   // "Reset" azzera tutte le bande del profilo mostrato (resta da salvare: si può annullare)
   $('smartBtn').addEventListener('click', () => openAnalysis());
@@ -721,7 +723,7 @@ function wire(): void {
   $<HTMLInputElement>('tAutoPre').addEventListener('change', e => {
     const on = (e.target as HTMLInputElement).checked;
     // spegnendolo si parte dal valore che era già in uso
-    const patch = on ? { autoPreamp: true } : { autoPreamp: false, preamp: Math.round(effectivePreamp(sel) * 10) / 10 };
+    const patch = on ? { autoPreamp: true } : { autoPreamp: false, preamp: Math.round(profilePreamp(sel, st.settings) * 10) / 10 };
     sel.AutoPreamp = on;
     if (patch.preamp !== undefined) sel.Preamp = patch.preamp;
     updatePreamp(true);

@@ -53,6 +53,9 @@ pub struct Settings {
     /// motore nuovo: uscita vera in modalità esclusiva (docs/motore-esclusivo.md)
     #[serde(rename = "NewEngine")]
     pub new_engine: bool,
+    /// volume uguale: i profili col preamp automatico suonano tutti forte uguale (`dsp::profile_preamp`)
+    #[serde(default)]
+    pub equal_loudness: bool,
 }
 
 pub const DEFAULT_FREQS: [f64; 10] = [
@@ -384,6 +387,8 @@ pub fn sanitize_settings(raw: Option<&Value>) -> Settings {
         // spento di serie: lo accendi tu (MinimalEQ è pensato anche per giocare: zero lavoro inutile)
         spectrum: r.get("Spectrum") == Some(&Value::Bool(true)),
         new_engine: r.get("NewEngine") == Some(&Value::Bool(true)),
+        // spento di serie: abbassa un po' tutti i profili, lo accendi tu
+        equal_loudness: r.get("EqualLoudness") == Some(&Value::Bool(true)),
     };
 
     let mut seen_apps: HashSet<String> = HashSet::new();
