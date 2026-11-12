@@ -323,6 +323,13 @@ body.dragging .hint { opacity: .3; }
   scrollbar-width: thin; scrollbar-color: var(--hover) transparent;
 }
 @keyframes drop { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+/* loudness nelle impostazioni: "di solito ascolto", da forte a piano */
+.loud-level { padding: 6px 12px 10px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.loud-level-head { display: flex; justify-content: space-between; gap: 8px; }
+.loud-level-val { color: var(--sub); font-size: 12px; }
+.loud-level input[type=range] { width: 100%; accent-color: var(--wave); margin: 2px 0; }
+.loud-level-ends { display: flex; justify-content: space-between; color: var(--sub); font-size: 11px; }
+
 /* menu del tipo di filtro (tasto destro su un punto del grafico): stretto, vicino al mouse */
 .band-menu { width: 190px; z-index: 30; }
 .panel .caps { display: block; padding: 8px 10px 6px; }

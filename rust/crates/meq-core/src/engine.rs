@@ -67,6 +67,8 @@ pub struct Engine {
     /// qui c'è la copia salvata di ogni profilo modificato (chiave = nome del profilo).
     saved: BTreeMap<String, Profile>,
     changed: bool,
+    /// loudness mandato al motore l'ultima volta (dB): si rimanda solo se cambia di almeno 1 dB
+    loud_atten: f64,
 }
 
 impl Engine {
@@ -97,6 +99,7 @@ impl Engine {
             engine_key: String::new(),
             saved: BTreeMap::new(),
             changed: false,
+            loud_atten: 0.0,
         }
     }
 
@@ -194,8 +197,41 @@ impl Engine {
         }
     }
 
+    /// Loudness: quanto più piano del volume pieno stai ascoltando (dB), arrotondato al dB.
+    /// Il più alto tra il volume di Windows e il tuo "di solito ascolto"; 0 se è spento
+    pub fn loudness_atten(&self) -> f64 {
+        if !self.s.loudness {
+            return 0.0;
+        }
+        let windows = self.engine_status.as_ref().and_then(|x| x.volume_db).map_or(0.0, |db| (-db).max(0.0));
+        windows.max(self.s.loudness_level).min(40.0).round()
+    }
+
+    /// il volume di Windows in dB, se il motore lo conosce
+    pub fn windows_volume_db(&self) -> Option<f64> {
+        self.engine_status.as_ref().and_then(|x| x.volume_db)
+    }
+
+    pub fn set_loudness(&mut self, on: bool, level: f64) {
+        self.s.loudness = on;
+        if level.is_finite() {
+            self.s.loudness_level = level.clamp(0.0, 40.0);
+        }
+        self.loud_atten = self.loudness_atten();
+        self.push_engine();
+        self.save(false);
+        self.mark_changed();
+    }
+
     pub fn on_engine_status(&mut self, st: EngineStatus) {
         self.engine_status = Some(st);
+        // il volume di Windows è cambiato abbastanza da cambiare il loudness: al motore
+        let atten = self.loudness_atten();
+        if (atten - self.loud_atten).abs() >= 1.0 {
+            self.loud_atten = atten;
+            self.push_engine();
+            self.mark_changed();
+        }
         // si aggiorna l'interfaccia solo se cambia qualcosa di visibile (i livelli cambiano sempre: esclusi)
         let key = serde_json::to_string(&self.per_app()).unwrap_or_default();
         if key != self.engine_key {
@@ -313,11 +349,17 @@ impl Engine {
             })
             .collect();
         // motore nuovo: tutto passa dal motore, che applica anche il profilo di base (prima delle uscite)
+        // loudness: due mensole sul suono finale (tutte le app), e il volume giù di quanto alzano,
+        // così non distorce. Con l'EQ spento niente: è l'audio originale
+        let loud = if s.bypass { Vec::new() } else { crate::dsp::loudness_bands(self.loudness_atten()) };
+        let loud_pre = if loud.is_empty() { 0.0 } else { -crate::dsp::max_response(&loud).max(0.0) };
         let base_cfg = match base {
             Some(b) if !s.bypass => Some(EngineBase {
-                gain: (profile_preamp(b, s) * 100.0).round() / 100.0,
-                filters: b.bands.iter().filter(|x| x.active()).copied().collect(),
+                gain: ((profile_preamp(b, s) + loud_pre) * 100.0).round() / 100.0,
+                filters: b.bands.iter().filter(|x| x.active()).copied().chain(loud.iter().copied()).collect(),
             }),
+            // profilo di base spento, ma il loudness vale lo stesso per tutto
+            _ if !loud.is_empty() => Some(EngineBase { gain: (loud_pre * 100.0).round() / 100.0, filters: loud }),
             _ => None,
         };
         EngineConfig {
@@ -1313,6 +1355,60 @@ mod tests {
         // il filtro del canale, poi l'inverso del profilo di base
         assert_eq!((f[0].freq, f[0].gain, f[0].q), (100.0, 2.0, 1.0));
         assert_eq!((f[1].freq, f[1].gain, f[1].q), (1000.0, -3.0, 1.0));
+    }
+
+    fn status_with_volume(db: Option<f64>) -> EngineStatus {
+        EngineStatus {
+            devices: Vec::new(),
+            running: true,
+            latency_ms: None,
+            error: None,
+            apps: Vec::new(),
+            skipped: Vec::new(),
+            mode: crate::api::EngineMode::Exclusive,
+            output: "DAC".into(),
+            output_id: "dac".into(),
+            chosen_id: String::new(),
+            chosen_name: String::new(),
+            format: String::new(),
+            hw_volume: true,
+            volume_db: db,
+            fallback: None,
+            pinned: Vec::new(),
+        }
+    }
+
+    /// Loudness: compensa per il più alto tra il volume di Windows e il "di solito ascolto";
+    /// due mensole sul suono finale e il volume giù quanto basta per non distorcere
+    #[test]
+    fn il_loudness_segue_il_volume_e_il_cursore() {
+        use crate::model::FilterKind;
+        let per_app = Arc::new(FakePerApp(Mutex::new(None)));
+        let raw = serde_json::json!({
+            "Profiles": [{ "Name": "Predefinito" }],
+            "DefaultProfile": "Predefinito",
+            "Loudness": true,
+            "LoudnessLevel": 10,
+        });
+        let mut e = Engine::new(sanitize_settings(Some(&raw)), platform(Some(Arc::clone(&per_app))), None);
+        e.start();
+        // Windows al massimo (come tieni tu): vale il cursore, 10 dB
+        e.on_engine_status(status_with_volume(Some(0.0)));
+        assert_eq!(e.loudness_atten(), 10.0);
+        let base = e.engine_config().base.expect("il loudness vale anche col profilo piatto");
+        assert!(base.filters.iter().any(|b| b.kind == FilterKind::LowShelf && b.gain > 3.0), "{base:?}");
+        assert!(base.gain < -3.0, "il volume scende quanto alzano i bassi: {}", base.gain);
+        // Windows 25 dB giù: vale lui, più bassi
+        e.on_engine_status(status_with_volume(Some(-25.0)));
+        assert_eq!(e.loudness_atten(), 25.0);
+        let more = e.engine_config().base.unwrap();
+        let bass = |b: &crate::platform::EngineBase| b.filters.iter().find(|x| x.kind == FilterKind::LowShelf).unwrap().gain;
+        assert!(bass(&more) > bass(&base));
+        // spento: il profilo di base (piatto) torna senza filtri e senza volume giù
+        e.set_loudness(false, 10.0);
+        assert_eq!(e.loudness_atten(), 0.0);
+        let off = e.engine_config().base.unwrap();
+        assert!(off.filters.is_empty() && off.gain == 0.0, "{off:?}");
     }
 
     /// Nel profilo di base, una mensola si annulla per le app con un profilo proprio; un

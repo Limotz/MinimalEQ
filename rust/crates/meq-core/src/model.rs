@@ -103,6 +103,19 @@ pub struct Settings {
     /// volume uguale: i profili col preamp automatico suonano tutti forte uguale (`dsp::profile_preamp`)
     #[serde(default)]
     pub equal_loudness: bool,
+    /// loudness: più bassi e acuti quando si ascolta piano (`dsp::loudness_bands`)
+    #[serde(default)]
+    pub loudness: bool,
+    /// "di solito ascolto": quanto più piano del volume pieno (dB, 0–40), per chi abbassa
+    /// dentro le app e tiene Windows al massimo. Vale il più alto tra questo e il volume di Windows
+    #[serde(default = "default_loudness_level")]
+    pub loudness_level: f64,
+}
+
+/// "di solito ascolto" di partenza: 0, cioè il loudness segue solo il volume di Windows. Il
+/// cursore serve a chi tiene Windows al massimo e abbassa dentro le app
+pub fn default_loudness_level() -> f64 {
+    0.0
 }
 
 pub const DEFAULT_FREQS: [f64; 10] = [
@@ -441,6 +454,8 @@ pub fn sanitize_settings(raw: Option<&Value>) -> Settings {
         new_engine: r.get("NewEngine") == Some(&Value::Bool(true)),
         // spento di serie: abbassa un po' tutti i profili, lo accendi tu
         equal_loudness: r.get("EqualLoudness") == Some(&Value::Bool(true)),
+        loudness: r.get("Loudness") == Some(&Value::Bool(true)),
+        loudness_level: r.get("LoudnessLevel").and_then(|v| v.as_f64()).filter(|v| v.is_finite()).map_or(default_loudness_level(), |v| v.clamp(0.0, 40.0)),
     };
 
     let mut seen_apps: HashSet<String> = HashSet::new();

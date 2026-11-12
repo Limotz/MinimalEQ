@@ -103,6 +103,8 @@ function render(s: AppState): void {
   // interruttore ON/OFF del profilo mostrato (solo lui: l'EQ generale si spegne dal menu dell'icona)
   $<HTMLInputElement>('tPower').checked = !sel.Off;
   $<HTMLInputElement>('tLoud').checked = s.settings.EqualLoudness;
+  $<HTMLInputElement>('tLoudness').checked = s.settings.Loudness;
+  $('loudnessToggle').title = loudnessTitle(s);
   $('powerLabel').textContent = sel.Off ? 'OFF' : 'ON';
   $('graph').closest('.graph-card')!.classList.toggle('off', !!sel.Off);
   $('status').textContent = s.statusText;
@@ -131,6 +133,15 @@ function render(s: AppState): void {
   if (!$('settingsPanel').hidden) buildSettingsPanel();
   analysis.onState();
   picker.onState();
+}
+
+// cosa sta facendo il loudness, in parole (fumetto dell'interruttore)
+function loudnessTitle(s: AppState): string {
+  const what = 'Loudness: a volume basso l\'orecchio sente meno bassi e acuti, e MinimalEQ li restituisce '
+    + '(curve ISO 226). Vale per tutte le app. Quanto piano ascolti di solito si regola nelle impostazioni.';
+  if (!s.settings.Loudness) return what;
+  const win = s.volumeDb === null ? '' : ` · volume di Windows ${Math.round(s.volumeDb)} dB`;
+  return `${what}\n\nOra compensa come se ascoltassi ${Math.round(s.loudnessAtten)} dB più piano del massimo${win}.`;
 }
 
 // avviso se la curva alza troppo i medio-alti o le sibilanti (si aggiorna mentre trascini)
@@ -496,6 +507,26 @@ function buildSettingsPanel(): void {
   lab.append(cb, el('span', 'track'), document.createTextNode(st.platform === 'darwin' ? 'Avvia al login' : st.platform === 'linux' ? 'Avvia all\'accesso' : 'Avvia con Windows'));
   wrap.appendChild(lab);
   panel.append(wrap);
+  // Loudness: "di solito ascolto", per chi tiene Windows al massimo e abbassa dentro le app
+  // (quel volume MinimalEQ non lo vede). Vale il più alto tra questo e il volume di Windows
+  if (st.settings.Loudness) {
+    const box = el('div', 'loud-level');
+    box.title = 'Se tieni il volume di Windows al massimo e abbassi dentro le app, dimmi qui quanto piano ascolti di solito. '
+      + 'Se abbassi Windows, MinimalEQ lo vede da sé: vale il più piano dei due.';
+    const head = el('div', 'loud-level-head');
+    head.append(el('span', '', 'Di solito ascolto'), el('span', 'loud-level-val', `${Math.round(st.settings.LoudnessLevel)} dB più piano`));
+    const range = el('input');
+    range.type = 'range';
+    range.min = '0'; range.max = '40'; range.step = '1';
+    range.value = String(st.settings.LoudnessLevel);
+    range.setAttribute('aria-label', 'Di solito ascolto: quanto più piano del volume pieno');
+    range.addEventListener('input', () => { head.lastElementChild!.textContent = `${range.value} dB più piano`; });
+    range.addEventListener('change', () => void meq.setLoudness(true, Number(range.value)));
+    const ends = el('div', 'loud-level-ends');
+    ends.append(el('span', '', 'forte'), el('span', '', 'piano'));
+    box.append(head, range, ends);
+    panel.appendChild(box);
+  }
   if (st.spectrum) {
     const w3 = el('div', 'settings-toggle');
     const l3 = el('label', 'toggle');
@@ -716,6 +747,7 @@ function wire(): void {
   $<HTMLInputElement>('tAuto').addEventListener('change', e => void meq.setAutoSwitch((e.target as HTMLInputElement).checked));
   $<HTMLInputElement>('tPower').addEventListener('change', e => void meq.setProfileOn(sel.Name, (e.target as HTMLInputElement).checked));
   $<HTMLInputElement>('tLoud').addEventListener('change', e => void meq.setEqualLoudness((e.target as HTMLInputElement).checked));
+  $<HTMLInputElement>('tLoudness').addEventListener('change', e => void meq.setLoudness((e.target as HTMLInputElement).checked, st.settings.LoudnessLevel));
 
   // "Reset" azzera tutte le bande del profilo mostrato (resta da salvare: si può annullare)
   $('smartBtn').addEventListener('click', () => openAnalysis());

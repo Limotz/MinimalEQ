@@ -158,6 +158,71 @@ pub fn profile_preamp(p: &Profile, s: &crate::model::Settings) -> f64 {
     }
 }
 
+// ---------- loudness: più bassi e acuti quando si ascolta piano ----------
+//
+// L'orecchio non sente tutte le frequenze allo stesso modo, e la differenza cambia col volume: a
+// volume basso i bassi (e un po' gli acuti) sembrano sparire. Le curve di uguale sensazione sonora
+// (ISO 226:2003, le Fletcher-Munson di oggi) dicono quanto: la compensazione è la differenza tra
+// la curva del livello a cui ascolti e quella del livello di riferimento.
+
+/// le 29 frequenze della norma e i suoi parametri (ISO 226:2003, tabella 1)
+const ISO_F: [f64; 29] = [
+    20.0, 25.0, 31.5, 40.0, 50.0, 63.0, 80.0, 100.0, 125.0, 160.0, 200.0, 250.0, 315.0, 400.0, 500.0, 630.0, 800.0,
+    1000.0, 1250.0, 1600.0, 2000.0, 2500.0, 3150.0, 4000.0, 5000.0, 6300.0, 8000.0, 10000.0, 12500.0,
+];
+const ISO_AF: [f64; 29] = [
+    0.532, 0.506, 0.480, 0.455, 0.432, 0.409, 0.387, 0.367, 0.349, 0.330, 0.315, 0.301, 0.288, 0.276, 0.267, 0.259,
+    0.253, 0.250, 0.246, 0.244, 0.243, 0.243, 0.243, 0.242, 0.242, 0.245, 0.254, 0.271, 0.301,
+];
+const ISO_LU: [f64; 29] = [
+    -31.6, -27.2, -23.0, -19.1, -15.9, -13.0, -10.3, -8.1, -6.2, -4.5, -3.1, -2.0, -1.1, -0.4, 0.0, 0.3, 0.5, 0.0,
+    -2.7, -4.1, -1.0, 1.7, 2.5, 1.2, -2.1, -7.1, -11.2, -10.7, -3.1,
+];
+const ISO_TF: [f64; 29] = [
+    78.5, 68.7, 59.5, 51.1, 44.0, 37.5, 31.5, 26.5, 22.1, 17.9, 14.4, 11.4, 8.6, 6.2, 4.4, 3.0, 2.2, 2.4, 3.5, 1.7,
+    -1.3, -4.2, -6.0, -5.4, -1.5, 6.0, 12.6, 13.9, 12.3,
+];
+
+/// livello di pressione sonora (dB SPL) che alla frequenza `ISO_F[i]` suona forte quanto
+/// `phon` a 1 kHz (ISO 226:2003, formula 1)
+fn iso226_spl(i: usize, phon: f64) -> f64 {
+    let (af, lu, tf) = (ISO_AF[i], ISO_LU[i], ISO_TF[i]);
+    let a = 4.47e-3 * (10f64.powf(0.025 * phon) - 1.15) + (0.4 * 10f64.powf((tf + lu) / 10.0 - 9.0)).powf(af);
+    (10.0 / af) * a.log10() - lu + 94.0
+}
+
+/// a volume pieno si ascolta più o meno così forte (phon): lì la compensazione è zero
+pub const LOUDNESS_REF_PHON: f64 = 80.0;
+/// più bassi di così, mai (dB); e acuti
+pub const LOUDNESS_MAX_BASS: f64 = 12.0;
+pub const LOUDNESS_MAX_TREBLE: f64 = 6.0;
+
+/// Di quanto alzare la frequenza `ISO_F[i]` ascoltando `atten_db` più piano del riferimento,
+/// perché suoni in proporzione come a volume pieno (0 a 1 kHz per definizione)
+fn loudness_gain(i: usize, atten_db: f64) -> f64 {
+    let low = (LOUDNESS_REF_PHON - atten_db).max(20.0);
+    (iso226_spl(i, low) - iso226_spl(i, LOUDNESS_REF_PHON)) + (LOUDNESS_REF_PHON - low)
+}
+
+/// La compensazione per chi ascolta `atten_db` più piano del volume pieno: una mensola sui bassi
+/// e una sugli acuti, alte quanto la curva ISO 226 a 40 Hz e a 12,5 kHz. Vuota sotto 1 dB
+pub fn loudness_bands(atten_db: f64) -> Vec<Band> {
+    if !atten_db.is_finite() || atten_db < 1.0 {
+        return Vec::new();
+    }
+    let at = |hz: f64| ISO_F.iter().position(|&f| f == hz).expect("frequenza della norma");
+    let bass = loudness_gain(at(40.0), atten_db).clamp(0.0, LOUDNESS_MAX_BASS);
+    let treble = loudness_gain(at(12500.0), atten_db).clamp(0.0, LOUDNESS_MAX_TREBLE);
+    let round = |v: f64| (v * 10.0).round() / 10.0;
+    [
+        Band { freq: 120.0, gain: round(bass), q: 0.71, kind: FilterKind::LowShelf },
+        Band { freq: 10000.0, gain: round(treble), q: 0.71, kind: FilterKind::HighShelf },
+    ]
+    .into_iter()
+    .filter(|b| b.active())
+    .collect()
+}
+
 /// Come `Number.prototype.toFixed` di JavaScript: la metà esatta si arrotonda allontanandosi da
 /// zero (Rust userebbe il pari più vicino). Serve perché il file di Equalizer APO scritto dalla
 /// nativo deve essere identico, cifra per cifra, a quello che calcola l'interfaccia.
@@ -270,6 +335,28 @@ mod tests {
         // un tipo sconosciuto (da una versione futura) vale come campana
         let odd = crate::model::clean_band(&serde_json::json!({ "Freq": 100, "Gain": 2, "Type": "boh" })).unwrap();
         assert_eq!(odd.kind, FilterKind::Peak);
+    }
+
+    // ---------- loudness ----------
+
+    /// la norma: a 1 kHz il livello è proprio quello in phon; la curva dei 40 phon a 40 Hz vale
+    /// 82,63 dB SPL (valore pubblicato in ISO 226:2003)
+    #[test]
+    fn le_curve_iso_226_sono_quelle_della_norma() {
+        assert!((iso226_spl(17, 60.0) - 60.0).abs() < 0.2, "{}", iso226_spl(17, 60.0));
+        let at40 = iso226_spl(3, 40.0);
+        assert!((at40 - 82.63).abs() < 0.05, "40 Hz a 40 phon: {at40}");
+    }
+
+    #[test]
+    fn piu_piano_ascolti_piu_bassi_aggiunge() {
+        assert!(loudness_bands(0.0).is_empty(), "a volume pieno niente");
+        let gain = |a: f64| loudness_bands(a).iter().find(|b| b.kind == FilterKind::LowShelf).map_or(0.0, |b| b.gain);
+        let (g10, g20, g40) = (gain(10.0), gain(20.0), gain(40.0));
+        assert!(g10 > 1.0 && g20 > g10 && g40 >= g20, "10 dB {g10}, 20 dB {g20}, 40 dB {g40}");
+        assert!(g40 <= LOUDNESS_MAX_BASS);
+        // 1 kHz resta com'è
+        assert!(response_db(&loudness_bands(30.0), 1000.0).abs() < 0.5);
     }
 
     // ---------- volume uguale ----------

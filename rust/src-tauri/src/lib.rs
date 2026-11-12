@@ -363,6 +363,7 @@ pub fn run() {
             commands::revert_profile,
             commands::set_spectrum,
             commands::set_equal_loudness,
+            commands::set_loudness,
             commands::set_new_engine,
             commands::open_link,
             commands::analysis_apps,

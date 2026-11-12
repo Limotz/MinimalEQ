@@ -80,6 +80,8 @@ pub struct EngineStatus {
     pub chosen_name: String,
     pub format: String,
     pub hw_volume: bool,
+    /// il volume di Windows in dB (0 = massimo), per il loudness
+    pub volume_db: Option<f64>,
     pub fallback: Option<String>,
     pub pinned: Vec<String>,
 }

@@ -872,6 +872,8 @@ impl Control {
             chosen_name: chosen.map(|id| self.name(&id)).unwrap_or_default(),
             format: if running { self.format.map(|f| f.describe()).unwrap_or_default() } else { String::new() },
             hw_volume: running && sh.is_some_and(|s| s.hw_volume.load(Ordering::Acquire)),
+            // arrotondato al mezzo dB: lo stato si riscrive solo quando il volume cambia davvero
+            volume_db: if running { sh.and_then(|s| s.volume_db()).map(|v| (v as f64 * 2.0).round() / 2.0) } else { None },
             fallback: failed.lock().clone(),
             pinned: self.pinned.clone(),
         }

@@ -284,6 +284,10 @@ pub struct AppState {
     pub spectrum: bool,
     /// app che stanno suonando adesso
     pub playing: Vec<String>,
+    /// loudness: per quanti dB più piano del volume pieno sta compensando adesso (0 = niente)
+    pub loudness_atten: f64,
+    /// il volume di Windows in dB, se il motore lo conosce (0 = massimo)
+    pub volume_db: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

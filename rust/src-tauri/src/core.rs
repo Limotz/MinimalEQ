@@ -101,6 +101,8 @@ impl Core {
             analysis: self.platform.analysis.is_some(),
             spectrum: self.platform.spectrum.is_some(),
             playing: e.playing(),
+            loudness_atten: e.loudness_atten(),
+            volume_db: e.windows_volume_db(),
         }
     }
 

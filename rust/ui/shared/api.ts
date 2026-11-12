@@ -32,6 +32,7 @@ export const CH = {
   spectrum: 'meq:spectrum',      // main -> interfaccia, ~30 volte al secondo
   setSpectrum: 'meq:set-spectrum',
   setEqualLoudness: 'meq:set-equal-loudness',
+  setLoudness: 'meq:set-loudness',
   setNewEngine: 'meq:set-new-engine',
   openLink: 'meq:open-link',
   analysis: 'meq:analysis',      // main -> interfaccia, durante l'analisi intelligente
@@ -184,6 +185,8 @@ export interface AppState {
   analysis: boolean;    // analisi intelligente disponibile
   spectrum: boolean;    // spettro dal vivo disponibile
   playing: string[];    // app che stanno suonando adesso
+  loudnessAtten: number; // loudness: per quanti dB più piano del volume pieno sta compensando (0 = niente)
+  volumeDb: number | null; // il volume di Windows in dB, se il motore lo conosce (0 = massimo)
 }
 
 export interface EditPatch {
@@ -229,6 +232,7 @@ export interface MeqApi {
   onSpectrum(cb: (levels: Uint8Array) => void): () => void;
   setSpectrum(on: boolean): Promise<void>;
   setEqualLoudness(on: boolean): Promise<void>;
+  setLoudness(on: boolean, level: number): Promise<void>;
   setNewEngine(on: boolean): Promise<void>;
   openLink(id: 'vb-cable'): Promise<void>;
   // analisi intelligente

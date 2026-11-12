@@ -49,6 +49,8 @@ pub struct Shared {
     pub last_lead: AtomicI64,
     /// alla prima sincronizzazione vince il volume dell'uscita vera (altrimenti quello di CABLE)
     pub vol_from_dac: AtomicBool,
+    /// il volume di Windows in dB (bit di un f32), NaN = non ancora
+    volume_db: AtomicU32,
 }
 
 impl Shared {
@@ -65,7 +67,13 @@ impl Shared {
             underruns: AtomicU64::new(0),
             last_lead: AtomicI64::new(0),
             vol_from_dac: AtomicBool::new(false),
+            volume_db: AtomicU32::new(f32::NAN.to_bits()),
         })
+    }
+
+    pub fn volume_db(&self) -> Option<f32> {
+        let v = f32::from_bits(self.volume_db.load(Ordering::Relaxed));
+        v.is_finite().then_some(v)
     }
 
     pub fn latency_ms(&self) -> Option<f32> {
@@ -436,6 +444,10 @@ unsafe fn mix_loop(
                         g = 0.0;
                     }
                     gain = g;
+                }
+                // il volume di Windows in dB, per il loudness (più bassi e acuti ascoltando piano)
+                if let Ok(db) = v.GetMasterVolumeLevel() {
+                    sh.volume_db.store(db.to_bits(), Ordering::Relaxed);
                 }
             }
         }

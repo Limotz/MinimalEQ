@@ -65,6 +65,7 @@ const api: MeqApi = {
   onSpectrum: cb => on<number[]>('meq:spectrum', levels => cb(new Uint8Array(levels))),
   setSpectrum: on_ => call('set_spectrum', { on: on_ }),
   setEqualLoudness: on_ => call('set_equal_loudness', { on: on_ }),
+  setLoudness: (on_, level) => call('set_loudness', { on: on_, level }),
   setNewEngine: on_ => call('set_new_engine', { on: on_ }),
   openLink: id => call('open_link', { id }),
   analysisApps: () => call<string[]>('analysis_apps'),
