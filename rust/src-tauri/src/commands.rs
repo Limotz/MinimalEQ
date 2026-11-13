@@ -10,6 +10,7 @@ use meq_core::api::{
     AppCatalog, AppState, BackendActionId, EditPatch, EditPatchRaw, SetupActionId,
 };
 use meq_core::engine::RenameOutcome;
+use meq_core::i18n::{t, tf};
 use meq_core::model::{
     clean_app, clean_bands, clean_name, clean_preamp, find_profile, limits, parse_profile_file,
     profile_file, ThemeName, PROFILE_FILE_EXT, PROFILE_FILE_MAX, WAVES,
@@ -102,8 +103,8 @@ pub async fn rename(app: AppHandle, shared: State<'_, Shared>, from: String, to:
             dialogs::info(
                 &core,
                 &app,
-                "Nome già usato",
-                &format!("Esiste già un profilo chiamato \"{n}\": scegline un altro."),
+                t("Nome già usato"),
+                &tf("Esiste già un profilo chiamato \"{name}\": scegline un altro.", &[("name", &n)]),
             );
             return false;
         }
@@ -125,9 +126,9 @@ pub async fn remove(app: AppHandle, shared: State<'_, Shared>, name: String) -> 
         let answer = dialogs::ask(
             &core,
             &app,
-            &format!("Eliminare \"{n}\"?"),
-            "Le app collegate torneranno all'audio normale. Non si può annullare.",
-            &["Elimina", "Annulla"],
+            &tf("Eliminare \"{name}\"?", &[("name", &n)]),
+            t("Le app collegate torneranno all'audio normale. Non si può annullare."),
+            &[t("Elimina"), t("Annulla")],
             true,
         );
         if answer == 0 {
@@ -200,8 +201,8 @@ pub async fn export_profile(app: AppHandle, shared: State<'_, Shared>, name: Str
         let file = app
             .dialog()
             .file()
-            .set_title(format!("Esporta \"{title}\""))
-            .add_filter("Profilo MinimalEQ", &[PROFILE_FILE_EXT])
+            .set_title(tf("Esporta \"{name}\"", &[("name", &title)]))
+            .add_filter(t("Profilo MinimalEQ"), &[PROFILE_FILE_EXT])
             .set_file_name(format!("{safe}.{PROFILE_FILE_EXT}"))
             .blocking_save_file();
         let Some(path) = file.and_then(|p| p.into_path().ok()) else { return };
@@ -209,8 +210,8 @@ pub async fn export_profile(app: AppHandle, shared: State<'_, Shared>, name: Str
             dialogs::info(
                 &core,
                 &app,
-                "Esportazione non riuscita",
-                "Non è stato possibile scrivere il file in quella cartella. Prova a salvarlo altrove.",
+                t("Esportazione non riuscita"),
+                t("Non è stato possibile scrivere il file in quella cartella. Prova a salvarlo altrove."),
             );
         }
     })
@@ -224,8 +225,8 @@ pub async fn import_profiles(app: AppHandle, shared: State<'_, Shared>) -> R<()>
         let picked = app
             .dialog()
             .file()
-            .set_title("Importa profili")
-            .add_filter("Profilo MinimalEQ", &[PROFILE_FILE_EXT])
+            .set_title(t("Importa profili"))
+            .add_filter(t("Profilo MinimalEQ"), &[PROFILE_FILE_EXT])
             .blocking_pick_files();
         let Some(files) = picked else { return };
         let total = files.len();
@@ -249,36 +250,27 @@ pub async fn import_profiles(app: AppHandle, shared: State<'_, Shared>) -> R<()>
             };
             let res = core.lock().engine.import_profile(&p);
             let Some(res) = res else {
-                notes.push(format!("\"{}\": hai già il numero massimo di profili.", p.name));
+                notes.push(tf("\"{name}\": hai già il numero massimo di profili.", &[("name", &p.name)]));
                 break;
             };
             if res.name != p.name {
-                notes.push(format!(
-                    "\"{}\" esisteva già: importato come \"{}\".",
-                    p.name, res.name
-                ));
+                notes.push(tf("\"{name}\" esisteva già: importato come \"{new}\".", &[("name", &p.name), ("new", &res.name)]));
             }
             if !res.skipped.is_empty() {
                 let many = res.skipped.len() > 1;
-                notes.push(format!(
-                    "\"{}\": {} {} a un tuo profilo e non {}.",
-                    res.name,
-                    res.skipped.join(", "),
-                    if many { "sono già collegate" } else { "è già collegata" },
-                    if many { "sono state spostate" } else { "è stata spostata" },
-                ));
+                notes.push(if many {
+                    tf("\"{name}\": {apps} sono già collegate a un tuo profilo e non sono state spostate.", &[("name", &res.name), ("apps", &res.skipped.join(", "))])
+                } else {
+                    tf("\"{name}\": {apps} è già collegata a un tuo profilo e non è stata spostata.", &[("name", &res.name), ("apps", &res.skipped.join(", "))])
+                });
             }
         }
         if !bad.is_empty() {
-            notes.push(format!(
-                "{} di MinimalEQ validi: {}.",
-                if bad.len() > 1 {
-                    "Questi file non sono profili"
-                } else {
-                    "Questo file non è un profilo"
-                },
-                bad.join(", ")
-            ));
+            notes.push(if bad.len() > 1 {
+                tf("Questi file non sono profili di MinimalEQ validi: {files}.", &[("files", &bad.join(", "))])
+            } else {
+                tf("Questo file non è un profilo di MinimalEQ valido: {files}.", &[("files", &bad.join(", "))])
+            });
         }
         emit::state(&app, &core);
         if !notes.is_empty() {
@@ -286,7 +278,7 @@ pub async fn import_profiles(app: AppHandle, shared: State<'_, Shared>) -> R<()>
             dialogs::info(
                 &core,
                 &app,
-                if all_bad { "Nessun profilo importato" } else { "Profili importati" },
+                if all_bad { t("Nessun profilo importato") } else { t("Profili importati") },
                 &notes.join("\n"),
             );
         }
@@ -306,7 +298,7 @@ pub async fn add_apps(app: AppHandle, shared: State<'_, Shared>, name: String) -
         let mut dlg = app
             .dialog()
             .file()
-            .set_title(format!("Scegli il gioco o l'app da collegare a \"{n}\""));
+            .set_title(tf("Scegli il gioco o l'app da collegare a \"{name}\"", &[("name", &n)]));
         for (label, exts) in &filters {
             let ext: Vec<&str> = exts.iter().map(|s| s.as_str()).collect();
             dlg = dlg.add_filter(label, &ext);
@@ -416,7 +408,7 @@ pub fn set_keys(
     cancel: String,
     cycle: String,
 ) -> R<()> {
-    let clean = |k: &str| meq_core::model::clean_key(k).ok_or_else(|| format!("tasto non valido: {k}"));
+    let clean = |k: &str| meq_core::model::clean_key(k).ok_or_else(|| tf("tasto non valido: {key}", &[("key", &k)]));
     let keys = meq_core::model::HotKeys {
         panel: clean(&panel)?,
         start: clean(&start)?,
@@ -458,7 +450,7 @@ pub fn analysis_start_foreground(shared: State<'_, Shared>) -> R<String> {
     let Some(an) = an else { return Err("analisi non disponibile".into()) };
     let Some(exe) = exe else {
         crate::overlay::note("avvio: nessuna app in primo piano sta suonando");
-        return Err("Nessun gioco sta suonando".into());
+        return Err(t("Nessun gioco sta suonando").into());
     };
     crate::overlay::note(&format!("analisi avviata su {exe}"));
     an.start(&exe);
@@ -604,16 +596,15 @@ pub async fn backend_action(
             dialogs::info(
                 &core,
                 &app,
-                "Collegato",
-                "MinimalEQ è collegato al motore audio di sistema: i profili vengono applicati \
-                 in tempo reale.",
+                t("Collegato"),
+                t("MinimalEQ è collegato al motore audio di sistema: i profili vengono applicati in tempo reale."),
             );
         } else {
             dialogs::info(
                 &core,
                 &app,
-                "Collegamento non riuscito",
-                "Servono i permessi di amministratore e la richiesta è stata annullata.",
+                t("Collegamento non riuscito"),
+                t("Servono i permessi di amministratore e la richiesta è stata annullata."),
             );
         }
     })

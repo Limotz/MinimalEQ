@@ -12,6 +12,7 @@
 use crate::api::{
     SetupAction, SetupActionId, SetupState, SetupStep, SetupStepId, SetupStepState,
 };
+use crate::i18n::{t, tf, tr};
 use crate::platform::{SetupResult, SysInfo};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -24,14 +25,14 @@ pub fn fail_text(r: SetupResult) -> &'static str {
     match r {
         SetupResult::Ok => "",
         SetupResult::Denied => {
-            "Serve il permesso di Windows (finestra \"Consentire modifiche?\"): riprova e premi Sì."
+            t("Serve il permesso di Windows (finestra \"Consentire modifiche?\"): riprova e premi Sì.")
         }
         SetupResult::Verify => {
-            "Il file scaricato non è quello originale: non è stato installato. Riprova più tardi."
+            t("Il file scaricato non è quello originale: non è stato installato. Riprova più tardi.")
         }
-        SetupResult::Network => "Download non riuscito: controlla la connessione a internet e riprova.",
-        SetupResult::Timeout => "L'installazione non si è conclusa. Riprova.",
-        SetupResult::Error => "Installazione non riuscita. Riprova.",
+        SetupResult::Network => t("Download non riuscito: controlla la connessione a internet e riprova."),
+        SetupResult::Timeout => t("L'installazione non si è conclusa. Riprova."),
+        SetupResult::Error => t("Installazione non riuscita. Riprova."),
     }
 }
 
@@ -264,11 +265,11 @@ impl SetupManager {
                     } else {
                         SetupStepState::Busy
                     },
-                    title: "Controllo del sistema".into(),
+                    title: t("Controllo del sistema").into(),
                     detail: self
                         .failure
                         .clone()
-                        .unwrap_or_else(|| "Sto leggendo la configurazione audio di Windows…".into()),
+                        .unwrap_or_else(|| t("Sto leggendo la configurazione audio di Windows…").into()),
                     progress: None,
                     optional: false,
                     action: None,
@@ -282,8 +283,8 @@ impl SetupManager {
         // 1) VB-CABLE: tutto l'audio del PC passa da qui prima di arrivare al motore
         if let Some((SetupActionId::InstallCable, pct)) = self.busy {
             let detail = match pct {
-                Some(p) => format!("Download in corso… {p}%"),
-                None => "Installazione in corso… premi Sì / Installa se Windows lo chiede.".into(),
+                Some(p) => tf("Download in corso… {p}%", &[("p", &p)]),
+                None => t("Installazione in corso… premi Sì / Installa se Windows lo chiede.").into(),
             };
             steps.push(SetupStep {
                 id: SetupStepId::Cable,
@@ -299,7 +300,7 @@ impl SetupManager {
                 id: SetupStepId::Cable,
                 state: SetupStepState::Done,
                 title: "VB-CABLE".into(),
-                detail: "Installato · tutto l'audio del PC passa da MinimalEQ.".into(),
+                detail: t("Installato · tutto l'audio del PC passa da MinimalEQ.").into(),
                 progress: None,
                 optional: false,
                 action: None,
@@ -310,15 +311,13 @@ impl SetupManager {
                 state: if err.is_some() { SetupStepState::Error } else { SetupStepState::Todo },
                 title: "VB-CABLE".into(),
                 detail: err.clone().unwrap_or_else(|| {
-                    "Il cavo audio virtuale, gratuito, da cui MinimalEQ raccoglie l'audio del PC \
-                     per dare a ogni app il suo EQ. Lo scarico e lo installo io."
-                        .into()
+                    t("Il cavo audio virtuale, gratuito, da cui MinimalEQ raccoglie l'audio del PC per dare a ogni app il suo EQ. Lo scarico e lo installo io.").into()
                 }),
                 progress: None,
                 optional: false,
                 action: Some(SetupAction {
                     id: SetupActionId::InstallCable,
-                    label: if err.is_some() { "Riprova".into() } else { "Installa".into() },
+                    label: if err.is_some() { t("Riprova").into() } else { t("Installa").into() },
                 }),
             });
         }
@@ -327,54 +326,51 @@ impl SetupManager {
         let (state, title, detail) = if !s.cable {
             (
                 SetupStepState::Waiting,
-                "EQ sull'uscita che usi".to_string(),
-                "Appena VB-CABLE è installato, MinimalEQ parte da solo.".to_string(),
+                t("EQ sull'uscita che usi").to_string(),
+                t("Appena VB-CABLE è installato, MinimalEQ parte da solo.").to_string(),
             )
         } else if s.outputs.iter().all(|o| o.cable) {
             (
                 SetupStepState::Error,
-                "Uscita audio".to_string(),
-                "Nessuna uscita audio attiva: collega cuffie, casse o un DAC.".to_string(),
+                t("Uscita audio").to_string(),
+                t("Nessuna uscita audio attiva: collega cuffie, casse o un DAC.").to_string(),
             )
         } else if let Some(why) = self.fallback.as_deref() {
             (
                 SetupStepState::Error,
-                "EQ sull'uscita che usi".to_string(),
+                t("EQ sull'uscita che usi").to_string(),
                 format!(
-                    "{why} Scegli un'altra uscita dal menu del volume di Windows, oppure riattiva \
-                     la modalità esclusiva: Impostazioni audio → la tua uscita → Proprietà → \
-                     Avanzate → «Consenti alle applicazioni di assumere il controllo esclusivo»."
+                    "{} {}",
+                    tr(why),
+                    t("Scegli un'altra uscita dal menu del volume di Windows, oppure riattiva la modalità esclusiva: Impostazioni audio → la tua uscita → Proprietà → Avanzate → «Consenti alle applicazioni di assumere il controllo esclusivo».")
                 ),
             )
         } else if let Some(out) = self.real_output.as_deref().filter(|o| !o.is_empty()) {
             (
                 SetupStepState::Done,
                 // il nome come lo riconosci tu, senza virgolette: è un titolo, non una citazione
-                format!("EQ su {}", crate::model::short_output_name(out)),
-                "MinimalEQ suona qui: l'EQ è attivo su tutto l'audio del PC.".to_string(),
+                tf("EQ su {out}", &[("out", &crate::model::short_output_name(out))]),
+                t("MinimalEQ suona qui: l'EQ è attivo su tutto l'audio del PC.").to_string(),
             )
         } else if self.stuck() {
             // il motore non parte: si dice quello che dice lui, con la via d'uscita. Meglio una
             // frase scomoda che un'attesa senza fine (succedeva appena installato VB-CABLE).
             (
                 SetupStepState::Error,
-                "EQ sull'uscita che usi".to_string(),
+                t("EQ sull'uscita che usi").to_string(),
                 match self.engine_error.as_deref() {
-                    Some(why) => format!(
-                        "Il motore audio non parte: {}. Chiudi e riapri MinimalEQ; se non basta, \
-                         riavvia il PC.",
-                        why.trim_end_matches(['.', ' '])
+                    Some(why) => tf(
+                        "Il motore audio non parte: {why}. Chiudi e riapri MinimalEQ; se non basta, riavvia il PC.",
+                        &[("why", &tr(why.trim_end_matches(['.', ' '])))],
                     ),
-                    None => "Il motore audio non parte. Chiudi e riapri MinimalEQ; se non basta, \
-                             riavvia il PC."
-                        .to_string(),
+                    None => t("Il motore audio non parte. Chiudi e riapri MinimalEQ; se non basta, riavvia il PC.").to_string(),
                 },
             )
         } else {
             (
                 SetupStepState::Busy,
-                "EQ sull'uscita che usi".to_string(),
-                "Avvio del motore audio…".to_string(),
+                t("EQ sull'uscita che usi").to_string(),
+                t("Avvio del motore audio…").to_string(),
             )
         };
         steps.push(SetupStep {

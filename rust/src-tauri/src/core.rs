@@ -104,6 +104,7 @@ impl Core {
             loudness_atten: e.loudness_atten(),
             volume_db: e.windows_volume_db(),
             foreground: e.foreground_app(),
+            lang: meq_core::i18n::lang(),
         }
     }
 

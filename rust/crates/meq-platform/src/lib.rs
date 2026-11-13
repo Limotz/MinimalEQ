@@ -35,6 +35,30 @@ pub struct Paths {
     pub temp: PathBuf,
 }
 
+/// La lingua dell'app, da quella del sistema: italiano se è italiano, altrimenti inglese.
+/// Su Windows è la lingua dell'interfaccia di Windows (quella dei menu), non il formato delle date
+pub fn system_lang() -> meq_core::i18n::Lang {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetUserDefaultUILanguage() -> u16;
+        }
+        // l'id della lingua principale sta nei 10 bit bassi: 0x10 = italiano
+        let id = unsafe { GetUserDefaultUILanguage() };
+        if id & 0x3FF == 0x10 {
+            meq_core::i18n::Lang::It
+        } else {
+            meq_core::i18n::Lang::En
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let tag = std::env::var("LC_ALL").or_else(|_| std::env::var("LC_MESSAGES")).or_else(|_| std::env::var("LANG")).unwrap_or_default();
+        meq_core::i18n::from_tag(&tag)
+    }
+}
+
 /// Sceglie l'implementazione del sistema in uso. Non ci sono edizioni: quello che un sistema sa
 /// fare lo fa, e l'interfaccia nasconde da sé quello che non c'è.
 pub fn load_platform(paths: Paths) -> Platform {

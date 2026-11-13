@@ -502,6 +502,8 @@ body.dragging .hint { opacity: .3; }
 
 /* ---------- obiettivo: quattro schede ---------- */
 .an-goals { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+/* cinque obiettivi su due colonne: l'ultimo (Playlist) prende tutta la riga */
+.an-goal:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .an-goal {
   display: flex; flex-direction: column; gap: 3px; align-items: flex-start;
   padding: 11px 13px; border: 1px solid transparent; border-radius: 12px;
@@ -578,6 +580,8 @@ body.dragging .hint { opacity: .3; }
 }
 .an-name:focus { outline: none; border-color: var(--wave); }
 .an-status { margin: 0 2px; min-height: 24px; }
+/* playlist: cosa fare (mettere la playlist e lasciar ascoltare), sopra le pill */
+.an-hint { margin: 0 0 8px; color: var(--text); font-size: 13px; line-height: 1.45; white-space: normal; }
 .an-foot { justify-content: flex-end; margin-top: 10px; }
 .an-foot .btn { min-width: 120px; height: 34px; }
 .an-foot .btn:not(.primary) { background: var(--hover); }

@@ -90,7 +90,7 @@ export interface DialogRequest {
 /** tasti rapidi dell'overlay: mostra il pannello, avvia l'analisi, fermala e crea il profilo */
 export type HotkeyAction = 'panel' | 'start' | 'create' | 'cancel' | 'cycle';
 
-export type AnalysisGoal = 'smart' | 'balanced' | 'competitive' | 'cinematic';
+export type AnalysisGoal = 'smart' | 'balanced' | 'competitive' | 'cinematic' | 'playlist';
 
 export interface AnalysisProposal {
   gains: number[];              // 10 bande standard (31 Hz - 16 kHz)
@@ -197,6 +197,7 @@ export interface AppState {
   loudnessAtten: number; // loudness: per quanti dB più piano del volume pieno sta compensando (0 = niente)
   volumeDb: number | null; // il volume di Windows in dB, se il motore lo conosce (0 = massimo)
   foreground: string | null; // l'app in primo piano adesso (es. il gioco): l'overlay mostra il suo profilo
+  lang: 'it' | 'en';         // lingua dell'app, dalla lingua di Windows
 }
 
 export interface EditPatch {

@@ -51,6 +51,7 @@ export const ICONS = {
   wave: 'M3 12h2.5l2-6 3 12 2.5-9 2 3H21',
   target: ['M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z', 'M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z', 'M12 12h.01'],
   film: ['M3 5h18v14H3z', 'M10 9.5l5 2.5-5 2.5z'],   // schermo con il triangolo del play
+  music: ['M9 18V5l12-2v13', 'M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0z', 'M21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z'],   // due note: la playlist
   scales: ['M12 4v16', 'M6 8h12', 'M6 8 3 14h6zM18 8l-3 6h6z'],
   link: ['M10 14a4 4 0 0 1 0-5.7l2-2a4 4 0 1 1 5.7 5.7l-1 1', 'M14 10a4 4 0 0 1 0 5.7l-2 2A4 4 0 1 1 6.3 12l1-1'],
   alert: ['M12 4 2.5 20h19L12 4z', 'M12 10v4M12 17h.01'],

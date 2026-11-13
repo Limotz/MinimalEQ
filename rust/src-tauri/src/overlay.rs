@@ -98,9 +98,9 @@ pub fn register(app: &AppHandle, keys: &HotKeys) -> Result<(), String> {
         if k.is_empty() {
             continue;
         }
-        let sc: Shortcut = k.parse().map_err(|_| format!("tasto non valido: {k}"))?;
+        let sc: Shortcut = k.parse().map_err(|_| meq_core::i18n::tf("tasto non valido: {key}", &[("key", &k)]))?;
         if parsed.iter().any(|(s, _)| *s == sc) {
-            return Err(format!("{k} è usato due volte"));
+            return Err(meq_core::i18n::tf("{key} è usato due volte", &[("key", &k)]));
         }
         parsed.push((sc, action));
     }
@@ -121,7 +121,7 @@ pub fn register(app: &AppHandle, keys: &HotKeys) -> Result<(), String> {
                 .find(|k| k.parse::<Shortcut>().ok() == Some(*sc))
                 .cloned()
                 .unwrap_or_default();
-            return Err(format!("{name} è già usato da un altro programma"));
+            return Err(meq_core::i18n::tf("{key} è già usato da un altro programma", &[("key", &name)]));
         }
     }
     *KEYS.lock() = parsed;

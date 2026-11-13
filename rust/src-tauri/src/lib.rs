@@ -517,7 +517,7 @@ fn start_ticker(app: &AppHandle, shared: &Shared) {
                 for e in c.engine.take_apply_errors() {
                     c.engine.backend_status = BackendStatus {
                         kind: BackendKind::Error,
-                        message: format!("Errore nello scrivere il profilo: {e}"),
+                        message: meq_core::i18n::tf("Errore nello scrivere il profilo: {why}", &[("why", &e)]),
                         action: None,
                     };
                     c.touch();

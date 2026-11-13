@@ -9,6 +9,7 @@
 
 use crate::core::Shared;
 use crate::{emit, resources, show_main};
+use meq_core::i18n::t;
 use meq_core::model::wave_of;
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -96,7 +97,7 @@ fn snapshot(shared: &Shared) -> Shown {
     let e = &c.engine;
     let tip = format!(
         "MinimalEQ \u{2014} {}",
-        if e.s.bypass { "EQ spento".to_string() } else { e.active.clone() }
+        if e.s.bypass { t("EQ spento").to_string() } else { meq_core::i18n::shown_name(&e.active) }
     );
     Shown {
         // Windows taglia il suggerimento a 64 caratteri
@@ -112,12 +113,12 @@ fn snapshot(shared: &Shared) -> Shown {
 /// Costruisce il menu da zero: all'avvio, e poi solo se l'elenco dei profili è cambiato.
 fn build(app: &AppHandle, now: &Shown) -> tauri::Result<(Menu<Wry>, Items)> {
     let menu = Menu::new(app)?;
-    menu.append(&MenuItem::with_id(app, "open", "Apri MinimalEQ", true, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "open", t("Apri MinimalEQ"), true, None::<&str>)?)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     let mut profiles = Vec::with_capacity(now.profiles.len());
     for name in &now.profiles {
         // il menu di Windows usa "&" per le scorciatoie: va raddoppiato
-        let label = name.replace('&', "&&");
+        let label = meq_core::i18n::shown_name(name).replace('&', "&&");
         let item = CheckMenuItem::with_id(
             app,
             format!("p:{name}"),
@@ -130,12 +131,12 @@ fn build(app: &AppHandle, now: &Shown) -> tauri::Result<(Menu<Wry>, Items)> {
         profiles.push((name.clone(), item));
     }
     menu.append(&PredefinedMenuItem::separator(app)?)?;
-    let auto = CheckMenuItem::with_id(app, "auto", "Cambio automatico", true, now.auto, None::<&str>)?;
-    let bypass = CheckMenuItem::with_id(app, "bypass", "EQ acceso", true, now.eq_on, None::<&str>)?;
+    let auto = CheckMenuItem::with_id(app, "auto", t("Cambio automatico"), true, now.auto, None::<&str>)?;
+    let bypass = CheckMenuItem::with_id(app, "bypass", t("EQ acceso"), true, now.eq_on, None::<&str>)?;
     menu.append(&auto)?;
     menu.append(&bypass)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
-    menu.append(&MenuItem::with_id(app, "quit", "Esci", true, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "quit", t("Esci"), true, None::<&str>)?)?;
     Ok((menu, Items { profiles, auto, bypass }))
 }
 

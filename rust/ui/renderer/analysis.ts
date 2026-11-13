@@ -7,8 +7,15 @@ import { EqGraph } from './graph';
 import { rememberFromAnalysis } from './fromAnalysis';
 import { appIconEl, type AppInfo } from './appinfo';
 import { $, el, ICONS, pill, svgIcon, type IconPath } from './ui';
+import { t } from '../shared/i18n';
 
-const MIN_SECONDS = 30;
+/** almeno 3 minuti di audio prima di poter creare il profilo: scene diverse (combattimento,
+ *  esplorazione, dialoghi), curva stabile. A 15 minuti l'ascolto si ferma e il profilo si crea da sé */
+const MIN_SECONDS = 180;
+/** Playlist: tanti brani diversi, ognuno mixato a modo suo. Il profilo è la loro media: servono
+ *  almeno 5 minuti */
+const PLAYLIST_SECONDS = 300;
+const PLAYLIST_HINT = 'Metti la tua playlist preferita e lasciami ascoltare 5-15 minuti: ti creo il profilo.';
 
 type Phase = 'choose' | 'listen' | 'result';
 type Concrete = AnalysisProposal['goal'];
@@ -19,8 +26,9 @@ const GOALS: ReadonlyArray<[AnalysisGoal, IconPath, string, string]> = [
   ['balanced', ICONS.scales, 'Bilanciato', 'Suono naturale, per la musica'],
   ['competitive', ICONS.target, 'Competitivo', 'Passi e dettagli in risalto'],
   ['cinematic', ICONS.film, 'Cinematico', 'Più bassi e atmosfera'],
+  ['playlist', ICONS.music, 'Playlist', 'Un profilo per tutta la tua musica'],
 ];
-const GOAL_NAME: Record<Concrete, string> = { balanced: 'Bilanciato', competitive: 'Competitivo', cinematic: 'Cinematico' };
+const GOAL_NAME: Record<Concrete, string> = { balanced: 'Bilanciato', competitive: 'Competitivo', cinematic: 'Cinematico', playlist: 'Playlist' };
 
 // i tre passi, come li vede chi li fa
 const STEPS: ReadonlyArray<[Phase, string]> = [
@@ -54,6 +62,13 @@ export class AnalysisDialog {
   }
 
   get open(): boolean { return !$('analysis').hidden; }
+
+  /** secondi di audio utile prima di poter creare il profilo: la playlist ne vuole di più */
+  private get need(): number { return this.goal === 'playlist' ? PLAYLIST_SECONDS : MIN_SECONDS; }
+
+  /** hai premuto "Ferma": il risultato che arriva è il tuo. Se arriva senza, l'ascolto si è
+   *  fermato da solo ai 15 minuti e il profilo si crea subito */
+  private stopping = false;
 
   show(): void {
     this.goal = 'smart';
@@ -90,14 +105,14 @@ export class AnalysisDialog {
 
   private setPhase(p: Phase): void {
     this.phase = p;
-    $('anSub').textContent = p === 'choose' ? 'Ascolta l\'audio di un\'app mentre la usi e crea un profilo su misura per lei.'
-      : p === 'listen' ? 'Continua a giocare o ascoltare normalmente: più audio sente, più il risultato è preciso. Puoi anche ridurre MinimalEQ a icona.'
-        : 'Ecco il profilo proposto. Puoi ritoccare i punti, cambiare obiettivo o ripetere l\'analisi.';
+    $('anSub').textContent = p === 'choose' ? t('Ascolta l\'audio di un\'app mentre la usi e crea un profilo su misura per lei.')
+      : p === 'listen' ? t('Continua a giocare o ascoltare normalmente: più audio sente, più il risultato è preciso. Puoi anche ridurre MinimalEQ a icona.')
+        : t('Ecco il profilo proposto. Puoi ritoccare i punti, cambiare obiettivo o ripetere l\'analisi.');
     $('anChoose').hidden = p !== 'choose';
     $('anListen').hidden = p !== 'listen';
     $('anResult').hidden = p !== 'result';
-    $('anMain').textContent = p === 'choose' ? 'Avvia analisi' : p === 'listen' ? 'Ferma e calcola' : 'Crea profilo';
-    $('anSecond').textContent = p === 'choose' ? 'Chiudi' : p === 'listen' ? 'Annulla' : 'Ripeti';
+    $('anMain').textContent = t(p === 'choose' ? 'Avvia analisi' : p === 'listen' ? 'Ferma e calcola' : 'Crea profilo');
+    $('anSecond').textContent = t(p === 'choose' ? 'Chiudi' : p === 'listen' ? 'Annulla' : 'Ripeti');
     if (p === 'choose') { this.listen = null; void this.refreshApps(); this.startPoll(); } else this.stopPoll();
     if (p === 'listen') this.drawBars();
     this.renderSteps();
@@ -117,7 +132,7 @@ export class AnalysisDialog {
       const badge = el('span', 'an-step-badge');
       if (state === 'done') badge.appendChild(svgIcon(ICONS.check));
       else badge.textContent = String(i + 1);
-      li.append(badge, el('span', 'an-step-name', name));
+      li.append(badge, el('span', 'an-step-name', t(name)));
       box.appendChild(li);
     });
   }
@@ -127,11 +142,12 @@ export class AnalysisDialog {
     if (this.phase === 'choose') {
       if (!this.app) return;
       this.error = '';
-      try { await this.meq.analysisStart(this.app); } catch { this.error = 'L\'app ha smesso di suonare: falla ripartire e riprova.'; this.renderStatus(); return; }
+      try { await this.meq.analysisStart(this.app); } catch { this.error = t('L\'app ha smesso di suonare: falla ripartire e riprova.'); this.renderStatus(); return; }
       this.setPhase('listen');
     } else if (this.phase === 'listen') {
-      if ((this.listen?.useful ?? 0) < MIN_SECONDS) return;
+      if ((this.listen?.useful ?? 0) < this.need) return;
       $<HTMLButtonElement>('anMain').disabled = true;
+      this.stopping = true;
       void this.meq.analysisFinish();
     } else if (this.app) {
       const name = $<HTMLInputElement>('anName').value.trim() || this.niceName(this.app);
@@ -144,6 +160,7 @@ export class AnalysisDialog {
   private onSecond(): void {
     if (this.phase === 'choose') { this.close(); return; }
     if (this.phase === 'listen') void this.meq.analysisStop();
+    this.stopping = false;
     this.results = {};
     this.setPhase('choose');
   }
@@ -170,7 +187,7 @@ export class AnalysisDialog {
     box.replaceChildren();
     if (this.apps.length === 0) {
       const empty = el('div', 'an-empty');
-      empty.append(svgIcon(ICONS.ear), el('span', '', 'Nessuna app sta suonando: avvia il gioco o la musica e comparirà qui da sola.'));
+      empty.append(svgIcon(ICONS.ear), el('span', '', t('Nessuna app sta suonando: avvia il gioco o la musica e comparirà qui da sola.')));
       box.appendChild(empty);
       return;
     }
@@ -203,8 +220,8 @@ export class AnalysisDialog {
       b.type = 'button';
       b.setAttribute('aria-pressed', String(id === this.goal));
       const head = el('span', 'an-goal-head');
-      head.append(svgIcon(icon), el('span', 'an-goal-name', name));
-      b.append(head, el('span', 'an-goal-detail', chosen ? `Ha scelto ${GOAL_NAME[chosen.goal]}` : detail));
+      head.append(svgIcon(icon), el('span', 'an-goal-name', t(name)));
+      b.append(head, el('span', 'an-goal-detail', chosen ? t('Ha scelto {goal}', { goal: t(GOAL_NAME[chosen.goal]) }) : t(detail)));
       b.addEventListener('click', () => this.pickGoal(id));
       box.appendChild(b);
     }
@@ -215,6 +232,8 @@ export class AnalysisDialog {
     this.goal = g;
     if (this.phase === 'result') this.applyResult();
     this.renderGoals();
+    // la playlist ha il suo messaggio e i suoi minuti: si ridice sotto
+    if (this.phase !== 'result') this.renderStatus();
   }
 
   // ---------- ascolto ----------
@@ -222,7 +241,7 @@ export class AnalysisDialog {
   private onMsg(m: AnalysisMsg): void {
     if (!this.open) return;
     if (m.state === 'error') {
-      this.error = `Non riesco ad ascoltare questa app: ${m.msg}`;
+      this.error = t('Non riesco ad ascoltare questa app: {why}', { why: m.msg });
       this.setPhase('choose');
       return;
     }
@@ -234,10 +253,14 @@ export class AnalysisDialog {
       return;
     }
     this.results = m.results;
-    if (!this.results[this.goal]) { this.error = 'Audio insufficiente per l\'analisi: riprova.'; this.setPhase('choose'); return; }
-    $<HTMLInputElement>('anName').value = `${this.niceName(this.app ?? '')} · analisi`.slice(0, 64);
+    const auto = !this.stopping;
+    this.stopping = false;
+    if (!this.results[this.goal]) { this.error = t('Audio insufficiente per l\'analisi: riprova.'); this.setPhase('choose'); return; }
+    $<HTMLInputElement>('anName').value = `${this.niceName(this.app ?? '')} · ${t('analisi')}`.slice(0, 64);
     this.setPhase('result');
     this.applyResult();
+    // fermata da sola ai 15 minuti: il profilo si crea subito, come premendo "Crea profilo"
+    if (auto) void this.onMain();
   }
 
   private applyResult(): void {
@@ -254,14 +277,14 @@ export class AnalysisDialog {
     const box = $('anRecognized');
     box.replaceChildren();
     if (this.goal === 'smart' && r.recognized) {
-      box.append(pill(`Riconosciuto: ${r.recognized}`, ICONS.spark, 'on'));
+      box.append(pill(t('Riconosciuto: {what}', { what: r.recognized }), ICONS.spark, 'on'));
     }
     const icon = GOALS.find(([id]) => id === r.goal)?.[1] ?? ICONS.target;
-    box.append(pill(GOAL_NAME[r.goal], icon));
+    box.append(pill(t(GOAL_NAME[r.goal]), icon));
     // i filtri scelti oltre alle campane: una pill ciascuno
     for (const f of r.filters ?? []) {
       const p = pill(f.charAt(0).toUpperCase() + f.slice(1), ICONS.spark);
-      p.title = 'Scelto dall\'analisi al posto delle campane: col tasto destro sul punto puoi cambiarlo.';
+      p.title = t('Scelto dall\'analisi al posto delle campane: col tasto destro sul punto puoi cambiarlo.');
       box.append(p);
     }
     this.renderStatus();
@@ -275,30 +298,38 @@ export class AnalysisDialog {
     s.replaceChildren();
     this.renderError();
     if (this.phase === 'choose') {
-      if (this.app) s.append(pill(`Servono ${MIN_SECONDS} s di audio`, ICONS.clock));
+      if (this.goal === 'playlist') {
+        // il messaggio della playlist: cosa fare, prima ancora di scegliere l'app
+        s.append(el('p', 'an-hint', t(PLAYLIST_HINT)));
+        if (this.app) s.append(pill(t('Servono almeno 5 minuti di musica'), ICONS.clock));
+      } else if (this.app) {
+        s.append(pill(t('Servono almeno 3 minuti di audio'), ICONS.clock));
+      }
       main.disabled = !this.app;
       return;
     }
     if (this.phase === 'listen') {
       const useful = this.listen?.useful ?? 0;
-      const left = Math.ceil(MIN_SECONDS - useful);
+      const left = Math.ceil(this.need - useful);
       s.append(left > 0
-        ? pill(`Ancora ${left} s di audio`, ICONS.clock)
-        : pill('Pronto: puoi fermare quando vuoi', ICONS.check, 'ok'));
-      main.disabled = useful < MIN_SECONDS;
+        ? pill(left > 60
+          ? t(this.goal === 'playlist' ? 'Ancora {time} di musica' : 'Ancora {time} di audio', { time: clock(left) })
+          : t('Ancora {n} s di audio', { n: left }), ICONS.clock)
+        : pill(t('Pronto: puoi fermare quando vuoi (a 15 minuti crea il profilo da solo)'), ICONS.check, 'ok'));
+      main.disabled = useful < this.need;
       this.renderMeter();
       return;
     }
     const app = this.app ?? '';
     const name = this.niceName(app);
     const old = this.state().settings.Profiles.find(p => p.Apps.includes(app));
-    const link = pill(`Si collega a ${name}`, ICONS.link);
-    link.title = `Il profilo nuovo si attiverà da solo quando usi ${name}.`;
+    const link = pill(t('Si collega a {app}', { app: name }), ICONS.link);
+    link.title = t('Il profilo nuovo si attiverà da solo quando usi {app}.', { app: name });
     s.append(link);
     if (old) {
       // resta anche sul profilo di prima: si aggiunge alla sua famiglia (con F7 passi dall'uno all'altro)
-      const fam = pill(`Si aggiunge a ${old.Name}`, ICONS.link);
-      fam.title = `${name} resta collegata anche a «${old.Name}»: questo nuovo diventa quello in uso, e con il tasto «Profilo successivo del gioco» passi dall'uno all'altro.`;
+      const fam = pill(t('Si aggiunge a {profile}', { profile: old.Name }), ICONS.link);
+      fam.title = t('{app} resta collegata anche a «{profile}»: questo nuovo diventa quello in uso, e con il tasto «Passa al profilo successivo» passi dall\'uno all\'altro.', { app: name, profile: old.Name });
       s.append(fam);
     }
     main.disabled = false;
@@ -316,12 +347,12 @@ export class AnalysisDialog {
   // verde. È l'unica cosa che conta mentre l'app ascolta.
   private renderMeter(): void {
     const useful = this.listen?.useful ?? 0, total = this.listen?.total ?? 0;
-    const k = Math.max(0, Math.min(1, useful / MIN_SECONDS));
+    const k = Math.max(0, Math.min(1, useful / this.need));
     const fill = $('anMeterFill');
     fill.style.width = `${(k * 100).toFixed(1)}%`;
     fill.classList.toggle('ok', k >= 1);
-    $('anMeterLabel').textContent = `In ascolto: ${this.niceName(this.app ?? '')}`;
-    $('anMeterTime').textContent = `${clock(useful)} di audio utile · ${clock(total)} in tutto`;
+    $('anMeterLabel').textContent = t('In ascolto: {app}', { app: this.niceName(this.app ?? '') });
+    $('anMeterTime').textContent = t('{useful} di audio utile · {total} in tutto', { useful: clock(useful), total: clock(total) });
   }
 
   // ---------- barre dal vivo ----------

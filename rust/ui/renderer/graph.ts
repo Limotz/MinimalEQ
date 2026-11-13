@@ -2,6 +2,7 @@
 import { DEFAULT_FREQS, DEFAULT_Q, FILTER_KINDS, hasGain, LIMITS, type Band, type FilterKind } from '../shared/model';
 import { bandDb, fmtFreq, fmtGain, responseDb } from '../shared/dsp';
 import { describe, KIND_NAME, KIND_Q, KIND_SHORT, KIND_WHAT, ZONES } from '../shared/zones';
+import { t } from '../shared/i18n';
 
 const MIN_F = 20, MAX_F = 20000, RANGE = 12;
 // la curva passa da un profilo all'altro in questo tempo (chi ha ridotto le animazioni: subito)
@@ -71,10 +72,10 @@ export class EqGraph {
       row.className = 'row' + (k === current ? ' sel' : '');
       row.setAttribute('role', 'menuitem');
       row.tabIndex = 0;
-      row.title = KIND_WHAT[k];
+      row.title = t(KIND_WHAT[k]);
       const label = document.createElement('span');
       label.className = 'label';
-      label.textContent = KIND_NAME[k];
+      label.textContent = t(KIND_NAME[k]);
       row.appendChild(label);
       const pick = () => { this.closeMenu(); this.setKind(i, k); };
       row.addEventListener('click', pick);
@@ -354,9 +355,10 @@ export class EqGraph {
         g.strokeStyle = withAlpha(c.sub, 0.35);
         g.beginPath(); g.moveTo(Math.round(x0) + 0.5, r.t); g.lineTo(Math.round(x0) + 0.5, r.t + 7); g.stroke();
       }
-      if (g.measureText(z.label).width + 8 > x1 - x0) continue;
+      const zl = t(z.label);
+      if (g.measureText(zl).width + 8 > x1 - x0) continue;
       g.fillStyle = withAlpha(c.sub, 0.75);
-      g.fillText(z.label, (x0 + x1) / 2, r.t + 3);
+      g.fillText(zl, (x0 + x1) / 2, r.t + 3);
     }
     if (this.bands.length === 0) return;
 
@@ -397,7 +399,7 @@ export class EqGraph {
       const kind = shown[i]?.Type ?? 'peak';
       if (!hasGain(kind)) {
         g.fillStyle = c.wave;
-        g.fillText(KIND_SHORT[kind], x, r.t + r.h + 24);
+        g.fillText(t(KIND_SHORT[kind]), x, r.t + r.h + 24);
       } else {
         g.fillStyle = Math.abs(shown[i].Gain) < 0.05 ? c.sub : c.text;
         g.fillText(fmtGain(shown[i].Gain), x, r.t + r.h + 24);
@@ -412,10 +414,10 @@ export class EqGraph {
       const kind = b.Type ?? 'peak';
       // la campana come sempre; gli altri dicono anche che filtro sono
       const txt = kind === 'peak' ? `${fmtFreq(b.Freq)} Hz   ${fmtGain(b.Gain)} dB   Q ${q}`
-        : hasGain(kind) ? `${KIND_NAME[kind]}   ${fmtFreq(b.Freq)} Hz   ${fmtGain(b.Gain)} dB   Q ${q}`
-          : `${KIND_NAME[kind]}   ${fmtFreq(b.Freq)} Hz   Q ${q}`;
+        : hasGain(kind) ? `${t(KIND_NAME[kind])}   ${fmtFreq(b.Freq)} Hz   ${fmtGain(b.Gain)} dB   Q ${q}`
+          : `${t(KIND_NAME[kind])}   ${fmtFreq(b.Freq)} Hz   Q ${q}`;
       // seconda riga: cosa fa questa frequenza (campana) o questo filtro (gli altri)
-      const what = kind === 'peak' ? describe(b.Freq) : KIND_WHAT[kind];
+      const what = kind === 'peak' ? describe(b.Freq) : t(KIND_WHAT[kind]);
       const bold = '600 11.5px Quicksand, "Segoe UI", system-ui, sans-serif';
       const light = '500 10.5px Quicksand, "Segoe UI", system-ui, sans-serif';
       g.font = bold;

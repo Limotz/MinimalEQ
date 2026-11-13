@@ -165,8 +165,9 @@ pub fn check(app: &AppHandle, manual: bool) {
                         .notification()
                         .builder()
                         .title("MinimalEQ")
-                        .body(format!(
-                            "Versione {version} disponibile. Apri MinimalEQ per aggiornare."
+                        .body(meq_core::i18n::tf(
+                            "Versione {version} disponibile. Apri MinimalEQ per aggiornare.",
+                            &[("version", &version)],
                         ))
                         .show();
                 }
@@ -189,7 +190,7 @@ pub fn check(app: &AppHandle, manual: bool) {
 /// Un errore di rete non si racconta con la sua riga inglese: una frase, e il dettaglio solo a
 /// chi l'ha chiesto apposta.
 fn reason(e: &tauri_plugin_updater::Error, manual: bool) -> String {
-    let short = "Non riesco a controllare gli aggiornamenti: controlla la connessione.";
+    let short = meq_core::i18n::t("Non riesco a controllare gli aggiornamenti: controlla la connessione.");
     if manual {
         format!("{short} ({e})")
     } else {
@@ -266,7 +267,7 @@ pub fn install(app: &AppHandle) {
                 up.set(&app, |s| {
                     s.phase = Phase::Error;
                     s.percent = None;
-                    s.error = Some(format!("Scaricamento non riuscito: {e}"));
+                    s.error = Some(meq_core::i18n::tf("Scaricamento non riuscito: {why}", &[("why", &e)]));
                 });
                 up.busy.store(false, Ordering::SeqCst);
                 return;
@@ -284,7 +285,7 @@ pub fn install(app: &AppHandle) {
             up.set(&app, |s| {
                 s.phase = Phase::Error;
                 s.percent = None;
-                s.error = Some(format!("Installazione non riuscita: {e}"));
+                s.error = Some(meq_core::i18n::tf("Installazione non riuscita: {why}", &[("why", &e)]));
             });
             up.busy.store(false, Ordering::SeqCst);
             return;

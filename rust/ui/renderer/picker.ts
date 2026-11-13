@@ -5,6 +5,7 @@
 import type { AppCatalog, AppCatalogEntry, AppState, MeqApi } from '../shared/api';
 import { isListenableApp } from '../shared/model';
 import { prettyExe } from './appinfo';
+import { shownName, t } from '../shared/i18n';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string) => {
@@ -52,7 +53,7 @@ export class AppPicker {
     this.profile = profile;
     this.cursor = -1;
     $('picker').hidden = false;
-    $('pickSub').textContent = `Collega un gioco o un'app al profilo «${profile}»`;
+    $('pickSub').textContent = t('Collega un gioco o un\'app al profilo «{profile}»', { profile });
     const search = $<HTMLInputElement>('pickSearch');
     search.value = '';
     this.renderList();
@@ -74,7 +75,7 @@ export class AppPicker {
       this.catalog = c;
       if (c.supported) this.onCatalog(c);
     } catch {
-      this.catalog = { supported: true, apps: [], error: 'Lettura delle app non riuscita.' };
+      this.catalog = { supported: true, apps: [], error: t('Lettura delle app non riuscita.') };
     } finally {
       this.loading = false;
       if (this.open) this.renderList();
@@ -114,19 +115,19 @@ export class AppPicker {
 
     const where = this.linkedTo(a.exe);
     const here = this.state().settings.Profiles.some(p => p.Name === this.profile && p.Apps.includes(a.exe));
-    if (here) b.appendChild(el('span', 'pick-tag here', 'già collegata'));
-    else if (where) b.appendChild(el('span', 'pick-tag', `anche in ${where}`));
-    else if (a.playing) b.appendChild(el('span', 'pick-tag live', 'sta suonando'));
-    else if (a.open) b.appendChild(el('span', 'pick-tag', 'aperta'));
+    if (here) b.appendChild(el('span', 'pick-tag here', t('già collegata')));
+    else if (where) b.appendChild(el('span', 'pick-tag', t('anche in {profile}', { profile: shownName(where) })));
+    else if (a.playing) b.appendChild(el('span', 'pick-tag live', t('sta suonando')));
+    else if (a.open) b.appendChild(el('span', 'pick-tag', t('aperta')));
 
     if (here) {
       b.disabled = true;
-      b.title = `${a.name} è già collegata a questo profilo`;
+      b.title = t('{app} è già collegata a questo profilo', { app: a.name });
     } else {
       // collegata altrove resta anche lì: i due profili diventano la sua famiglia
       b.title = where
-        ? `Collega ${a.name} anche a «${this.profile}»: resta pure su «${where}», e userà questo (passi dall'uno all'altro col tasto «Profilo successivo del gioco»)`
-        : `Collega ${a.name} a «${this.profile}»`;
+        ? t('Collega {app} anche a «{profile}»: resta pure su «{other}», e userà questo (passi dall\'uno all\'altro col tasto «Passa al profilo successivo»)', { app: a.name, profile: this.profile, other: where })
+        : t('Collega {app} a «{profile}»', { app: a.name, profile: this.profile });
       b.addEventListener('click', () => this.pick(a.exe));
     }
     return b;
@@ -139,9 +140,9 @@ export class AppPicker {
     this.cursor = -1;
     const c = this.catalog;
 
-    if (!c) { list.appendChild(el('p', 'pick-note', 'Leggo le app installate…')); return; }
+    if (!c) { list.appendChild(el('p', 'pick-note', t('Leggo le app installate…'))); return; }
     if (!c.supported) {
-      list.appendChild(el('p', 'pick-note', 'Su questo sistema il selettore non è disponibile: usa «Scegli un file».'));
+      list.appendChild(el('p', 'pick-note', t('Su questo sistema il selettore non è disponibile: usa «Scegli un file».')));
       return;
     }
     if (c.error) { list.appendChild(el('p', 'pick-note err', c.error)); return; }
@@ -165,14 +166,14 @@ export class AppPicker {
 
     if (apps.length === 0) {
       list.appendChild(el('p', 'pick-note', q
-        ? `Nessuna app trovata per «${$<HTMLInputElement>('pickSearch').value.trim()}». Usa «Scegli un file» per i programmi portable.`
-        : 'Nessuna app trovata. Usa «Scegli un file».'));
+        ? t('Nessuna app trovata per «{q}». Usa «Scegli un file» per i programmi portable.', { q: $<HTMLInputElement>('pickSearch').value.trim() })
+        : t('Nessuna app trovata. Usa «Scegli un file».')));
       return;
     }
 
     const section = (title: string, items: AppCatalogEntry[]) => {
       if (items.length === 0) return;
-      list.appendChild(el('span', 'caps pick-caps', title));
+      list.appendChild(el('span', 'caps pick-caps', t(title)));
       for (const a of items) {
         const r = this.row(a);
         list.appendChild(r);

@@ -61,12 +61,12 @@ impl Analysis {
         let exe = exe.to_lowercase();
         // le app di chiamata non si ascoltano: catturarne l'audio blocca il loro microfono
         if CALL_APPS.contains(&exe.as_str()) {
-            self.error("le app di chiamata non si possono analizzare");
+            self.error(meq_core::i18n::t("le app di chiamata non si possono analizzare"));
             return;
         }
         let pid = self.apps.pid_of(&exe).filter(|p| wasapi::exe_of(*p).is_some());
         let Some(pid) = pid else {
-            self.error("l'app ha smesso di suonare: falla ripartire e riprova");
+            self.error(meq_core::i18n::t("l'app ha smesso di suonare: falla ripartire e riprova"));
             return;
         };
         self.take();
@@ -137,12 +137,12 @@ fn listen(pid: u32, an: &Mutex<BandAnalyzer>, stop: &AtomicBool) -> Result<(), S
         // loopback + evento + conversione automatica + ricampionamento di qualità
         let flags = 0x0002_0000 | 0x0004_0000 | 0x8000_0000 | 0x0800_0000;
         cl.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 2_000_000, 0, &fmt, None)
-            .map_err(|e| format!("formato non accettato (0x{:08X})", wasapi::hr_of(&e)))?;
+            .map_err(|e| meq_core::i18n::tf("formato non accettato ({code})", &[("code", &format!("0x{:08X}", wasapi::hr_of(&e)))]))?;
         let ev = wasapi::event();
         let res = (|| {
-            cl.SetEventHandle(ev).map_err(|_| "cattura non disponibile".to_string())?;
-            let cap: IAudioCaptureClient = cl.GetService().map_err(|_| "cattura non disponibile".to_string())?;
-            cl.Start().map_err(|_| "cattura non avviata".to_string())?;
+            cl.SetEventHandle(ev).map_err(|_| meq_core::i18n::t("cattura non disponibile").to_string())?;
+            let cap: IAudioCaptureClient = cl.GetService().map_err(|_| meq_core::i18n::t("cattura non disponibile").to_string())?;
+            cl.Start().map_err(|_| meq_core::i18n::t("cattura non avviata").to_string())?;
             let mut lr = vec![0f32; RATE as usize * 2];
             while !stop.load(Ordering::Acquire) {
                 WaitForSingleObject(ev, 100);

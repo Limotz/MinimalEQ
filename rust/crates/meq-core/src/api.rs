@@ -26,6 +26,8 @@ pub enum AnalysisGoal {
     Balanced,
     Competitive,
     Cinematic,
+    /// musica di tutti i generi: si ascolta una playlist per 5-10 minuti, correzione leggera
+    Playlist,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -295,6 +297,8 @@ pub struct AppState {
     pub volume_db: Option<f64>,
     /// l'app in primo piano adesso (es. il gioco): l'overlay mostra il suo profilo
     pub foreground: Option<String>,
+    /// lingua dell'app ("it" o "en"), dalla lingua di Windows
+    pub lang: crate::i18n::Lang,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

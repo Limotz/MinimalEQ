@@ -3,6 +3,7 @@
 // adattati all'ascolto: cosa dà ogni zona e cosa succede se la alzi troppo.
 import type { Band, FilterKind } from './model';
 import { responseDb } from './dsp';
+import { t } from './i18n';
 
 // ---------- i tipi di filtro, per come li vede chi usa MinimalEQ ----------
 
@@ -45,16 +46,16 @@ export const ZONES: readonly Zone[] = [
 
 // cosa fa una frequenza, in una riga (nel fumetto del punto sotto il mouse)
 export function describe(f: number): string {
-  if (f < 45) return 'sub-bassi: forza e impatto, si sentono più che si ascoltano';
-  if (f < 90) return 'fondo: il peso dei bassi';
-  if (f < 180) return 'calore e colpo, ma in eccesso rimbomba';
-  if (f < 350) return 'corpo, ma in eccesso fa "fango"';
-  if (f < 700) return 'pienezza, ma in eccesso suona nasale';
-  if (f < 1400) return 'attacco di voci e strumenti';
-  if (f < 2800) return 'mordente, ma in eccesso suona metallico';
-  if (f < 5600) return 'presenza: chiarezza della voce, in eccesso affatica';
-  if (f < 11000) return 'brillantezza, ma in eccesso le "s" fischiano';
-  return 'aria: ariosità e spazio';
+  if (f < 45) return t('sub-bassi: forza e impatto, si sentono più che si ascoltano');
+  if (f < 90) return t('fondo: il peso dei bassi');
+  if (f < 180) return t('calore e colpo, ma in eccesso rimbomba');
+  if (f < 350) return t('corpo, ma in eccesso fa "fango"');
+  if (f < 700) return t('pienezza, ma in eccesso suona nasale');
+  if (f < 1400) return t('attacco di voci e strumenti');
+  if (f < 2800) return t('mordente, ma in eccesso suona metallico');
+  if (f < 5600) return t('presenza: chiarezza della voce, in eccesso affatica');
+  if (f < 11000) return t('brillantezza, ma in eccesso le "s" fischiano');
+  return t('aria: ariosità e spazio');
 }
 
 function peakIn(bands: readonly Band[], from: number, to: number): number {
@@ -70,10 +71,10 @@ export const SIBILANCE_DB = 5;
 // Un avviso se la curva alza troppo le zone che stancano l'orecchio, altrimenti null.
 export function fatigueWarning(bands: readonly Band[]): string | null {
   if (peakIn(bands, 2000, 6000) > FATIGUE_DB) {
-    return 'Tanti medio-alti (2–6 kHz): rendono il suono più chiaro ma, alzati così, possono affaticare l\'ascolto. Prova a scendere un po\'.';
+    return t('Tanti medio-alti (2–6 kHz): rendono il suono più chiaro ma, alzati così, possono affaticare l\'ascolto. Prova a scendere un po\'.');
   }
   if (peakIn(bands, 6000, 11000) > SIBILANCE_DB) {
-    return 'Tanti acuti intorno agli 8 kHz: le "s" possono diventare fastidiose. Prova a scendere un po\'.';
+    return t('Tanti acuti intorno agli 8 kHz: le "s" possono diventare fastidiose. Prova a scendere un po\'.');
   }
   return null;
 }

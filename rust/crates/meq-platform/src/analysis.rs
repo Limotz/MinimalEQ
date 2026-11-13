@@ -11,12 +11,18 @@ const N: usize = 8192;
 const HOP: usize = 4096;
 const SILENCE_DB: f64 = -55.0;
 const FREQS: [f64; 10] = [31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0];
-/// l'ascolto si chiude da solo dopo 10 minuti utili
-pub const MAX_SECONDS: f64 = 600.0;
+/// l'ascolto si chiude da solo dopo 15 minuti utili (e il profilo si crea da sé)
+pub const MAX_SECONDS: f64 = 900.0;
 
-/// spettro medio (energia per ottava) di un mix commerciale ben bilanciato: il riferimento verso
-/// cui correggere
-const REFERENCE: [f64; 10] = [-3.0, 1.0, 1.0, 0.0, 0.0, -1.0, -2.5, -4.0, -6.0, -11.0];
+/// spettro medio (energia per ottava, come `shape()`) di un mix commerciale ben bilanciato: il
+/// riferimento verso cui correggere. Misurato (13/11/2026) come media di 33 brani di 11 generi
+/// (acustica, classica, colonne sonore, elettronica, indie, jazz, lofi, metal, pop, rap, rock).
+/// Quello di prima, scritto a mano, voleva ~11 dB di acuti in più della musica vera: l'analisi
+/// alzava gli acuti a tutto, e il preamp poi abbassava tutto il resto
+const REFERENCE: [f64; 10] = [-14.0, 1.0, 4.5, 5.5, 5.5, 1.0, -3.0, -9.0, -17.0, -25.5];
+
+/// Playlist: al massimo così su o giù (dB), perché il profilo vale per ogni genere che ascolti
+const PLAYLIST_LIMIT_DB: f64 = 3.0;
 
 const MUSIC_APPS: &[&str] = &[
     "spotify.exe",
@@ -175,6 +181,9 @@ fn style(g: AnalysisGoal) -> [f64; 10] {
     match g {
         AnalysisGoal::Competitive => [-4.0, -3.0, -1.5, -1.0, 0.0, 0.0, 2.0, 3.5, 2.0, 0.0],
         AnalysisGoal::Cinematic => [3.0, 3.5, 2.0, 0.0, -0.5, -0.5, 0.0, 0.5, 1.5, 1.0],
+        // musica di ogni genere: un filo di bassi e d'aria (la "V" leggera che piace quasi sempre),
+        // niente medi toccati: voci e strumenti restano dove li ha messi il mix
+        AnalysisGoal::Playlist => [1.5, 2.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 1.5],
         _ => [0.0; 10],
     }
 }
@@ -502,7 +511,7 @@ impl BandAnalyzer {
         }
         let (goal, what) = if goal == AnalysisGoal::Smart {
             let (g, w) = self.recognize(exe);
-            (g, Some(w.to_string()))
+            (g, Some(meq_core::i18n::t(w).to_string()))
         } else {
             (goal, None)
         };
@@ -524,9 +533,11 @@ impl BandAnalyzer {
         smooth[0] = smooth[0].min(3.0); // niente rimbombo nei sub-bassi
         smooth[9] = smooth[9].min(3.0); // molti audio compressi non hanno nulla sopra i 16 kHz
         let st = style(goal);
+        // playlist: tanti generi insieme, il profilo deve andare bene per tutti: correzioni piccole
+        let lim = if goal == AnalysisGoal::Playlist { PLAYLIST_LIMIT_DB } else { 6.0 };
         let mut g = [0.0; 10];
         for b in 0..10 {
-            g[b] = ((smooth[b] + st[b]).clamp(-6.0, 6.0) * 2.0).round() / 2.0;
+            g[b] = ((smooth[b] + st[b]).clamp(-lim, lim) * 2.0).round() / 2.0;
         }
         let (bands, filters) = choose_filters(&g, self.hum());
         Some(AnalysisProposal { gains: g.to_vec(), goal, recognized: what, bands, filters })
@@ -551,6 +562,7 @@ impl BandAnalyzer {
             ("balanced", AnalysisGoal::Balanced),
             ("competitive", AnalysisGoal::Competitive),
             ("cinematic", AnalysisGoal::Cinematic),
+            ("playlist", AnalysisGoal::Playlist),
         ] {
             if let Some(r) = self.compute(g, exe) {
                 results.insert(id.to_string(), r);
@@ -603,13 +615,13 @@ pub fn choose_filters(g: &[f64; 10], hum: Option<(f64, bool)>) -> (Vec<Band>, Ve
         let hp = Band { freq: 30.0, gain: 0.0, q: 0.71, kind: FilterKind::HighPass };
         bands[1].gain = half(g[1] - band_db(FREQS[1], &hp));
         bands[0] = hp;
-        notes.push("passa-alto a 30 Hz: via il rimbombo".to_string());
+        notes.push(meq_core::i18n::t("passa-alto a 30 Hz: via il rimbombo").to_string());
     } else if same_tilt(g[0], g[1]) {
         let shelf = Band { freq: 100.0, gain: half((g[0] + g[1]) / 2.0), q: 0.71, kind: FilterKind::LowShelf };
         bands[2].gain = half(g[2] - band_db(FREQS[2], &shelf));
         bands[0] = peak(FREQS[0], 0.0);
         bands[1] = shelf;
-        notes.push(format!("mensola sui bassi ({}{} dB)", if shelf.gain > 0.0 { "+" } else { "" }, shelf.gain));
+        notes.push(meq_core::i18n::tf("mensola sui bassi ({gain} dB)", &[("gain", &format!("{}{}", if shelf.gain > 0.0 { "+" } else { "" }, shelf.gain))]));
     }
 
     if same_tilt(g[8], g[9]) {
@@ -617,7 +629,7 @@ pub fn choose_filters(g: &[f64; 10], hum: Option<(f64, bool)>) -> (Vec<Band>, Ve
         bands[7].gain = half(g[7] - band_db(FREQS[7], &shelf));
         bands[8] = shelf;
         bands[9] = peak(FREQS[9], 0.0);
-        notes.push(format!("mensola sugli acuti ({}{} dB)", if shelf.gain > 0.0 { "+" } else { "" }, shelf.gain));
+        notes.push(meq_core::i18n::tf("mensola sugli acuti ({gain} dB)", &[("gain", &format!("{}{}", if shelf.gain > 0.0 { "+" } else { "" }, shelf.gain))]));
     }
 
     if let Some((f, harmonic)) = hum {
@@ -625,7 +637,7 @@ pub fn choose_filters(g: &[f64; 10], hum: Option<(f64, bool)>) -> (Vec<Band>, Ve
         if harmonic {
             bands.push(Band { freq: 2.0 * f, gain: 0.0, q: 8.0, kind: FilterKind::Notch });
         }
-        notes.push(format!("ronzio a {f} Hz eliminato"));
+        notes.push(meq_core::i18n::tf("ronzio a {f} Hz eliminato", &[("f", &f)]));
     }
     (bands, notes)
 }
@@ -819,7 +831,9 @@ mod tests {
         let mut b = BandAnalyzer::new();
         b.add(&noise(RATE as usize * 2, 9, 0.5));
         let AnalysisMsg::Result { results, .. } = b.result_msg("spotify.exe") else { panic!() };
-        assert_eq!(results.len(), 4);
+        assert_eq!(results.len(), 5);
+        // playlist: correzione contenuta, va bene per ogni genere
+        assert!(results["playlist"].gains.iter().all(|g| g.abs() <= PLAYLIST_LIMIT_DB));
         assert_eq!(results["smart"].goal, AnalysisGoal::Balanced);
         assert_eq!(results["smart"].recognized.as_deref(), Some("musica"));
         assert_eq!(results["competitive"].goal, AnalysisGoal::Competitive);

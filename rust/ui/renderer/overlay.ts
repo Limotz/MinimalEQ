@@ -11,12 +11,13 @@
 import type { AnalysisMsg, AppState, HotkeyAction, MeqApi } from '../shared/api';
 import { appProfile as profileForApp, DEFAULT_FREQS, family, type Band } from '../shared/model';
 import { prettyExe } from './appinfo';
+import { setLang, t, translatePage } from '../shared/i18n';
 
 const meq = (window as unknown as { meq: MeqApi }).meq;
 const $ = (id: string) => document.getElementById(id)!;
 
 /** secondi utili prima di poter creare il profilo: come nella finestra principale */
-const MIN_SECONDS = 30;
+const MIN_SECONDS = 180;
 /** quanto resta il nome accanto al pallino */
 const SHOW_MS = 3000;
 
@@ -129,9 +130,9 @@ function drawIndicator(): string | null {
     ind.classList.remove('mini');
     clearTimeout(collapseTimer);
     dot.className = 'dot rec blink';
-    const t = fmt(useful);
-    $('name').textContent = phase === 'finishing' ? `${t} · salvo…` : recNote ? `${t} · ${recNote}` : t;
-    ind.title = `Analisi di ${niceName(app)}`;
+    const tm = fmt(useful);
+    $('name').textContent = phase === 'finishing' ? `${tm} · ${t('salvo…')}` : recNote ? `${tm} · ${recNote}` : tm;
+    ind.title = t('Analisi di {app}', { app: niceName(app) });
     shownKey = '';
     return null;
   }
@@ -176,20 +177,20 @@ function renderKeys(): void {
 }
 
 function renderPanel(): void {
-  $('ptitle').textContent = app ? `Analisi · ${niceName(app)}` : 'Analisi intelligente';
+  $('ptitle').textContent = app ? `${t('Analisi')} · ${niceName(app)}` : t('Analisi intelligente');
   $('time').textContent = fmt(useful);
   const dot = $('pdot');
   let status: string;
   if (phase === 'listen') {
     dot.className = 'dot rec blink';
     const left = Math.ceil(MIN_SECONDS - useful);
-    status = left > 0 ? `Sto ascoltando · ancora ${left} s` : 'Sto ascoltando · puoi creare il profilo';
+    status = left > 0 ? t('Sto ascoltando · ancora {time}', { time: fmt(left) }) : t('Sto ascoltando · puoi creare il profilo');
   } else if (phase === 'finishing') {
     dot.className = 'dot wait';
-    status = 'Creo il profilo…';
+    status = t('Creo il profilo…');
   } else {
     dot.className = 'dot off';
-    status = 'Pronta: avvia mentre giochi';
+    status = t('Pronta: avvia mentre giochi');
   }
   $('status').textContent = note || status;
 }
@@ -234,18 +235,18 @@ async function start(): Promise<void> {
     created = '';
     setMenu(false);
   } catch (e) {
-    say(typeof e === 'string' ? e : 'Nessun gioco sta suonando');
+    say(typeof e === 'string' ? t(e) : t('Nessun gioco sta suonando'));
   }
 }
 
 async function create(): Promise<void> {
   if (phase === 'finishing') return;
   if (phase !== 'listen') {
-    say(`Prima avvia l'analisi (${st?.settings.Keys.Start || 'tasto avvia'})`);
+    say(t('Prima avvia l\'analisi ({key})', { key: st?.settings.Keys.Start || t('tasto avvia') }));
     return;
   }
   if (useful < MIN_SECONDS) {
-    recSay(`ancora ${Math.ceil(MIN_SECONDS - useful)} s`);
+    recSay(t('ancora {time}', { time: fmt(Math.ceil(MIN_SECONDS - useful)) }));
     return;
   }
   phase = 'finishing';
@@ -267,7 +268,7 @@ async function onResult(m: Extract<AnalysisMsg, { state: 'result' }>): Promise<v
   if (!r) {
     log('analisi finita senza risultato');
     reset();
-    say('Audio insufficiente');
+    say(t('Audio insufficiente'));
     return;
   }
   const bands: Band[] = r.bands?.length
@@ -275,10 +276,10 @@ async function onResult(m: Extract<AnalysisMsg, { state: 'result' }>): Promise<v
     : r.gains.map((g, i) => ({ Freq: DEFAULT_FREQS[i] ?? 1000, Gain: g, Q: 1.41 }));
   const exe = app;
   try {
-    const name = await meq.analysisCreate(`${niceName(exe)} · analisi`.slice(0, 64), bands, exe);
+    const name = await meq.analysisCreate(`${niceName(exe)} · ${t('analisi')}`.slice(0, 64), bands, exe);
     reset();
     // pallino verde fisso e il nome del profilo nuovo, poi il quadratino
-    created = name ?? `${niceName(exe)} · analisi`;
+    created = name ?? `${niceName(exe)} · ${t('analisi')}`;
     shownKey = '';
     setMenu(false);
     // se il gioco aveva già altri profili, sotto il nome la famiglia: si vede che si è aggiunto
@@ -286,7 +287,7 @@ async function onResult(m: Extract<AnalysisMsg, { state: 'result' }>): Promise<v
   } catch (e) {
     log(`profilo non creato: ${typeof e === 'string' ? e : 'errore'}`);
     reset();
-    say('Profilo non creato');
+    say(t('Profilo non creato'));
   }
 }
 
@@ -301,7 +302,8 @@ function onAnalysis(m: AnalysisMsg): void {
     log(`analisi interrotta: ${m.msg}`);
     reset();
     say(m.msg);
-  } else if (m.state === 'result' && phase === 'finishing') {
+  } else if (m.state === 'result') {
+    // F10, oppure l'ascolto si è fermato da solo ai 15 minuti: in tutti e due i casi il profilo si crea
     void onResult(m);
   }
 }
@@ -320,4 +322,4 @@ function onHotkey(a: HotkeyAction): void {
 meq.onState(s => { st = s; renderIndicator(); if (menuOpen()) renderKeys(); });
 meq.onAnalysis(onAnalysis);
 meq.onHotkey(onHotkey);
-void meq.getState().then(s => { st = s; renderIndicator(); void meq.overlayReady(); });
+void meq.getState().then(s => { setLang(s.lang); translatePage(); st = s; renderIndicator(); void meq.overlayReady(); });

@@ -57,7 +57,7 @@
       "nsis": {
         "installerIcon": "icons/icon.ico",
         "installerHooks": "./installer-hooks.nsh",
-        "languages": ["Italian", "English"]
+        "languages": ["English", "Italian"]
       }
     }
   }

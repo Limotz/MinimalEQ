@@ -10,6 +10,7 @@ use crate::api::{
 };
 use crate::apply::Applier;
 use crate::dsp::profile_preamp;
+use crate::i18n::{t, tf, tr};
 use crate::model::{
     clone_profile, family, find_index, flat_profile, is_listenable_app, limits, plays_for, short_output_name,
     unique_name, Band, Profile, Settings,
@@ -459,14 +460,14 @@ impl Engine {
         if let Some(why) = st.error.or(st.fallback) {
             return BackendStatus {
                 kind: BackendKind::Error,
-                message: why,
+                message: tr(&why),
                 action: None,
             };
         }
         if !st.running || st.output.is_empty() {
             return BackendStatus {
                 kind: BackendKind::Missing,
-                message: "Avvio del motore audio\u{2026}".into(),
+                message: t("Avvio del motore audio…").into(),
                 action: None,
             };
         }
@@ -520,35 +521,35 @@ impl Engine {
     /// sotto il grafico, l'uscita (con il suo formato) è nel pannello delle impostazioni.
     pub fn status_text(&self) -> String {
         if self.s.bypass {
-            return "EQ spento: senti l'audio originale".to_string();
+            return t("EQ spento: senti l'audio originale").to_string();
         }
         if self.per_app_on() {
             let st = self.per_app();
             if let Some(e) = st.error {
-                return format!("EQ non attivo: {e}");
+                return tf("EQ non attivo: {why}", &[("why", &tr(&e))]);
             }
             if let Some(f) = st.fallback {
-                return format!("EQ non attivo: {f}");
+                return tf("EQ non attivo: {why}", &[("why", &tr(&f))]);
             }
             if !st.running {
-                return "Avvio del motore…".to_string();
+                return t("Avvio del motore…").to_string();
             }
-            return "EQ attivo   \u{b7}   ogni app con un profilo suona col suo".to_string();
+            return t("EQ attivo   ·   ogni app con un profilo suona col suo").to_string();
         }
         let active_off = find_index(&self.s, Some(&self.active))
             .map(|i| self.s.profiles[i].off)
             .unwrap_or(false);
         if active_off {
-            return format!("Attivo ora:  {} (spento: audio originale)", self.active);
+            return tf("Attivo ora:  {profile} (spento: audio originale)", &[("profile", &crate::i18n::shown_name(&self.active))]);
         }
         let mode = if !self.s.auto_switch {
-            "manuale"
+            t("manuale")
         } else if Some(&self.active) == self.picked_profile.as_ref() {
-            "scelto a mano, poi cambio automatico"
+            t("scelto a mano, poi cambio automatico")
         } else {
-            "cambio automatico"
+            t("cambio automatico")
         };
-        format!("Attivo ora:  {}   \u{b7}   {mode}", self.active)
+        tf("Attivo ora:  {profile}   ·   {mode}", &[("profile", &crate::i18n::shown_name(&self.active)), ("mode", &mode)])
     }
 
     // ---------- quale profilo è attivo ----------
@@ -755,7 +756,7 @@ impl Engine {
     }
 
     pub fn create(&mut self) -> String {
-        let p = flat_profile(&unique_name(&self.s, "Nuovo profilo"));
+        let p = flat_profile(&unique_name(&self.s, t("Nuovo profilo")));
         let name = p.name.clone();
         self.s.profiles.push(p);
         self.select(&name);

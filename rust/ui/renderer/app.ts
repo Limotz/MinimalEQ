@@ -10,6 +10,7 @@ import { AppPicker } from './picker';
 import { AppInfo } from './appinfo';
 import { MessageDialogs } from './dialog';
 import { $, el, ICONS, pill, svgIcon } from './ui';
+import { setLang, shownName, t, translatePage } from '../shared/i18n';
 
 declare global { interface Window { meq: MeqApi } }
 const meq = window.meq;
@@ -90,12 +91,12 @@ function render(s: AppState): void {
   applyLook();
 
   const nameBox = $<HTMLInputElement>('nameBox');
-  if (document.activeElement !== nameBox || prevSelected !== s.selected) nameBox.value = sel.Name;
+  if (document.activeElement !== nameBox || prevSelected !== s.selected) nameBox.value = shownName(sel.Name);
   // il profilo predefinito non si rinomina
   const isDef = sel.Name === s.settings.DefaultProfile;
   nameBox.readOnly = isDef;
-  nameBox.title = isDef ? 'Il profilo di base non si rinomina' : 'Clicca per rinominare il profilo';
-  $('profileName').textContent = sel.Name;
+  nameBox.title = isDef ? t('Il profilo di base non si rinomina') : t('Clicca per rinominare il profilo');
+  $('profileName').textContent = shownName(sel.Name);
   $('profileDot').classList.toggle('on', isOn(sel.Name));
   $<HTMLInputElement>('tAuto').checked = s.settings.AutoSwitch;
   // Con l'EQ per app ogni app ha già il suo profilo, tutti attivi insieme: non c'è niente da
@@ -121,7 +122,7 @@ function render(s: AppState): void {
   const specBtn = $<HTMLButtonElement>('specBtn');
   specBtn.hidden = !s.spectrum;
   specBtn.setAttribute('aria-pressed', String(s.settings.Spectrum));
-  specBtn.title = s.settings.Spectrum ? 'Spettro audio dal vivo: acceso (clic per spegnere)' : 'Spettro audio dal vivo: spento (clic per accendere)';
+  specBtn.title = s.settings.Spectrum ? t('Spettro audio dal vivo: acceso (clic per spegnere)') : t('Spettro audio dal vivo: spento (clic per accendere)');
   // cambiando profilo (o tornando all'ultimo salvataggio) la curva si trasforma invece di saltare
   graph.setBands(sel.Bands, prevSelected !== s.selected || morphOnce);
   morphOnce = false;
@@ -138,11 +139,10 @@ function render(s: AppState): void {
 
 // cosa sta facendo il loudness, in parole (fumetto dell'interruttore)
 function loudnessTitle(s: AppState): string {
-  const what = 'Loudness: a volume basso l\'orecchio sente meno bassi e acuti, e MinimalEQ li restituisce '
-    + '(curve ISO 226). Vale per tutte le app. Quanto piano ascolti di solito si regola nelle impostazioni.';
+  const what = t('Loudness: a volume basso l\'orecchio sente meno bassi e acuti, e MinimalEQ li restituisce (curve ISO 226). Vale per tutte le app. Quanto piano ascolti di solito si regola nelle impostazioni.');
   if (!s.settings.Loudness) return what;
-  const win = s.volumeDb === null ? '' : ` · volume di Windows ${Math.round(s.volumeDb)} dB`;
-  return `${what}\n\nOra compensa come se ascoltassi ${Math.round(s.loudnessAtten)} dB più piano del massimo${win}.`;
+  const win = s.volumeDb === null ? '' : t(' · volume di Windows {db} dB', { db: Math.round(s.volumeDb) });
+  return `${what}\n\n${t('Ora compensa come se ascoltassi {db} dB più piano del massimo', { db: Math.round(s.loudnessAtten) })}${win}.`;
 }
 
 // avviso se la curva alza troppo i medio-alti o le sibilanti (si aggiorna mentre trascini).
@@ -196,11 +196,14 @@ function renderEngineNote(): void {
   let msg = '';
   if (pa.supported) {
     if (pa.fallback) {
-      msg = `${pa.fallback} Su questa uscita MinimalEQ non può equalizzare: scegline un'altra dal menu del volume di Windows, oppure riattiva la modalità esclusiva nelle sue proprietà audio avanzate.`;
+      msg = `${pa.fallback} ${t('Su questa uscita MinimalEQ non può equalizzare: scegline un\'altra dal menu del volume di Windows, oppure riattiva la modalità esclusiva nelle sue proprietà audio avanzate.')}`;
     } else if (pa.mode === 'exclusive' && pa.pinned.length) {
       const names = pa.pinned.map(a => appInfo.look(a).name);
-      const list = names.length === 1 ? names[0] : names.slice(0, -1).join(', ') + ' e ' + names[names.length - 1];
-      msg = `${list} ${names.length === 1 ? 'suona' : 'suonano'} direttamente su ${pa.outputShort || 'l\'uscita'} e così non si ${names.length === 1 ? 'sente' : 'sentono'}: nelle ${names.length === 1 ? 'sue impostazioni audio' : 'loro impostazioni audio'} scegli come uscita «Predefinito».`;
+      const list = names.length === 1 ? names[0] : names.slice(0, -1).join(', ') + ' ' + t('e') + ' ' + names[names.length - 1];
+      const out = pa.outputShort || t('l\'uscita');
+      msg = names.length === 1
+        ? t('{list} suona direttamente su {out} e così non si sente: nelle sue impostazioni audio scegli come uscita «Predefinito».', { list: list ?? '', out })
+        : t('{list} suonano direttamente su {out} e così non si sentono: nelle loro impostazioni audio scegli come uscita «Predefinito».', { list: list ?? '', out });
     }
   }
   box.textContent = msg;
@@ -218,8 +221,8 @@ function renderChips(): void {
     empty.append(
       svgIcon(base ? ICONS.wave : ICONS.app),
       el('span', '', base
-        ? 'Copre tutto l\'audio che non ha un profilo suo.'
-        : 'Nessuna app collegata: aggiungine una e questo profilo si attiva da solo quando la usi.'),
+        ? t('Copre tutto l\'audio che non ha un profilo suo.')
+        : t('Nessuna app collegata: aggiungine una e questo profilo si attiva da solo quando la usi.')),
     );
     box.appendChild(empty);
     return;
@@ -232,8 +235,8 @@ function renderChips(): void {
     const b = el('button', 'chip');
     const skip = skipped.get(app);
     b.title = skip
-      ? `${look.name} (${app})\n${skipReason(look.name, skip)}\nClic per scollegare.`
-      : `${look.name} (${app}) · clic per scollegare`;
+      ? `${look.name} (${app})\n${skipReason(look.name, skip)}\n${t('Clic per scollegare.')}`
+      : `${look.name} (${app}) · ${t('clic per scollegare')}`;
     const icon = el('span', 'chip-icon');
     if (look.icon) {
       const img = el('img');
@@ -249,7 +252,7 @@ function renderChips(): void {
     b.append(icon, el('span', 'chip-name', look.name));
     if (skip) {
       b.classList.add('paused');
-      b.appendChild(el('span', 'chip-tag', SKIP_TAG[skip]));
+      b.appendChild(el('span', 'chip-tag', t(SKIP_TAG[skip])));
     }
     b.appendChild(el('span', 'x', '✕'));
     b.addEventListener('click', () => void meq.removeApp(sel.Name, app));
@@ -270,9 +273,9 @@ const SKIP_TAG: Record<SkipWhy, string> = {
 };
 
 function skipReason(name: string, why: SkipWhy): string {
-  if (why === 'call') return `${name} è un'app di chiamate: l'EQ si fa da parte, così il microfono funziona sempre.`;
-  if (why === 'mic') return `${name} sta usando il microfono: finché lo usa resta sull'audio originale.`;
-  return `${name} manda una parte dell'audio fuori da MinimalEQ: resta sull'audio originale per non sentirla doppia.`;
+  if (why === 'call') return t('{name} è un\'app di chiamate: l\'EQ si fa da parte, così il microfono funziona sempre.', { name });
+  if (why === 'mic') return t('{name} sta usando il microfono: finché lo usa resta sull\'audio originale.', { name });
+  return t('{name} manda una parte dell\'audio fuori da MinimalEQ: resta sull\'audio originale per non sentirla doppia.', { name });
 }
 
 // con la configurazione guidata (Windows) il pulsante in basso apre il wizard invece di link/download
@@ -288,10 +291,10 @@ function renderFooter(): void {
     // un errore (es. l'esclusiva non si apre) si dice per quello che è, non come "da completare"
     const bad = todo?.state === 'error';
     f.textContent = bad && todo ? todo.detail
-      : 'Configurazione da completare: l\'EQ non è ancora attivo su tutto l\'audio.';
+      : t('Configurazione da completare: l\'EQ non è ancora attivo su tutto l\'audio.');
     f.dataset.state = bad ? 'err' : 'warn';
     btn.hidden = false;
-    btn.textContent = 'Completa la configurazione';
+    btn.textContent = t('Completa la configurazione');
     return;
   }
   f.textContent = st.backend.message;
@@ -397,9 +400,9 @@ function renderSetup(): void {
   $('vbLink').parentElement!.hidden = !s.steps.some(x => x.id === 'cable');
   const sum = $('setupSummary');
   const busy = s.steps.some(x => x.state === 'busy');
-  sum.textContent = s.ready ? '●  Tutto pronto: l\'EQ è attivo su tutto l\'audio.' : busy ? 'Un momento…' : '';
+  sum.textContent = s.ready ? `●  ${t('Tutto pronto: l\'EQ è attivo su tutto l\'audio.')}` : busy ? t('Un momento…') : '';
   sum.className = 'setup-summary' + (s.ready ? ' ok' : '');
-  $('setupClose').textContent = s.ready ? 'Fatto' : 'Più tardi';
+  $('setupClose').textContent = s.ready ? t('Fatto') : t('Più tardi');
   // controllo all'avvio andato bene: si vede un attimo "Tutto pronto" e si chiude
   clearTimeout(setupAutoTimer);
   if (setupAuto && s.ready && !busy && !s.steps.some(x => x.state === 'error')) {
@@ -437,7 +440,7 @@ function closeProfilePanel(): void {
 
 function buildProfilePanel(renameAfter?: string): void {
   const panel = $('profilePanel');
-  panel.replaceChildren(el('span', 'caps', 'PROFILI'));
+  panel.replaceChildren(el('span', 'caps', t('PROFILI')));
   renaming = null;
   // Il predefinito (l'audio di base) sta sempre in cima e non si elimina
   const def = st.settings.DefaultProfile;
@@ -460,8 +463,8 @@ function buildProfilePanel(renameAfter?: string): void {
     row.setAttribute('role', 'menuitem');
     row.tabIndex = 0;
     const dot = el('span', 'dot' + (isOn(p.Name) ? ' on' : ''));
-    const label = el('span', 'label', p.Name);
-    const tag = el('span', 'tag', st.dirty.includes(p.Name) ? 'non salvato' : p.Apps.length > 0 ? `${p.Apps.length} app` : '');
+    const label = el('span', 'label', shownName(p.Name));
+    const tag = el('span', 'tag', st.dirty.includes(p.Name) ? t('non salvato') : p.Apps.length > 0 ? `${p.Apps.length} app` : '');
     const icons = el('span', 'icons');
     const mk = (d: string, title: string, fn: () => void) => {
       const b = el('button', 'icon');
@@ -470,20 +473,20 @@ function buildProfilePanel(renameAfter?: string): void {
       b.addEventListener('click', ev => { ev.stopPropagation(); fn(); });
       icons.appendChild(b);
     };
-    if (p.Name !== def) mk(ICONS.pen, 'Rinomina', () => startPanelRename(row, p.Name));
-    mk(ICONS.copy, 'Duplica', () => void meq.duplicate(p.Name));
-    if (p.Name !== def) mk(ICONS.share, 'Esporta in un file .meq da condividere', () => void meq.exportProfile(p.Name));
-    if (p.Name !== def) mk(ICONS.x, 'Elimina', () => void meq.remove(p.Name));
+    if (p.Name !== def) mk(ICONS.pen, t('Rinomina'), () => startPanelRename(row, p.Name));
+    mk(ICONS.copy, t('Duplica'), () => void meq.duplicate(p.Name));
+    if (p.Name !== def) mk(ICONS.share, t('Esporta in un file .meq da condividere'), () => void meq.exportProfile(p.Name));
+    if (p.Name !== def) mk(ICONS.x, t('Elimina'), () => void meq.remove(p.Name));
     row.append(dot, label, tag);
     if (fam) {
       const using = appProfile(st.settings, fam)?.Name === p.Name;
       if (using) {
-        const u = el('span', 'fam-use on', 'in uso');
-        u.title = `${appInfo.look(fam).name} suona con questo profilo`;
+        const u = el('span', 'fam-use on', t('in uso'));
+        u.title = t('{app} suona con questo profilo', { app: appInfo.look(fam).name });
         row.appendChild(u);
       } else {
-        const u = el('button', 'fam-use', 'usa');
-        u.title = `${appInfo.look(fam).name} suonerà con questo profilo (anche dal gioco: tasto «Profilo successivo del gioco»)`;
+        const u = el('button', 'fam-use', t('usa'));
+        u.title = t('{app} suonerà con questo profilo (anche dal gioco: tasto «Passa al profilo successivo»)', { app: appInfo.look(fam).name });
         u.addEventListener('click', ev => { ev.stopPropagation(); void meq.chooseForApp(fam, p.Name); });
         row.appendChild(u);
       }
@@ -496,15 +499,15 @@ function buildProfilePanel(renameAfter?: string): void {
     if (renameAfter === p.Name) queueMicrotask(() => startPanelRename(row, p.Name));
   }
   panel.appendChild(el('div', 'sep'));
-  const add = el('button', 'add-row', '+   Nuovo profilo');
+  const add = el('button', 'add-row', `+   ${t('Nuovo profilo')}`);
   add.addEventListener('click', async () => {
     const name = await meq.create();
     // lo stato aggiornato arriva subito dopo: si ricostruisce e si apre la rinomina
     setTimeout(() => buildProfilePanel(name), 40);
   });
   const imp = el('button', 'add-row');
-  imp.title = 'Importa uno o più profili da file .meq';
-  imp.append(svgIcon(ICONS.load), document.createTextNode('Importa profilo'));
+  imp.title = t('Importa uno o più profili da file .meq');
+  imp.append(svgIcon(ICONS.load), document.createTextNode(t('Importa profilo')));
   imp.addEventListener('click', () => { closeProfilePanel(); void meq.importProfiles(); });
   const pair = el('div', 'add-pair');
   pair.append(add, imp);
@@ -580,10 +583,10 @@ function keyName(e: KeyboardEvent): string | null {
 
 function keysBox(): HTMLElement {
   const box = el('div', 'keys');
-  box.appendChild(el('div', 'keys-head', 'Tasti rapidi (anche mentre giochi)'));
+  box.appendChild(el('div', 'keys-head', t('Tasti rapidi (anche mentre giochi)')));
   const err = el('div', 'keys-err');
   const rows: [keyof HotKeys, string][] = [
-    ['Cycle', 'Profilo successivo del gioco'],
+    ['Cycle', 'Passa al profilo successivo'],
     ['Panel', 'Mostra / nascondi l\'analisi'], ['Start', 'Avvia l\'analisi'],
     ['Create', 'Ferma e crea il profilo'], ['Cancel', 'Annulla l\'analisi'],
   ];
@@ -591,12 +594,12 @@ function keysBox(): HTMLElement {
     const row = el('label', 'keys-row');
     const b = el('button', 'keys-btn', st.settings.Keys[id] || '—');
     b.type = 'button';
-    b.title = 'Clicca e premi il tasto. Canc = nessun tasto, Esc = annulla';
+    b.title = t('Clicca e premi il tasto. Canc = nessun tasto, Esc = annulla');
     // mentre si aspetta il tasto, quelli rapidi sono sospesi: altrimenti Windows li consegnerebbe
     // a MinimalEQ come comando e qui non arriverebbero mai (es. F8 se è già un tasto rapido)
     b.addEventListener('click', () => {
       if (b.classList.contains('wait')) return;
-      b.textContent = 'Premi un tasto…';
+      b.textContent = t('Premi un tasto…');
       b.classList.add('wait');
       void meq.pauseKeys(true);
     });
@@ -613,20 +616,20 @@ function keysBox(): HTMLElement {
       if (e.key === 'Escape') { b.blur(); return; }
       if (e.key === 'Delete' || e.key === 'Backspace') k = '';
       else k = keyName(e);
-      if (k === null) { err.textContent = 'Usa F1–F12, oppure una lettera o un numero con Ctrl o Alt.'; return; }
+      if (k === null) { err.textContent = t('Usa F1–F12, oppure una lettera o un numero con Ctrl o Alt.'); return; }
       const keys = { ...st.settings.Keys, [id]: k };
       err.textContent = '';
       b.classList.remove('wait');
       b.textContent = k || '—';
       // salvando i tasti si registrano di nuovo (anche se non vanno: tornano quelli di prima)
       meq.setKeys(keys.Panel, keys.Start, keys.Create, keys.Cancel, keys.Cycle).catch((x: unknown) => {
-        err.textContent = typeof x === 'string' ? x : 'Tasto non disponibile';
+        err.textContent = typeof x === 'string' ? x : t('Tasto non disponibile');
         b.textContent = st.settings.Keys[id] || '—';
         // tasto rifiutato (es. doppio): tornano attivi quelli salvati
         void meq.pauseKeys(false);
       });
     });
-    row.append(el('span', '', label), b);
+    row.append(el('span', '', t(label)), b);
     box.appendChild(row);
   }
   box.appendChild(err);
@@ -672,7 +675,7 @@ function settingsSection(
   const head = el('button', 'set-sec' + (open ? ' open' : ''));
   head.type = 'button';
   head.setAttribute('aria-expanded', String(open));
-  head.append(el('span', 'set-sec-title', title));
+  head.append(el('span', 'set-sec-title', t(title)));
   if (badge) head.appendChild(el('span', 'check', '●'));
   head.append(el('span', 'set-sec-hint', open ? '' : hint), el('span', 'set-sec-arrow', '›'));
   head.addEventListener('click', () => {
@@ -692,18 +695,18 @@ function buildSettingsPanel(): void {
   panel.replaceChildren();
   const pa = st.perApp;
   const hasCable = !pa.supported || pa.devices.some(d => /cable input/i.test(d.name));
-  const themeName: Record<ThemeName, string> = { dark: 'Scuro', light: 'Chiaro', oled: 'OLED nero' };
+  const themeName: Record<ThemeName, string> = { dark: t('Scuro'), light: t('Chiaro'), oled: t('OLED nero') };
 
   // ---- generale: avvio, consigli, aggiornamenti ----
-  settingsSection(panel, 'general', 'Generale', `Versione ${st.version}`, upd.phase === 'available', body => {
+  settingsSection(panel, 'general', 'Generale', t('Versione {v}', { v: st.version }), upd.phase === 'available', body => {
     body.appendChild(toggleRow(
-      st.platform === 'darwin' ? 'Avvia al login' : st.platform === 'linux' ? 'Avvia all\'accesso' : 'Avvia con Windows',
+      t(st.platform === 'darwin' ? 'Avvia al login' : st.platform === 'linux' ? 'Avvia all\'accesso' : 'Avvia con Windows'),
       st.autostart, on => void meq.setAutostart(on),
     ));
     // l'avviso sui medio-alti e sulle sibilanti sotto il grafico
-    body.appendChild(toggleRow('Consigli sull\'equalizzazione', st.settings.Tips, on => void meq.setTips(on),
-      'Avvisi sotto il grafico quando alzi troppo le zone che affaticano l\'ascolto (2–6 kHz) o fanno fischiare le "s"'));
-    body.appendChild(el('span', 'caps', 'AGGIORNAMENTI'));
+    body.appendChild(toggleRow(t('Consigli sull\'equalizzazione'), st.settings.Tips, on => void meq.setTips(on),
+      t('Avvisi sotto il grafico quando alzi troppo le zone che affaticano l\'ascolto (2–6 kHz) o fanno fischiare le "s"')));
+    body.appendChild(el('span', 'caps', t('AGGIORNAMENTI')));
     buildUpdates(body);
   });
 
@@ -714,21 +717,21 @@ function buildSettingsPanel(): void {
     // in basso nella finestra, in verde)
     if (pa.supported) {
       if (pa.fallback) {
-        body.appendChild(el('p', 'panel-note warn', `Non disponibile su questa uscita: ${pa.fallback}`));
+        body.appendChild(el('p', 'panel-note warn', t('Non disponibile su questa uscita: {why}', { why: pa.fallback })));
       } else if (!(pa.running && pa.output)) {
-        body.appendChild(el('p', 'panel-note', 'Avvio…'));
+        body.appendChild(el('p', 'panel-note', t('Avvio…')));
       }
       // il formato non si ripete qui: si legge già in basso nella finestra, accanto all'uscita
       buildOutputs(body);
       if (!hasCable && st.setup.supported) {
-        body.appendChild(el('p', 'panel-note', 'Serve VB-CABLE (gratuito) perché l\'audio del PC passi da MinimalEQ: lo installo io.'));
-        const b = el('button', 'opt', 'Installa VB-CABLE…');
+        body.appendChild(el('p', 'panel-note', t('Serve VB-CABLE (gratuito) perché l\'audio del PC passi da MinimalEQ: lo installo io.')));
+        const b = el('button', 'opt', t('Installa VB-CABLE…'));
         b.addEventListener('click', () => openSetup());
         body.appendChild(b);
       }
     }
     if (st.setup.supported) {
-      const b = el('button', 'opt', 'Configurazione audio…');
+      const b = el('button', 'opt', t('Configurazione audio…'));
       if (setupPending()) b.appendChild(el('span', 'check', '●'));
       b.addEventListener('click', () => openSetup());
       body.appendChild(b);
@@ -739,15 +742,15 @@ function buildSettingsPanel(): void {
   });
 
   // ---- giochi e overlay: l'indicatore del profilo e i tasti rapidi dell'analisi ----
-  settingsSection(panel, 'games', 'Giochi e overlay', st.settings.Overlay ? 'Indicatore acceso' : 'Indicatore spento', false, body => {
-    body.appendChild(toggleRow('Indicatore sopra i giochi', st.settings.Overlay, on => void meq.setOverlay(on),
-      'Un quadratino in alto a destra quando suona il profilo di un gioco o di un\'app (non il predefinito), sopra le finestre e i giochi in finestra senza bordi: verde quando l\'EQ suona'));
+  settingsSection(panel, 'games', 'Giochi e overlay', st.settings.Overlay ? t('Indicatore acceso') : t('Indicatore spento'), false, body => {
+    body.appendChild(toggleRow(t('Indicatore sopra i giochi'), st.settings.Overlay, on => void meq.setOverlay(on),
+      t('Un quadratino in alto a destra quando suona il profilo di un gioco o di un\'app (non il predefinito), sopra le finestre e i giochi in finestra senza bordi: verde quando l\'EQ suona')));
     body.appendChild(keysBox());
   });
 
   // ---- aspetto: tema e colore delle onde ----
   settingsSection(panel, 'look', 'Aspetto', themeName[themeOf(st.settings)], false, body => {
-    body.appendChild(el('span', 'caps', 'TEMA'));
+    body.appendChild(el('span', 'caps', t('TEMA')));
     buildTheme(body);
   });
 }
@@ -756,17 +759,16 @@ function buildSettingsPanel(): void {
 // (quel volume MinimalEQ non lo vede). Vale il più alto tra questo e il volume di Windows
 function buildLoudnessLevel(panel: HTMLElement): void {
   if (st.settings.Loudness) {
-    panel.appendChild(el('span', 'caps', 'LOUDNESS'));
+    panel.appendChild(el('span', 'caps', t('LOUDNESS')));
     const box = el('div', 'loud-level');
-    box.title = 'Se tieni il volume di Windows al massimo e abbassi dentro le app, dimmi qui quanto piano ascolti di solito. '
-      + 'Se abbassi Windows, MinimalEQ lo vede da sé: vale il più piano dei due.';
+    box.title = t('Se tieni il volume di Windows al massimo e abbassi dentro le app, dimmi qui quanto piano ascolti di solito. Se abbassi Windows, MinimalEQ lo vede da sé: vale il più piano dei due.');
     const head = el('div', 'loud-level-head');
-    head.append(el('span', '', 'Di solito ascolto'), el('span', 'loud-level-val', `${Math.round(st.settings.LoudnessLevel)} dB più piano`));
+    head.append(el('span', '', t('Di solito ascolto')), el('span', 'loud-level-val', t('{db} dB più piano', { db: Math.round(st.settings.LoudnessLevel) })));
     const range = el('input');
     range.type = 'range';
     range.min = '0'; range.max = '40'; range.step = '1';
     range.value = String(st.settings.LoudnessLevel);
-    range.setAttribute('aria-label', 'Di solito ascolto: quanto più piano del volume pieno');
+    range.setAttribute('aria-label', t('Di solito ascolto: quanto più piano del volume pieno'));
     range.addEventListener('input', () => { head.lastElementChild!.textContent = `${range.value} dB più piano`; });
     range.addEventListener('change', () => void meq.setLoudness(true, Number(range.value)));
     const ends = el('div', 'loud-level-ends');
@@ -785,22 +787,22 @@ function buildUpdates(panel: HTMLElement): void {
   const busy = upd.phase === 'checking' || upd.phase === 'downloading' || upd.phase === 'installing';
   const pct = upd.percent ?? 0;
   const line: Record<UpdateState['phase'], string> = {
-    idle: `Versione ${st.version}`,
-    checking: 'Controllo…',
-    current: `Versione ${st.version}: è l'ultima.`,
-    available: `Versione ${upd.version} disponibile.`,
-    downloading: `Scarico la versione ${upd.version}… ${pct}%`,
-    installing: 'Installo: MinimalEQ si chiude e si riapre da sé.',
-    error: upd.error ?? 'Controllo non riuscito.',
+    idle: t('Versione {v}', { v: st.version }),
+    checking: t('Controllo…'),
+    current: t('Versione {v}: è l\'ultima.', { v: st.version }),
+    available: t('Versione {v} disponibile.', { v: upd.version ?? '' }),
+    downloading: t('Scarico la versione {v}… {pct}%', { v: upd.version ?? '', pct }),
+    installing: t('Installo: MinimalEQ si chiude e si riapre da sé.'),
+    error: upd.error ?? t('Controllo non riuscito.'),
   };
   panel.appendChild(el('p', upd.phase === 'error' ? 'panel-note warn' : 'panel-note', line[upd.phase]));
   if (upd.phase === 'available') {
-    const b = el('button', 'opt', 'Aggiorna ora');
+    const b = el('button', 'opt', t('Aggiorna ora'));
     b.appendChild(el('span', 'check', '●'));
     b.addEventListener('click', () => void meq.updateInstall());
     panel.appendChild(b);
   } else if (!busy) {
-    const b = el('button', 'opt', 'Controlla aggiornamenti');
+    const b = el('button', 'opt', t('Controlla aggiornamenti'));
     b.addEventListener('click', () => void meq.updateCheck());
     panel.appendChild(b);
   }
@@ -820,11 +822,11 @@ function announce(): void {
   announced = upd.announce;
   const notes = upd.notes?.trim();
   dialogs.ask({
-    title: `Versione ${upd.version} disponibile`,
+    title: t('Versione {v} disponibile', { v: upd.version ?? '' }),
     message: notes
       ? notes.slice(0, 400)
-      : 'Scarico e installo io: MinimalEQ si chiude e si riapre come l\'hai lasciata, con i suoi profili.',
-    buttons: ['Aggiorna ora', 'Più tardi'],
+      : t('Scarico e installo io: MinimalEQ si chiude e si riapre come l\'hai lasciata, con i suoi profili.'),
+    buttons: [t('Aggiorna ora'), t('Più tardi')],
     danger: false,
   }, i => { if (i === 0) void meq.updateInstall(); });
 }
@@ -835,7 +837,7 @@ function buildOutputs(panel: HTMLElement): void {
   const pa = st.perApp;
   const outs = pa.devices.filter(d => !/^cable /i.test(d.name));
   if (outs.length === 0) return;
-  panel.append(el('span', 'caps', 'USCITA'));
+  panel.append(el('span', 'caps', t('USCITA')));
   // con tante uscite l'elenco scorre dentro di sé: il pannello resta della sua altezza
   const list = el('div', 'out-list');
   // l'uscita scelta è staccata (DAC spento, cuffie Bluetooth sconnesse): resta in cima, segnata,
@@ -844,8 +846,8 @@ function buildOutputs(panel: HTMLElement): void {
   if (gone) {
     const b = el('button', 'opt sel');
     b.disabled = true;
-    b.append(el('span', 'opt-label', shortOutput(pa.chosenName)), pill('non collegata', ICONS.alert, 'warn'));
-    b.title = `${pa.chosenName}\nMinimalEQ ci torna da solo appena la ricolleghi.`;
+    b.append(el('span', 'opt-label', shortOutput(pa.chosenName)), pill(t('non collegata'), ICONS.alert, 'warn'));
+    b.title = `${pa.chosenName}\n${t('MinimalEQ ci torna da solo appena la ricolleghi.')}`;
     list.appendChild(b);
   }
   for (const d of outs) {
@@ -853,7 +855,7 @@ function buildOutputs(panel: HTMLElement): void {
     const b = el('button', 'opt' + (here && !gone ? ' sel' : ''));
     b.append(el('span', 'opt-label', shortOutput(d.name)));
     b.title = d.name;
-    if (here) b.appendChild(gone ? pill('suona qui ora', ICONS.wave) : el('span', 'check', '✓'));
+    if (here) b.appendChild(gone ? pill(t('suona qui ora'), ICONS.wave) : el('span', 'check', '✓'));
     b.addEventListener('click', () => void meq.setOutput(d.id));
     list.appendChild(b);
   }
@@ -883,17 +885,17 @@ function buildTheme(panel: HTMLElement): void {
   const theme = themeOf(st.settings);
   const wave = waveOf(st.settings);
   for (const [id, label] of [['dark', 'Scuro'], ['light', 'Chiaro'], ['oled', 'OLED nero']] as Array<[ThemeName, string]>) {
-    const b = el('button', 'opt' + (theme === id ? ' sel' : ''), label);
+    const b = el('button', 'opt' + (theme === id ? ' sel' : ''), t(label));
     if (theme === id) b.appendChild(el('span', 'check', '✓'));
     b.addEventListener('click', () => void meq.setLook(id, wave));
     panel.appendChild(b);
   }
-  panel.append(el('span', 'caps', 'COLORE ONDE'));
+  panel.append(el('span', 'caps', t('COLORE ONDE')));
   const sw = el('div', 'swatches');
   for (const w of WAVES) {
     const b = el('button', 'swatch' + (w.name === wave ? ' sel' : ''));
-    b.title = w.name;
-    b.setAttribute('aria-label', w.name);
+    b.title = t(w.name);
+    b.setAttribute('aria-label', t(w.name));
     const dot = el('span');
     dot.style.background = `rgb(${w.rgb.join(',')})`;
     b.appendChild(dot);
@@ -911,9 +913,9 @@ function wire(): void {
 
   // pannelli: si chiudono con clic fuori, Esc o ridimensionando la finestra
   document.addEventListener('pointerdown', e => {
-    const t = e.target as Node;
-    if (!$('profilePanel').hidden && !$('profilePanel').contains(t) && !$('profileBtn').contains(t)) closeProfilePanel();
-    if (!$('settingsPanel').hidden && !$('settingsPanel').contains(t) && !$('gear').contains(t)) closeSettingsPanel();
+    const tgt = e.target as Node;
+    if (!$('profilePanel').hidden && !$('profilePanel').contains(tgt) && !$('profileBtn').contains(tgt)) closeProfilePanel();
+    if (!$('settingsPanel').hidden && !$('settingsPanel').contains(tgt) && !$('gear').contains(tgt)) closeSettingsPanel();
   });
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape' || renaming || dialogs.open) return;
@@ -932,13 +934,13 @@ function wire(): void {
   const nameBox = $<HTMLInputElement>('nameBox');
   const commitName = async () => {
     const to = nameBox.value.trim();
-    if (!to || to === sel.Name || nameBox.readOnly) { nameBox.value = sel.Name; return; }
+    if (!to || to === sel.Name || nameBox.readOnly) { nameBox.value = shownName(sel.Name); return; }
     const ok = await meq.rename(sel.Name, to);
-    if (!ok) nameBox.value = sel.Name;
+    if (!ok) nameBox.value = shownName(sel.Name);
   };
   nameBox.addEventListener('keydown', e => {
     if (e.key === 'Enter') { e.preventDefault(); nameBox.blur(); }
-    else if (e.key === 'Escape') { nameBox.value = sel.Name; nameBox.blur(); }
+    else if (e.key === 'Escape') { nameBox.value = shownName(sel.Name); nameBox.blur(); }
   });
   nameBox.addEventListener('blur', () => void commitName());
 
@@ -1036,19 +1038,23 @@ function wire(): void {
 // I gesti del grafico, una pill per gesto: non cambiano mai, si disegnano una volta sola.
 function buildHint(): void {
   $('hint').append(
-    pill('Trascina per alzare e abbassare', ICONS.drag),
-    pill('Ctrl: passi fini', ICONS.keys),
-    pill('Rotella: larghezza', ICONS.wheel),
-    pill('Doppio clic: azzera', ICONS.tap),
-    pill('Tasto destro: tipo di filtro', ICONS.tap),
+    pill(t('Trascina per alzare e abbassare'), ICONS.drag),
+    pill(t('Ctrl: passi fini'), ICONS.keys),
+    pill(t('Rotella: larghezza'), ICONS.wheel),
+    pill(t('Doppio clic: azzera'), ICONS.tap),
+    pill(t('Tasto destro: tipo di filtro'), ICONS.tap),
   );
 }
 
 async function init(): Promise<void> {
+  // la lingua prima di disegnare qualsiasi cosa: i testi fissi della pagina e quelli di wire()
+  const first = await meq.getState();
+  setLang(first.lang);
+  translatePage();
   wire();
   meq.onState(render);
   meq.onUpdate(onUpdate);
-  render(await meq.getState());
+  render(first);
   // lo stato degli aggiornamenti c'è già se un controllo è passato prima che la pagina aprisse
   // (es. riaprendo la finestra dall'area di notifica)
   onUpdate(await meq.updateState());
