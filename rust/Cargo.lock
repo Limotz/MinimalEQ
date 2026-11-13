@@ -2168,7 +2168,7 @@ dependencies = [
 
 [[package]]
 name = "meq-core"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -2176,7 +2176,7 @@ dependencies = [
 
 [[package]]
 name = "meq-platform"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "base64 0.22.1",
  "md5",
@@ -2198,7 +2198,7 @@ checksum = "d5848f5a9e8117cf94f2f90faac24a87ff81600ff8628c1e3deaab572e76bfa1"
 
 [[package]]
 name = "minimaleq"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "meq-core",
  "meq-platform",
