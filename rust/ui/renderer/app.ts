@@ -602,44 +602,130 @@ function keysBox(): HTMLElement {
   return box;
 }
 
-function buildSettingsPanel(): void {
-  const panel = $('settingsPanel');
-  panel.replaceChildren(el('span', 'caps', 'IMPOSTAZIONI'));
+// Il menu è diviso in quattro sezioni richiudibili, una aperta alla volta (si ricorda quale):
+// così le voci che si toccano di rado non riempiono il menu.
+type SettingsSection = 'general' | 'audio' | 'games' | 'look';
+const OPEN_KEY = 'meq.settings.open';
+let openSection: SettingsSection | null = (() => {
+  try {
+    const v = localStorage.getItem(OPEN_KEY);
+    return v === 'general' || v === 'audio' || v === 'games' || v === 'look' ? v : v === 'none' ? null : 'general';
+  } catch { return 'general'; }
+})();
+
+/** la sezione aperta (null = tutte chiuse), ricordata per la prossima volta */
+function setOpenSection(id: SettingsSection | null): void {
+  openSection = id;
+  try { localStorage.setItem(OPEN_KEY, id ?? 'none'); } catch { /* resta per questa volta */ }
+}
+
+/** un interruttore del menu, con la spiegazione nel fumetto */
+function toggleRow(label: string, checked: boolean, onChange: (on: boolean) => void, title?: string): HTMLElement {
   const wrap = el('div', 'settings-toggle');
   const lab = el('label', 'toggle');
+  if (title) lab.title = title;
   const cb = el('input');
   cb.type = 'checkbox';
-  cb.checked = st.autostart;
-  cb.addEventListener('change', () => void meq.setAutostart(cb.checked));
-  lab.append(cb, el('span', 'track'), document.createTextNode(st.platform === 'darwin' ? 'Avvia al login' : st.platform === 'linux' ? 'Avvia all\'accesso' : 'Avvia con Windows'));
+  cb.checked = checked;
+  cb.addEventListener('change', () => onChange(cb.checked));
+  lab.append(cb, el('span', 'track'), document.createTextNode(label));
   wrap.appendChild(lab);
-  panel.append(wrap);
-  // consigli sull'equalizzazione (l'avviso sui medio-alti e sulle sibilanti sotto il grafico)
-  const wt = el('div', 'settings-toggle');
-  const lt = el('label', 'toggle');
-  lt.title = 'Avvisi sotto il grafico quando alzi troppo le zone che affaticano l\'ascolto (2–6 kHz) o fanno fischiare le "s"';
-  const ct = el('input');
-  ct.type = 'checkbox';
-  ct.checked = st.settings.Tips;
-  ct.addEventListener('change', () => void meq.setTips(ct.checked));
-  lt.append(ct, el('span', 'track'), document.createTextNode('Consigli sull\'equalizzazione'));
-  wt.appendChild(lt);
-  panel.appendChild(wt);
-  // overlay sopra i giochi: l'indicatore del profilo e i tasti rapidi dell'analisi
-  const wo = el('div', 'settings-toggle');
-  const lo = el('label', 'toggle');
-  lo.title = 'Un quadratino in alto a destra quando suona il profilo di un gioco o di un\'app (non il predefinito), sopra le finestre e i giochi in finestra senza bordi: verde quando l\'EQ suona';
-  const co = el('input');
-  co.type = 'checkbox';
-  co.checked = st.settings.Overlay;
-  co.addEventListener('change', () => void meq.setOverlay(co.checked));
-  lo.append(co, el('span', 'track'), document.createTextNode('Indicatore sopra i giochi'));
-  wo.appendChild(lo);
-  panel.appendChild(wo);
-  panel.appendChild(keysBox());
-  // Loudness: "di solito ascolto", per chi tiene Windows al massimo e abbassa dentro le app
-  // (quel volume MinimalEQ non lo vede). Vale il più alto tra questo e il volume di Windows
+  return wrap;
+}
+
+/** l'intestazione di una sezione (si apre e si chiude) e, se aperta, il suo contenuto */
+function settingsSection(
+  panel: HTMLElement, id: SettingsSection, title: string, hint: string, badge: boolean, build: (body: HTMLElement) => void,
+): void {
+  const open = openSection === id;
+  const head = el('button', 'set-sec' + (open ? ' open' : ''));
+  head.type = 'button';
+  head.setAttribute('aria-expanded', String(open));
+  head.append(el('span', 'set-sec-title', title));
+  if (badge) head.appendChild(el('span', 'check', '●'));
+  head.append(el('span', 'set-sec-hint', open ? '' : hint), el('span', 'set-sec-arrow', '›'));
+  head.addEventListener('click', () => {
+    setOpenSection(open ? null : id);
+    buildSettingsPanel();
+    placePanel($('settingsPanel'), $('gear'), false);
+  });
+  panel.appendChild(head);
+  if (!open) return;
+  const body = el('div', 'set-body');
+  build(body);
+  panel.appendChild(body);
+}
+
+function buildSettingsPanel(): void {
+  const panel = $('settingsPanel');
+  panel.replaceChildren();
+  const pa = st.perApp;
+  const hasCable = !pa.supported || pa.devices.some(d => /cable input/i.test(d.name));
+  const themeName: Record<ThemeName, string> = { dark: 'Scuro', light: 'Chiaro', oled: 'OLED nero' };
+
+  // ---- generale: avvio, consigli, aggiornamenti ----
+  settingsSection(panel, 'general', 'Generale', `Versione ${st.version}`, upd.phase === 'available', body => {
+    body.appendChild(toggleRow(
+      st.platform === 'darwin' ? 'Avvia al login' : st.platform === 'linux' ? 'Avvia all\'accesso' : 'Avvia con Windows',
+      st.autostart, on => void meq.setAutostart(on),
+    ));
+    // l'avviso sui medio-alti e sulle sibilanti sotto il grafico
+    body.appendChild(toggleRow('Consigli sull\'equalizzazione', st.settings.Tips, on => void meq.setTips(on),
+      'Avvisi sotto il grafico quando alzi troppo le zone che affaticano l\'ascolto (2–6 kHz) o fanno fischiare le "s"'));
+    body.appendChild(el('span', 'caps', 'AGGIORNAMENTI'));
+    buildUpdates(body);
+  });
+
+  // ---- audio: dove suona, VB-CABLE, spettro, loudness, configurazione ----
+  const outHint = pa.supported && pa.output ? shortOutput(pa.chosenName || pa.output) : '';
+  settingsSection(panel, 'audio', 'Audio', outHint, setupPending() || !hasCable, body => {
+    // Dove vuoi sentire l'audio: l'elenco delle uscite (uscita e formato in uso si leggono già
+    // in basso nella finestra, in verde)
+    if (pa.supported) {
+      if (pa.fallback) {
+        body.appendChild(el('p', 'panel-note warn', `Non disponibile su questa uscita: ${pa.fallback}`));
+      } else if (!(pa.running && pa.output)) {
+        body.appendChild(el('p', 'panel-note', 'Avvio…'));
+      }
+      // il formato non si ripete qui: si legge già in basso nella finestra, accanto all'uscita
+      buildOutputs(body);
+      if (!hasCable && st.setup.supported) {
+        body.appendChild(el('p', 'panel-note', 'Serve VB-CABLE (gratuito) perché l\'audio del PC passi da MinimalEQ: lo installo io.'));
+        const b = el('button', 'opt', 'Installa VB-CABLE…');
+        b.addEventListener('click', () => openSetup());
+        body.appendChild(b);
+      }
+    }
+    if (st.setup.supported) {
+      const b = el('button', 'opt', 'Configurazione audio…');
+      if (setupPending()) b.appendChild(el('span', 'check', '●'));
+      b.addEventListener('click', () => openSetup());
+      body.appendChild(b);
+    }
+    // lo spettro dal vivo non sta qui: ha il suo pulsante sul grafico. In fondo, col suo titolo,
+    // il loudness (solo se acceso): "Di solito ascolto"
+    buildLoudnessLevel(body);
+  });
+
+  // ---- giochi e overlay: l'indicatore del profilo e i tasti rapidi dell'analisi ----
+  settingsSection(panel, 'games', 'Giochi e overlay', st.settings.Overlay ? 'Indicatore acceso' : 'Indicatore spento', false, body => {
+    body.appendChild(toggleRow('Indicatore sopra i giochi', st.settings.Overlay, on => void meq.setOverlay(on),
+      'Un quadratino in alto a destra quando suona il profilo di un gioco o di un\'app (non il predefinito), sopra le finestre e i giochi in finestra senza bordi: verde quando l\'EQ suona'));
+    body.appendChild(keysBox());
+  });
+
+  // ---- aspetto: tema e colore delle onde ----
+  settingsSection(panel, 'look', 'Aspetto', themeName[themeOf(st.settings)], false, body => {
+    body.appendChild(el('span', 'caps', 'TEMA'));
+    buildTheme(body);
+  });
+}
+
+// Loudness: "di solito ascolto", per chi tiene Windows al massimo e abbassa dentro le app
+// (quel volume MinimalEQ non lo vede). Vale il più alto tra questo e il volume di Windows
+function buildLoudnessLevel(panel: HTMLElement): void {
   if (st.settings.Loudness) {
+    panel.appendChild(el('span', 'caps', 'LOUDNESS'));
     const box = el('div', 'loud-level');
     box.title = 'Se tieni il volume di Windows al massimo e abbassi dentro le app, dimmi qui quanto piano ascolti di solito. '
       + 'Se abbassi Windows, MinimalEQ lo vede da sé: vale il più piano dei due.';
@@ -657,54 +743,6 @@ function buildSettingsPanel(): void {
     box.append(head, range, ends);
     panel.appendChild(box);
   }
-  if (st.spectrum) {
-    const w3 = el('div', 'settings-toggle');
-    const l3 = el('label', 'toggle');
-    l3.title = 'Mostra dietro la curva le frequenze di quello che stai ascoltando, già con l\'EQ';
-    const c3 = el('input');
-    c3.type = 'checkbox';
-    c3.checked = st.settings.Spectrum;
-    c3.addEventListener('change', () => void meq.setSpectrum(c3.checked));
-    l3.append(c3, el('span', 'track'), document.createTextNode('Spettro audio dal vivo'));
-    w3.appendChild(l3);
-    panel.appendChild(w3);
-  }
-  if (st.setup.supported) {
-    const b = el('button', 'opt', 'Configurazione audio…');
-    if (setupPending()) b.appendChild(el('span', 'check', '●'));
-    b.addEventListener('click', () => openSetup());
-    panel.appendChild(b);
-  }
-
-  // Dove sta suonando il motore: qui, non nella riga di stato della pagina. Si dice l'uscita e
-  // il formato, niente altro: il ritardo e chi regola il volume sono dettagli interni che non
-  // cambiano nulla di quello che puoi fare, e nominarli fa solo venire un dubbio.
-  if (st.perApp.supported) {
-    const pa = st.perApp;
-    const hasCable = pa.devices.some(d => /cable input/i.test(d.name));
-    panel.append(el('div', 'sep'), el('span', 'caps', 'MOTORE AUDIO'));
-    if (pa.fallback) {
-      panel.appendChild(el('p', 'panel-note warn', `Non disponibile su questa uscita: ${pa.fallback}`));
-    } else if (pa.running && pa.output) {
-      if (pa.format) {
-        const box = el('dl', 'engine-info');
-        box.append(el('dt', '', 'Formato'), el('dd', '', pa.format));
-        panel.appendChild(box);
-      }
-    } else {
-      panel.appendChild(el('p', 'panel-note', 'Avvio…'));
-    }
-    buildOutputs(panel);
-    if (!hasCable && st.setup.supported) {
-      panel.appendChild(el('p', 'panel-note', 'Serve VB-CABLE (gratuito) perché l\'audio del PC passi da MinimalEQ: lo installo io.'));
-      const b = el('button', 'opt', 'Installa VB-CABLE…');
-      b.addEventListener('click', () => openSetup());
-      panel.appendChild(b);
-    }
-  }
-  buildUpdates(panel);
-  panel.append(el('div', 'sep'), el('span', 'caps', 'TEMA'));
-  buildTheme(panel);
 }
 
 // ---------- aggiornamenti ----------
@@ -713,7 +751,6 @@ function buildSettingsPanel(): void {
 // firma li verifica il processo nativo: qui si vede soltanto il risultato.
 
 function buildUpdates(panel: HTMLElement): void {
-  panel.append(el('div', 'sep'), el('span', 'caps', 'AGGIORNAMENTI'));
   const busy = upd.phase === 'checking' || upd.phase === 'downloading' || upd.phase === 'installing';
   const pct = upd.percent ?? 0;
   const line: Record<UpdateState['phase'], string> = {
@@ -767,7 +804,7 @@ function buildOutputs(panel: HTMLElement): void {
   const pa = st.perApp;
   const outs = pa.devices.filter(d => !/^cable /i.test(d.name));
   if (outs.length === 0) return;
-  panel.append(el('div', 'sep'), el('span', 'caps', 'USCITA'));
+  panel.append(el('span', 'caps', 'USCITA'));
   // con tante uscite l'elenco scorre dentro di sé: il pannello resta della sua altezza
   const list = el('div', 'out-list');
   // l'uscita scelta è staccata (DAC spento, cuffie Bluetooth sconnesse): resta in cima, segnata,
@@ -820,7 +857,7 @@ function buildTheme(panel: HTMLElement): void {
     b.addEventListener('click', () => void meq.setLook(id, wave));
     panel.appendChild(b);
   }
-  panel.append(el('div', 'sep'), el('span', 'caps', 'COLORE ONDE'));
+  panel.append(el('span', 'caps', 'COLORE ONDE'));
   const sw = el('div', 'swatches');
   for (const w of WAVES) {
     const b = el('button', 'swatch' + (w.name === wave ? ' sel' : ''));
@@ -877,7 +914,15 @@ function wire(): void {
   $<HTMLInputElement>('tAuto').addEventListener('change', e => void meq.setAutoSwitch((e.target as HTMLInputElement).checked));
   $<HTMLInputElement>('tPower').addEventListener('change', e => void meq.setProfileOn(sel.Name, (e.target as HTMLInputElement).checked));
   $<HTMLInputElement>('tLoud').addEventListener('change', e => void meq.setEqualLoudness((e.target as HTMLInputElement).checked));
-  $<HTMLInputElement>('tLoudness').addEventListener('change', e => void meq.setLoudness((e.target as HTMLInputElement).checked, st.settings.LoudnessLevel));
+  $<HTMLInputElement>('tLoudness').addEventListener('change', e => {
+    const on = (e.target as HTMLInputElement).checked;
+    void meq.setLoudness(on, st.settings.LoudnessLevel);
+    // acceso il loudness, si apre il menu su Audio: lì c'è "Di solito ascolto", da regolare subito
+    if (on) {
+      setOpenSection('audio');
+      openSettingsPanel();
+    }
+  });
 
   // "Reset" azzera tutte le bande del profilo mostrato (resta da salvare: si può annullare)
   $('smartBtn').addEventListener('click', () => openAnalysis());
