@@ -127,12 +127,16 @@ pub struct Traits {
 
 /// ritmo regolare, note tenute, o suono "pulito" e senza pause
 fn sounds_like_music(t: &Traits) -> bool {
-    t.beat >= 0.23 || t.stab >= 0.75 || (t.flat < 0.022 && t.pauses < 0.1)
+    // "pulito e senza pause": il jazz ha qualche pausa tra le note (fino a ~0.11), il parlato
+    // con musica sotto (documentari) parte da ~0.16
+    t.beat >= 0.23 || t.stab >= 0.75 || (t.flat < 0.022 && t.pauses < 0.13)
 }
 
 /// tante micro-pause, quasi mono, niente bassi profondi
 fn sounds_like_voice(t: &Traits) -> bool {
-    t.pauses >= 0.14 && t.width < 0.1 && t.sub < -2.0
+    // bassi: un po' di musica o di gioco sotto la voce (audiolibri, dirette) resta voce; i film
+    // col parlato hanno bassi più profondi (sopra i +3 dB)
+    t.pauses >= 0.14 && t.width < 0.1 && t.sub < 3.0
 }
 
 /// che tipo di audio è (e l'obiettivo che gli si addice), dal programma e dal suono
@@ -150,7 +154,9 @@ pub fn classify(kind: AppKind, t: &Traits) -> (AnalysisGoal, &'static str) {
     }
     match kind {
         AppKind::Video => (AnalysisGoal::Cinematic, "film o serie"),
-        _ if t.hits >= 0.5 => (AnalysisGoal::Competitive, "gioco d'azione"),
+        // sparatutto competitivi: tanti colpi secchi (R6 ~1.5 al secondo); i giochi di storia e
+        // quelli tattici, che vogliono il Cinematico, stanno sotto (Metro ~0.9, Gray Zone ~0.4)
+        _ if t.hits >= 1.2 => (AnalysisGoal::Competitive, "gioco d'azione"),
         _ => (AnalysisGoal::Cinematic, "gioco"),
     }
 }
@@ -829,7 +835,8 @@ mod tests {
         // l'unico sbagliato: dialogo mono, senza bassi, a ritmo di parlato. Suona come un podcast
         ("the lioness, dialogo", AppKind::Video, [2.14, 0.000, 0.050, 0.479, 0.071, 0.321, -13.6], "voce o podcast"),
         ("world invasion, dialogo", AppKind::Video, [2.09, 0.096, 0.031, 0.585, 0.066, 0.232, 5.6], "film o serie"),
-        ("metro", AppKind::Other, [0.93, 0.218, 0.068, 0.573, 0.043, 0.093, 8.5], "gioco d'azione"),
+        ("metro (storia: cinematico)", AppKind::Other, [0.93, 0.218, 0.068, 0.573, 0.043, 0.093, 8.5], "gioco"),
+        ("gray zone pve (tattico: cinematico)", AppKind::Other, [0.44, 0.007, 0.189, 0.462, 0.119, 0.060, 3.8], "gioco"),
         ("need for speed, con musica", AppKind::Other, [0.16, 0.036, 0.061, 0.664, 0.134, 0.009, 1.6], "gioco"),
         ("need for speed, senza musica", AppKind::Other, [0.07, 0.028, 0.055, 0.674, 0.043, 0.012, -7.9], "gioco"),
         ("rainbow six", AppKind::Other, [1.46, 0.234, 0.071, 0.593, 0.034, 0.263, 4.4], "gioco d'azione"),
@@ -857,6 +864,43 @@ mod tests {
         ("podcast 1", AppKind::Video, [2.09, 0.000, 0.053, 0.464, 0.041, 0.312, -16.5], "voce o podcast"),
         ("podcast 2", AppKind::Video, [3.21, 0.000, 0.031, 0.374, 0.078, 0.355, -26.9], "voce o podcast"),
         ("podcast 3", AppKind::Video, [3.08, 0.000, 0.019, 0.455, 0.051, 0.347, -26.0], "voce o podcast"),
+        // 13/11/2026: altri 34 campioni (anime, documentari, fantascienza, horror; colonne sonore,
+        // indie, jazz, lofi, metal; audiolibri, dirette). Sbagliato solo l'anime e3, tutto parlato:
+        // come il dialogo di The Lioness, suona come un podcast. I documentari vanno bene in tutti e due i modi
+        ("film/animazione-anime/e1", AppKind::Video, [0.86, 0.150, 0.083, 0.554, 0.048, 0.064, -10.3], "film o serie"),
+        ("film/animazione-anime/e2", AppKind::Video, [0.56, 0.168, 0.075, 0.608, 0.117, 0.012, 0.3], "film o serie"),
+        ("film/animazione-anime/e3", AppKind::Video, [1.91, 0.028, 0.079, 0.365, 0.064, 0.249, -9.3], "voce o podcast"),
+        ("film/documentari/e1", AppKind::Video, [2.32, 0.000, 0.013, 0.685, 0.047, 0.189, -18.8], "voce o podcast"),
+        ("film/documentari/e2", AppKind::Video, [1.28, 0.099, 0.026, 0.635, 0.093, 0.166, -5.9], "voce o podcast"),
+        ("film/documentari/e3", AppKind::Video, [1.66, 0.086, 0.017, 0.657, 0.067, 0.157, -0.0], "voce o podcast"),
+        ("film/fantascienza-fantasy/e1", AppKind::Video, [0.97, 0.235, 0.033, 0.633, 0.075, 0.037, 8.4], "film o serie"),
+        ("film/fantascienza-fantasy/e2-world war z parlato + azione", AppKind::Video, [0.47, 0.332, 0.046, 0.672, 0.052, 0.020, 0.4], "film o serie"),
+        ("film/fantascienza-fantasy/e3-world war z parlato + azione", AppKind::Video, [0.53, 0.190, 0.052, 0.655, 0.053, 0.018, 7.9], "film o serie"),
+        ("film/fantascienza-fantasy/e4", AppKind::Video, [0.46, 0.160, 0.029, 0.713, 0.034, 0.027, 8.6], "film o serie"),
+        ("film/horror-thriller/e1", AppKind::Video, [0.97, 0.475, 0.046, 0.646, 0.092, 0.126, 4.1], "film o serie"),
+        ("film/horror-thriller/e2", AppKind::Video, [1.11, 0.331, 0.028, 0.645, 0.049, 0.116, 12.8], "film o serie"),
+        ("film/horror-thriller/e3", AppKind::Video, [1.66, 0.041, 0.039, 0.564, 0.033, 0.141, 19.4], "film o serie"),
+        ("musica/colonne-sonore/s1", AppKind::Video, [0.08, 0.657, 0.002, 0.870, 0.255, 0.001, 1.2], "musica"),
+        ("musica/colonne-sonore/s2", AppKind::Video, [0.33, 0.322, 0.040, 0.650, 0.508, 0.000, 8.7], "musica"),
+        ("musica/colonne-sonore/s3", AppKind::Video, [0.13, 0.331, 0.001, 0.877, 0.184, 0.018, 27.1], "musica"),
+        ("musica/indie/s1", AppKind::Video, [1.19, 0.084, 0.050, 0.506, 0.406, 0.066, -1.8], "musica"),
+        ("musica/indie/s2", AppKind::Video, [1.22, 0.122, 0.009, 0.652, 0.292, 0.034, 2.0], "musica"),
+        ("musica/indie/s3", AppKind::Video, [0.25, 0.198, 0.033, 0.684, 0.338, 0.004, -3.0], "musica"),
+        ("musica/jazz-blues/s1", AppKind::Video, [1.48, 0.520, 0.001, 0.743, 0.057, 0.108, 3.5], "musica"),
+        ("musica/jazz-blues/s2", AppKind::Video, [1.53, 0.000, 0.014, 0.573, 0.467, 0.175, -1.6], "musica"),
+        ("musica/jazz-blues/s3", AppKind::Video, [1.48, 0.000, 0.001, 0.737, 0.169, 0.106, -2.9], "musica"),
+        ("musica/lofi-ambient/s1", AppKind::Video, [1.20, 0.372, 0.001, 0.890, 0.293, 0.037, 8.1], "musica"),
+        ("musica/lofi-ambient/s2", AppKind::Video, [0.91, 0.153, 0.001, 0.861, 0.573, 0.022, -12.2], "musica"),
+        ("musica/lofi-ambient/s3", AppKind::Video, [1.84, 0.131, 0.000, 0.895, 0.368, 0.011, 6.3], "musica"),
+        ("musica/metal/s1", AppKind::Video, [0.05, 0.311, 0.130, 0.497, 0.349, 0.000, 5.2], "musica"),
+        ("musica/metal/s2", AppKind::Video, [0.12, 0.274, 0.124, 0.489, 0.516, 0.000, -1.1], "musica"),
+        ("musica/metal/s3", AppKind::Video, [0.05, 0.388, 0.155, 0.459, 0.487, 0.000, 4.5], "musica"),
+        ("voce/audiolibri/s1", AppKind::Video, [2.84, 0.000, 0.034, 0.399, 0.046, 0.467, -6.4], "voce o podcast"),
+        ("voce/audiolibri/s2", AppKind::Video, [3.14, 0.000, 0.021, 0.532, 0.033, 0.317, -8.5], "voce o podcast"),
+        ("voce/audiolibri/s3", AppKind::Video, [2.77, 0.000, 0.034, 0.389, 0.062, 0.234, 1.7], "voce o podcast"),
+        ("voce/dirette-streaming/e1", AppKind::Video, [1.79, 0.040, 0.061, 0.470, 0.051, 0.238, -9.1], "voce o podcast"),
+        ("voce/dirette-streaming/e2", AppKind::Video, [1.84, 0.032, 0.086, 0.524, 0.051, 0.348, -0.8], "voce o podcast"),
+        ("voce/dirette-streaming/e3", AppKind::Video, [1.53, 0.001, 0.050, 0.491, 0.066, 0.303, -12.0], "voce o podcast"),
     ];
 
     fn traits(v: [f64; 7]) -> Traits {
@@ -875,13 +919,15 @@ mod tests {
         // il caso segnalato: The Lioness era finita in "Competitivo"
         let t = traits(SAMPLES[1].2);
         assert_eq!(classify(AppKind::Video, &t), (AnalysisGoal::Cinematic, "film o serie"));
-        // lo stesso suono da un gioco (.exe sconosciuto, molti colpi) è un gioco d'azione
-        assert_eq!(classify(AppKind::Other, &t), (AnalysisGoal::Competitive, "gioco d'azione"));
+        // da un gioco quel suono resta cinematico; il competitivo è per i colpi fitti di R6
+        assert_eq!(classify(AppKind::Other, &t), (AnalysisGoal::Cinematic, "gioco"));
+        let r6 = SAMPLES.iter().find(|s| s.0 == "rainbow six").unwrap();
+        assert_eq!(classify(AppKind::Other, &traits(r6.2)), (AnalysisGoal::Competitive, "gioco d'azione"));
     }
 
     #[test]
     fn il_programma_decide_per_musica_e_chiamate() {
-        let podcast = traits(SAMPLES[33].2);
+        let podcast = traits(SAMPLES.iter().find(|s| s.0 == "podcast 3").unwrap().2);
         assert_eq!(classify(AppKind::Music, &podcast).0, AnalysisGoal::Balanced);
         assert_eq!(classify(AppKind::Voice, &traits(SAMPLES[1].2)), (AnalysisGoal::Balanced, "voce"));
         assert_eq!(app_kind("MSEdge.exe"), AppKind::Video);
