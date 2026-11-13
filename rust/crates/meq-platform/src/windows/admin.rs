@@ -41,11 +41,133 @@ pub fn command_line() -> Option<i32> {
             restore_defaults(&std::env::current_exe().unwrap_or_default());
             OK
         }
+        // dal programma di disinstallazione: "--uninstall" o "--uninstall cable"
+        ["--uninstall", rest @ ..] => uninstall(rest.contains(&"cable")),
         ["--admin", "setup-cable", zip, defaults] => cable_admin(Path::new(zip), defaults),
+        ["--admin", "remove-cable"] => remove_cable_admin(),
         ["--admin", ..] => ERROR,
         _ => return None,
     };
     Some(code)
+}
+
+// ---------- disinstallazione ----------
+
+/// Prima che il disinstallatore cancelli i file: MinimalEQ si chiude, l'uscita audio predefinita
+/// torna quella di prima (se è ancora su CABLE), sparisce l'avvio con Windows. Con `cable` toglie
+/// anche VB-CABLE (una richiesta UAC). I profili in %APPDATA% restano.
+fn uninstall(cable: bool) -> i32 {
+    close_others();
+    let _com = Com::init();
+    restore_defaults(&std::env::current_exe().unwrap_or_default());
+    let _ = crate::run::command(Path::new("reg.exe"))
+        .args(["delete", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "MinimalEQ", "/f"])
+        .status();
+    if cable {
+        return elevate(&["--admin", "remove-cable"], Duration::from_secs(3 * 60));
+    }
+    OK
+}
+
+/// chiude le altre copie di MinimalEQ in esecuzione (altrimenti rimetterebbero CABLE predefinito)
+fn close_others() {
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+    let me = std::process::id();
+    let mut pids = Vec::new();
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return };
+        let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut ok = Process32FirstW(snap, &mut e).is_ok();
+        while ok {
+            let len = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
+            let name = String::from_utf16_lossy(&e.szExeFile[..len]).to_lowercase();
+            if name == "minimaleq.exe" && e.th32ProcessID != me {
+                pids.push(e.th32ProcessID);
+            }
+            ok = Process32NextW(snap, &mut e).is_ok();
+        }
+        let _ = CloseHandle(snap);
+        for pid in pids {
+            if let Ok(h) = OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, false, pid) {
+                let _ = TerminateProcess(h, 0);
+                WaitForSingleObject(h, 3000);
+                let _ = CloseHandle(h);
+            }
+        }
+    }
+}
+
+/// Toglie il driver di VB-CABLE (solo il cavo base: non i cavi A/B né Voicemeeter). Si riconosce
+/// dal catalogo firmato indicato nel suo .inf in %windir%\INF; lo toglie `pnputil` di Windows.
+fn remove_cable_admin() -> i32 {
+    let win = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    let pnputil = win.join("System32").join("pnputil.exe");
+    let mut found = false;
+    let mut failed = false;
+    for inf in cable_infs(&win.join("INF")) {
+        found = true;
+        let name = inf.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        if run_wait(&pnputil, &["/delete-driver", &name, "/uninstall", "/force"], &win, Duration::from_secs(120)) != Some(0) {
+            failed = true;
+        }
+    }
+    if !found || failed {
+        ERROR
+    } else {
+        OK
+    }
+}
+
+/// i file oem*.inf del driver di VB-CABLE (catalogo "vbMmeCable…_win…cat")
+fn cable_infs(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let Ok(rd) = std::fs::read_dir(dir) else { return out };
+    for e in rd.flatten() {
+        let p = e.path();
+        let n = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+        if !(n.starts_with("oem") && n.ends_with(".inf")) {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&p) else { continue };
+        let text = if bytes.starts_with(&[0xFF, 0xFE]) {
+            let w: Vec<u16> = bytes[2..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+            String::from_utf16_lossy(&w)
+        } else {
+            String::from_utf8_lossy(&bytes).into_owned()
+        };
+        if text.lines().any(|l| is_cable_catalog(l)) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// "CatalogFile = vbMmeCable64_win10.cat": il cavo base sì, "vbMmeCableA…" (cavi A/B) no
+fn is_cable_catalog(line: &str) -> bool {
+    let l = line.trim().to_lowercase().replace(' ', "");
+    let Some(v) = l.strip_prefix("catalogfile").and_then(|r| r.split_once('=').map(|(_, v)| v.to_string())) else {
+        return false;
+    };
+    let v = v.split(';').next().unwrap_or("").trim().to_string();
+    let Some(rest) = v.strip_prefix("vbaudio_cable").or_else(|| v.strip_prefix("vbmmecable")) else { return false };
+    let rest = ["64arm", "arm64", "64"].iter().find_map(|p| rest.strip_prefix(p)).unwrap_or(rest);
+    rest.starts_with("_win") && rest.ends_with(".cat")
+}
+
+#[cfg(test)]
+mod cable_tests {
+    use super::is_cable_catalog;
+
+    #[test]
+    fn riconosce_solo_il_cavo_base() {
+        assert!(is_cable_catalog("CatalogFile=vbaudio_cable64_win10.cat"));
+        assert!(is_cable_catalog("CatalogFile = vbMmeCable64_win10.cat ; commento"));
+        assert!(is_cable_catalog("CatalogFile=vbaudio_cable64arm_win10.cat"));
+        assert!(!is_cable_catalog("CatalogFile=vbaudio_cablea64_win10.cat"));
+        assert!(!is_cable_catalog("CatalogFile=vbaudio_cableb64_win10.cat"));
+        assert!(!is_cable_catalog("CatalogFile=vbaudiovmvaio64_win10.cat"));
+        assert!(!is_cable_catalog("DriverVer = 10/31/2026,3.5.2.0"));
+    }
 }
 
 // ---------- lato utente (MinimalEQ normale) ----------
