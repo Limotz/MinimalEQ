@@ -35,6 +35,9 @@ await Promise.all([
   // il ponte per primo nella pagina: `window.meq` deve esistere prima dell'interfaccia
   build({ ...common, entryPoints: [path.join(here, 'bridge.ts')], outfile: path.join(out, 'bridge.js'), platform: 'browser', format: 'esm', target: 'chrome120' }),
   build({ ...common, entryPoints: [path.join(renderer, 'app.ts')], outfile: path.join(out, 'app.js'), platform: 'browser', format: 'esm', target: 'chrome120' }),
+  // l'overlay sopra i giochi: pagina a sé, nella sua finestra trasparente
+  build({ ...common, entryPoints: [path.join(renderer, 'overlay.ts')], outfile: path.join(out, 'overlay.js'), platform: 'browser', format: 'esm', target: 'chrome120' }),
+  build({ ...common, entryPoints: [path.join(renderer, 'overlay.css')], outfile: path.join(out, 'overlay.css'), loader: { '.css': 'css' } }),
   // i font restano file a parte (fonts/*.woff2): il CSS li indica per nome
   build({ ...common, entryPoints: [path.join(renderer, 'styles.css')], outfile: path.join(out, 'styles.css'), loader: { '.css': 'css' }, external: ['fonts/*'] }),
 ]);
@@ -67,6 +70,20 @@ if (!html.includes('data-tauri-drag-region')) throw new Error('barra del titolo 
 html = html.replace('<link rel="stylesheet" href="styles.css">', '<link rel="stylesheet" href="styles.css">\n  <link rel="stylesheet" href="window.css">');
 
 await writeFile(path.join(out, 'index.html'), html, 'utf8');
+
+// l'overlay: stessa CSP dall'intestazione, il ponte prima della pagina
+{
+  let o = await readFile(path.join(renderer, 'overlay.html'), 'utf8');
+  const b = o;
+  o = o.replace(/\s*<meta http-equiv="Content-Security-Policy"[^>]*>/, '');
+  if (o === b) throw new Error('CSP <meta> non trovato in overlay.html');
+  o = o.replace(
+    '<script type="module" src="overlay.js"></script>',
+    '<script type="module" src="bridge.js"></script>\n  <script type="module" src="overlay.js"></script>',
+  );
+  if (!o.includes('bridge.js')) throw new Error('script overlay.js non trovato in overlay.html');
+  await writeFile(path.join(out, 'overlay.html'), o, 'utf8');
+}
 
 // I tre pulsanti della finestra li disegniamo noi: stessi colori del tema, stessa altezza
 // della barra (36 px).

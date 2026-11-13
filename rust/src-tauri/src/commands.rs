@@ -12,7 +12,7 @@ use meq_core::api::{
 use meq_core::engine::RenameOutcome;
 use meq_core::model::{
     clean_app, clean_bands, clean_name, clean_preamp, find_profile, limits, parse_profile_file,
-    profile_file, Band, ThemeName, PROFILE_FILE_EXT, PROFILE_FILE_MAX, WAVES,
+    profile_file, ThemeName, PROFILE_FILE_EXT, PROFILE_FILE_MAX, WAVES,
 };
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -403,6 +403,72 @@ pub fn set_tips(app: AppHandle, shared: State<'_, Shared>, on: bool) {
     emit::state(&app, &shared);
 }
 
+// ---------- overlay e tasti rapidi ----------
+
+#[tauri::command]
+pub fn set_overlay(app: AppHandle, shared: State<'_, Shared>, on: bool) {
+    shared.lock().engine.set_overlay(on);
+    emit::state(&app, &shared);
+}
+
+/// i tre tasti rapidi; se uno non si può usare restano quelli di prima e si dice perché
+#[tauri::command]
+pub fn set_keys(
+    app: AppHandle,
+    shared: State<'_, Shared>,
+    panel: String,
+    start: String,
+    create: String,
+    cancel: String,
+) -> R<()> {
+    let clean = |k: &str| meq_core::model::clean_key(k).ok_or_else(|| format!("tasto non valido: {k}"));
+    let keys = meq_core::model::HotKeys {
+        panel: clean(&panel)?,
+        start: clean(&start)?,
+        create: clean(&create)?,
+        cancel: clean(&cancel)?,
+    };
+    crate::overlay::register(&app, &keys)?;
+    shared.lock().engine.set_keys(keys);
+    emit::state(&app, &shared);
+    Ok(())
+}
+
+/// tasti rapidi sospesi mentre se ne sceglie uno nuovo nelle impostazioni
+#[tauri::command]
+pub fn pause_keys(app: AppHandle, shared: State<'_, Shared>, paused: bool) {
+    crate::overlay::pause(&app, &shared, paused);
+}
+
+/// l'overlay annota nel registro cosa non è andato (es. analisi finita senza risultato)
+#[tauri::command]
+pub fn overlay_note(msg: String) {
+    crate::overlay::note(&msg);
+}
+
+/// la pagina dell'overlay è pronta: la finestra si mostra
+#[tauri::command]
+pub fn overlay_ready(app: AppHandle) {
+    crate::overlay::ready(&app);
+}
+
+/// Avvia l'analisi sull'app in primo piano che sta suonando (il gioco): restituisce quale
+#[tauri::command]
+pub fn analysis_start_foreground(shared: State<'_, Shared>) -> R<String> {
+    let (an, exe) = {
+        let c = shared.lock();
+        (c.platform.analysis.clone(), c.engine.foreground_playing())
+    };
+    let Some(an) = an else { return Err("analisi non disponibile".into()) };
+    let Some(exe) = exe else {
+        crate::overlay::note("avvio: nessuna app in primo piano sta suonando");
+        return Err("Nessun gioco sta suonando".into());
+    };
+    crate::overlay::note(&format!("analisi avviata su {exe}"));
+    an.start(&exe);
+    Ok(exe)
+}
+
 #[tauri::command]
 pub fn set_loudness(app: AppHandle, shared: State<'_, Shared>, on: bool, level: f64) {
     shared.lock().engine.set_loudness(on, level);
@@ -635,9 +701,13 @@ pub fn analysis_create(
     exe: String,
 ) -> R<Option<String>> {
     let n = clean_name(&name).ok_or("profilo non valido")?;
-    let b: Vec<Band> = clean_bands(&bands).ok_or("profilo non valido")?;
+    let Some(b) = clean_bands(&bands) else {
+        crate::overlay::note("profilo non creato: filtri non validi");
+        return Err("profilo non valido".into());
+    };
     let a = clean_app(&exe).ok_or("profilo non valido")?;
     let created = shared.lock().engine.create_from_analysis(&n, b, &a);
+    crate::overlay::note(&format!("profilo creato: {created} per {a}"));
     emit::state(&app, &shared);
     Ok(Some(created))
 }

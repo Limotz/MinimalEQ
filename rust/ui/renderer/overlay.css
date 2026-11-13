@@ -1,0 +1,42 @@
+/* Overlay sopra i giochi: finestra trasparente, tutto allineato in alto a destra */
+html, body { margin: 0; background: transparent; overflow: hidden; }
+body {
+  font: 13px/1.35 "Segoe UI", system-ui, sans-serif; color: #e8eaed;
+  display: flex; flex-direction: column; align-items: flex-end; gap: 8px; padding: 2px;
+  user-select: none;
+}
+[hidden] { display: none !important; }
+
+.ind {
+  display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 9px; box-sizing: border-box;
+  background: rgba(10, 12, 16, .72); border: 1px solid rgba(255, 255, 255, .16); border-radius: 8px;
+  white-space: nowrap; overflow: hidden; max-width: 280px;
+  transition: max-width .45s ease;
+}
+.ind.mini { max-width: 30px; }
+.name { transition: opacity .25s; }
+.ind.mini .name { opacity: 0; }
+
+.dot { width: 10px; height: 10px; border-radius: 50%; flex: none; background: #97c459; transition: background-color .2s; }
+.dot.off { background: #888780; }
+.dot.rec { background: #e24b4a; }
+.dot.wait { background: #ef9f27; }
+
+.panel {
+  width: 240px; box-sizing: border-box; padding: 12px 14px;
+  background: rgba(10, 12, 16, .84); border: 1px solid rgba(255, 255, 255, .16); border-radius: 10px;
+}
+.head { display: flex; align-items: center; gap: 8px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.time { font-size: 26px; font-weight: 600; margin: 6px 0 2px; font-variant-numeric: tabular-nums; }
+.status { font-size: 12px; color: #b4b2a9; min-height: 16px; margin-bottom: 4px; }
+.row { display: flex; align-items: center; margin-top: 6px; color: #cfd3d8; font-size: 12px; }
+.key {
+  display: inline-block; min-width: 26px; text-align: center; padding: 1px 5px; margin-right: 8px;
+  border: 1px solid rgba(255, 255, 255, .35); border-radius: 5px; font-size: 11px; color: #cfd3d8;
+}
+.row.none { display: none; }
+
+/* analisi in corso: pallino rosso che lampeggia, tempo accanto, niente quadratino */
+.ind.rec { max-width: 280px; font-variant-numeric: tabular-nums; }
+.dot.blink { animation: blink 1s steps(1, end) infinite; }
+@keyframes blink { 50% { opacity: .25; } }

@@ -1,6 +1,6 @@
 // Interfaccia di MinimalEQ. Nessun accesso a Node: parla col processo principale solo tramite window.meq.
 import type { AppState, MeqApi, UpdateState } from '../shared/api';
-import { DEFAULT_Q, LIMITS, themeOf, waveOf, WAVES, type Band, type Profile, type ThemeName } from '../shared/model';
+import { DEFAULT_Q, LIMITS, themeOf, waveOf, WAVES, type Band, type HotKeys, type Profile, type ThemeName } from '../shared/model';
 import { fmtGain, profilePreamp } from '../shared/dsp';
 import { fatigueWarning } from '../shared/zones';
 import { untouchedFromAnalysis } from './fromAnalysis';
@@ -534,6 +534,74 @@ function closeSettingsPanel(): void {
   $('gear').setAttribute('aria-expanded', 'false');
 }
 
+// ---------- tasti rapidi (overlay e analisi) ----------
+
+/** il tasto premuto nel formato di Tauri ("F9", "Ctrl+Shift+A"); null = tasto non usabile */
+function keyName(e: KeyboardEvent): string | null {
+  let k: string | null = null;
+  if (/^F([1-9]|1\d|2[0-4])$/.test(e.code)) k = e.code;
+  else if (/^Key[A-Z]$/.test(e.code)) k = e.code.slice(3);
+  else if (/^Digit\d$/.test(e.code)) k = e.code.slice(5);
+  if (!k) return null;
+  const mods = [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift'].filter(Boolean) as string[];
+  // lettere e numeri da soli li scrivi in chat o nei giochi: servono Ctrl o Alt
+  if (!k.startsWith('F') || k.length === 1) {
+    if (!e.ctrlKey && !e.altKey) return null;
+  }
+  return [...mods, k].join('+');
+}
+
+function keysBox(): HTMLElement {
+  const box = el('div', 'keys');
+  box.appendChild(el('div', 'keys-head', 'Tasti rapidi (anche mentre giochi)'));
+  const err = el('div', 'keys-err');
+  const rows: [keyof HotKeys, string][] = [['Panel', 'Mostra / nascondi l\'analisi'], ['Start', 'Avvia l\'analisi'], ['Create', 'Ferma e crea il profilo'], ['Cancel', 'Annulla l\'analisi']];
+  for (const [id, label] of rows) {
+    const row = el('label', 'keys-row');
+    const b = el('button', 'keys-btn', st.settings.Keys[id] || '—');
+    b.type = 'button';
+    b.title = 'Clicca e premi il tasto. Canc = nessun tasto, Esc = annulla';
+    // mentre si aspetta il tasto, quelli rapidi sono sospesi: altrimenti Windows li consegnerebbe
+    // a MinimalEQ come comando e qui non arriverebbero mai (es. F8 se è già un tasto rapido)
+    b.addEventListener('click', () => {
+      if (b.classList.contains('wait')) return;
+      b.textContent = 'Premi un tasto…';
+      b.classList.add('wait');
+      void meq.pauseKeys(true);
+    });
+    b.addEventListener('blur', () => {
+      b.textContent = st.settings.Keys[id] || '—';
+      if (b.classList.contains('wait')) { b.classList.remove('wait'); void meq.pauseKeys(false); }
+    });
+    b.addEventListener('keydown', e => {
+      if (!b.classList.contains('wait')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (['Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) return;
+      let k: string | null;
+      if (e.key === 'Escape') { b.blur(); return; }
+      if (e.key === 'Delete' || e.key === 'Backspace') k = '';
+      else k = keyName(e);
+      if (k === null) { err.textContent = 'Usa F1–F12, oppure una lettera o un numero con Ctrl o Alt.'; return; }
+      const keys = { ...st.settings.Keys, [id]: k };
+      err.textContent = '';
+      b.classList.remove('wait');
+      b.textContent = k || '—';
+      // salvando i tasti si registrano di nuovo (anche se non vanno: tornano quelli di prima)
+      meq.setKeys(keys.Panel, keys.Start, keys.Create, keys.Cancel).catch((x: unknown) => {
+        err.textContent = typeof x === 'string' ? x : 'Tasto non disponibile';
+        b.textContent = st.settings.Keys[id] || '—';
+        // tasto rifiutato (es. doppio): tornano attivi quelli salvati
+        void meq.pauseKeys(false);
+      });
+    });
+    row.append(el('span', '', label), b);
+    box.appendChild(row);
+  }
+  box.appendChild(err);
+  return box;
+}
+
 function buildSettingsPanel(): void {
   const panel = $('settingsPanel');
   panel.replaceChildren(el('span', 'caps', 'IMPOSTAZIONI'));
@@ -557,6 +625,18 @@ function buildSettingsPanel(): void {
   lt.append(ct, el('span', 'track'), document.createTextNode('Consigli sull\'equalizzazione'));
   wt.appendChild(lt);
   panel.appendChild(wt);
+  // overlay sopra i giochi: l'indicatore del profilo e i tasti rapidi dell'analisi
+  const wo = el('div', 'settings-toggle');
+  const lo = el('label', 'toggle');
+  lo.title = 'Un quadratino in alto a destra quando suona il profilo di un gioco o di un\'app (non il predefinito), sopra le finestre e i giochi in finestra senza bordi: verde quando l\'EQ suona';
+  const co = el('input');
+  co.type = 'checkbox';
+  co.checked = st.settings.Overlay;
+  co.addEventListener('change', () => void meq.setOverlay(co.checked));
+  lo.append(co, el('span', 'track'), document.createTextNode('Indicatore sopra i giochi'));
+  wo.appendChild(lo);
+  panel.appendChild(wo);
+  panel.appendChild(keysBox());
   // Loudness: "di solito ascolto", per chi tiene Windows al massimo e abbassa dentro le app
   // (quel volume MinimalEQ non lo vede). Vale il più alto tra questo e il volume di Windows
   if (st.settings.Loudness) {

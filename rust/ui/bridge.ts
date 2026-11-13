@@ -2,7 +2,7 @@
 // descritto in `shared/api.ts`, sopra i comandi di Tauri. La pagina non sa che c'è Tauri sotto:
 // chiama funzioni con un nome, e nient'altro.
 import type {
-  AnalysisMsg, AppCatalog, AppState, DialogRequest, MeqApi, SetupActionId, UpdateState,
+  AnalysisMsg, AppCatalog, AppState, DialogRequest, HotkeyAction, MeqApi, SetupActionId, UpdateState,
 } from './shared/api';
 import type { Band, ThemeName } from './shared/model';
 
@@ -67,6 +67,13 @@ const api: MeqApi = {
   setEqualLoudness: on_ => call('set_equal_loudness', { on: on_ }),
   setLoudness: (on_, level) => call('set_loudness', { on: on_, level }),
   setTips: on_ => call('set_tips', { on: on_ }),
+  setOverlay: on_ => call('set_overlay', { on: on_ }),
+  setKeys: (panel, start, create, cancel) => call('set_keys', { panel, start, create, cancel }),
+  overlayNote: msg => call('overlay_note', { msg }),
+  pauseKeys: paused => call('pause_keys', { paused }),
+  overlayReady: () => call('overlay_ready'),
+  analysisStartForeground: () => call<string>('analysis_start_foreground'),
+  onHotkey: cb => on<HotkeyAction>('meq:hotkey', cb),
   setNewEngine: on_ => call('set_new_engine', { on: on_ }),
   openLink: id => call('open_link', { id }),
   analysisApps: () => call<string[]>('analysis_apps'),

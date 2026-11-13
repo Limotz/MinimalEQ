@@ -330,6 +330,14 @@ body.dragging .hint { opacity: .3; }
 .loud-level input[type=range] { width: 100%; accent-color: var(--wave); margin: 2px 0; }
 .loud-level-ends { display: flex; justify-content: space-between; color: var(--sub); font-size: 11px; }
 
+/* tasti rapidi: etichetta a sinistra, tasto a destra (clicca e premi) */
+.keys { padding: 4px 14px 10px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.keys-head { color: var(--sub); font-size: 12px; }
+.keys-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.keys-btn { min-width: 64px; padding: 3px 8px; border-radius: 6px; border: 1px solid var(--line, rgba(255,255,255,.18)); background: transparent; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
+.keys-btn.wait { border-color: var(--wave); color: var(--wave); }
+.keys-err { color: #eab308; font-size: 11.5px; min-height: 0; white-space: normal; }
+
 /* menu del tipo di filtro (tasto destro su un punto del grafico): stretto, vicino al mouse */
 .band-menu { width: 190px; z-index: 30; }
 .panel .caps { display: block; padding: 8px 10px 6px; }

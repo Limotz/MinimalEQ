@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Solo quello che serve a MinimalEQ: finestra, finestre di scelta file e apertura dei due indirizzi ufficiali. Niente filesystem, niente shell, niente rete dalla pagina.",
-  "windows": ["main"],
+  "windows": ["main", "overlay"],
   "permissions": [
     "core:default",
     "core:event:allow-listen",

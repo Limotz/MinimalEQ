@@ -5,6 +5,7 @@ mod commands;
 mod core;
 mod dialogs;
 mod emit;
+mod overlay;
 mod setup_run;
 mod tray;
 mod update;
@@ -204,6 +205,11 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, sc, ev| overlay::on_key(app, sc, ev))
+                .build(),
+        )
         .setup(|app| {
             let handle = app.handle().clone();
             let settings_file = user_data_dir().join("settings.json");
@@ -252,6 +258,10 @@ pub fn run() {
             refresh_backend_async(&handle, &shared);
             start_ticker(&handle, &shared);
 
+            // overlay sopra i giochi e tasti rapidi
+            overlay::create(&handle);
+            overlay::start(&handle, &shared);
+
             // aggiornamenti: il primo sguardo dopo dieci secondi, poi ogni sei ore
             app.manage(Arc::new(update::Updates::default()));
             update::start(&handle);
@@ -265,6 +275,10 @@ pub fn run() {
             }
         })
         .on_window_event(|window, event| {
+            // solo la finestra principale: l'overlay non si chiude, non si riduce e non conta come finestra aperta
+            if window.label() != "main" {
+                return;
+            }
             let app = window.app_handle().clone();
             let Some(shared) = app.try_state::<Shared>() else { return };
             let shared = (*shared).clone();
@@ -365,6 +379,12 @@ pub fn run() {
             commands::set_equal_loudness,
             commands::set_loudness,
             commands::set_tips,
+            commands::set_overlay,
+            commands::set_keys,
+            commands::overlay_ready,
+            commands::overlay_note,
+            commands::pause_keys,
+            commands::analysis_start_foreground,
             commands::set_new_engine,
             commands::open_link,
             commands::analysis_apps,

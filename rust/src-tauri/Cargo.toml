@@ -34,3 +34,5 @@ tauri-plugin-notification = "2"
 # pagina. Il riavvio dopo l'installazione è già in Tauri (`AppHandle::restart`): niente plugin
 # `process`, che servirebbe solo a dare quel comando anche alla pagina.
 tauri-plugin-updater = "2"
+# tasti rapidi validi anche mentre giochi (overlay e analisi)
+tauri-plugin-global-shortcut = "2"

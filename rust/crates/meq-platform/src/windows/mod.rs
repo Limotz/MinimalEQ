@@ -8,6 +8,7 @@ pub mod analysis;
 pub mod apps;
 pub mod excl;
 pub mod native;
+pub mod overlay;
 pub mod setup;
 pub mod spectrum;
 pub mod sysinfo;

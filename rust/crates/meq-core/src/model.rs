@@ -113,6 +113,58 @@ pub struct Settings {
     /// consigli sull'equalizzazione (es. l'avviso sui medio-alti sotto il grafico): accesi di serie
     #[serde(default = "yes")]
     pub tips: bool,
+    /// l'indicatore del profilo sopra le altre finestre (anche i giochi senza bordi): acceso di serie
+    #[serde(default = "yes")]
+    pub overlay: bool,
+    /// tasti rapidi, validi anche mentre giochi
+    #[serde(default)]
+    pub keys: HotKeys,
+}
+
+/// I tasti rapidi: mostra il pannello dell'analisi, avviala sul gioco in primo piano, fermala e
+/// crea il profilo. Nel formato dei tasti di Tauri ("F9", "Ctrl+Shift+A"); vuoto = nessun tasto
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct HotKeys {
+    pub panel: String,
+    pub start: String,
+    pub create: String,
+    /// annulla l'analisi avviata per errore
+    #[serde(default)]
+    pub cancel: String,
+}
+
+impl Default for HotKeys {
+    fn default() -> Self {
+        Self { panel: "F8".into(), start: "F9".into(), create: "F10".into(), cancel: "F11".into() }
+    }
+}
+
+/// un tasto rapido accettabile: lettere, numeri, F1-F24, con Ctrl/Alt/Shift; vuoto = nessuno
+pub fn clean_key(s: &str) -> Option<String> {
+    let s = s.trim();
+    if s.is_empty() {
+        return Some(String::new());
+    }
+    if s.len() > 40 || !s.chars().all(|c| c.is_ascii_alphanumeric() || c == '+') {
+        return None;
+    }
+    Some(s.to_string())
+}
+
+fn sanitize_keys(v: Option<&Value>) -> HotKeys {
+    let d = HotKeys::default();
+    let Some(o) = v.and_then(|v| v.as_object()) else { return d };
+    let k = |name: &str, def: String| match o.get(name).and_then(|x| x.as_str()) {
+        Some(s) => clean_key(s).unwrap_or(def),
+        None => def,
+    };
+    HotKeys {
+        panel: k("Panel", d.panel.clone()),
+        start: k("Start", d.start.clone()),
+        create: k("Create", d.create.clone()),
+        cancel: k("Cancel", d.cancel.clone()),
+    }
 }
 
 fn yes() -> bool {
@@ -464,6 +516,8 @@ pub fn sanitize_settings(raw: Option<&Value>) -> Settings {
         loudness: r.get("Loudness") == Some(&Value::Bool(true)),
         loudness_level: r.get("LoudnessLevel").and_then(|v| v.as_f64()).filter(|v| v.is_finite()).map_or(default_loudness_level(), |v| v.clamp(0.0, 40.0)),
         tips: r.get("Tips") != Some(&Value::Bool(false)),
+        overlay: r.get("Overlay") != Some(&Value::Bool(false)),
+        keys: sanitize_keys(r.get("Keys")),
     };
 
     let mut seen_apps: HashSet<String> = HashSet::new();
@@ -635,5 +689,20 @@ mod tests {
         assert_eq!(round.apps, vec!["cs2.exe"]);
         assert!(parse_profile_file("{\"MinimalEQ\":2}").is_none());
         assert!(parse_profile_file("non json").is_none());
+    }
+
+    #[test]
+    fn tasti_rapidi_e_overlay() {
+        let s = sanitize_settings(Some(&serde_json::json!({})));
+        assert!(s.overlay);
+        assert_eq!(s.keys, HotKeys::default());
+        let s = sanitize_settings(Some(&serde_json::json!({
+            "Overlay": false,
+            "Keys": { "Panel": "Ctrl+Shift+A", "Start": "", "Create": "F11; rm -rf" }
+        })));
+        assert!(!s.overlay);
+        assert_eq!(s.keys.panel, "Ctrl+Shift+A");
+        assert_eq!(s.keys.start, "");
+        assert_eq!(s.keys.create, "F10");
     }
 }

@@ -34,6 +34,9 @@ export const CH = {
   setEqualLoudness: 'meq:set-equal-loudness',
   setLoudness: 'meq:set-loudness',
   setTips: 'meq:set-tips',
+  setOverlay: 'meq:set-overlay',
+  setKeys: 'meq:set-keys',
+  hotkey: 'meq:hotkey',          // main -> overlay: tasto rapido premuto ("panel", "start", "create")
   setNewEngine: 'meq:set-new-engine',
   openLink: 'meq:open-link',
   analysis: 'meq:analysis',      // main -> interfaccia, durante l'analisi intelligente
@@ -83,6 +86,9 @@ export interface DialogRequest {
 }
 
 // ---------- analisi intelligente ----------
+
+/** tasti rapidi dell'overlay: mostra il pannello, avvia l'analisi, fermala e crea il profilo */
+export type HotkeyAction = 'panel' | 'start' | 'create' | 'cancel';
 
 export type AnalysisGoal = 'smart' | 'balanced' | 'competitive' | 'cinematic';
 
@@ -190,6 +196,7 @@ export interface AppState {
   playing: string[];    // app che stanno suonando adesso
   loudnessAtten: number; // loudness: per quanti dB più piano del volume pieno sta compensando (0 = niente)
   volumeDb: number | null; // il volume di Windows in dB, se il motore lo conosce (0 = massimo)
+  foreground: string | null; // l'app in primo piano adesso (es. il gioco): l'overlay mostra il suo profilo
 }
 
 export interface EditPatch {
@@ -237,6 +244,18 @@ export interface MeqApi {
   setEqualLoudness(on: boolean): Promise<void>;
   setLoudness(on: boolean, level: number): Promise<void>;
   setTips(on: boolean): Promise<void>;
+  setOverlay(on: boolean): Promise<void>;
+  /** i tre tasti rapidi; rifiuta con il motivo se uno non si può usare */
+  setKeys(panel: string, start: string, create: string, cancel: string): Promise<void>;
+  /** overlay: una riga nel registro di MinimalEQ */
+  overlayNote(msg: string): Promise<void>;
+  /** sospende i tasti rapidi mentre se ne sceglie uno nuovo (true), poi li rimette (false) */
+  pauseKeys(paused: boolean): Promise<void>;
+  /** overlay: la pagina è pronta, la finestra si mostra */
+  overlayReady(): Promise<void>;
+  /** overlay: avvia l'analisi sull'app in primo piano che suona; restituisce quale */
+  analysisStartForeground(): Promise<string>;
+  onHotkey(cb: (action: HotkeyAction) => void): () => void;
   setNewEngine(on: boolean): Promise<void>;
   openLink(id: 'vb-cable'): Promise<void>;
   // analisi intelligente

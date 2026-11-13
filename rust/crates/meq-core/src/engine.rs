@@ -214,6 +214,35 @@ impl Engine {
         self.mark_changed();
     }
 
+    pub fn set_overlay(&mut self, on: bool) {
+        self.s.overlay = on;
+        self.save(false);
+        self.mark_changed();
+    }
+
+    pub fn set_keys(&mut self, keys: crate::model::HotKeys) {
+        self.s.keys = keys;
+        self.save(false);
+        self.mark_changed();
+    }
+
+    /// l'app in primo piano adesso (minuscolo, es. "rainbowsix.exe")
+    pub fn foreground_app(&self) -> Option<String> {
+        self.snap.foreground.clone().filter(|x| !x.is_empty())
+    }
+
+    /// l'app da analizzare col tasto rapido: quella in primo piano se sta suonando, altrimenti
+    /// l'unica che suona (es. un gioco il cui audio esce da un altro programma)
+    pub fn foreground_playing(&self) -> Option<String> {
+        let playing = self.playing_apps();
+        if let Some(fg) = self.snap.foreground.as_deref().filter(|x| !x.is_empty()) {
+            if let Some(a) = playing.iter().find(|a| *a == fg) {
+                return Some(a.clone());
+            }
+        }
+        (playing.len() == 1).then(|| playing[0].clone())
+    }
+
     /// il volume di Windows in dB, se il motore lo conosce
     pub fn windows_volume_db(&self) -> Option<f64> {
         self.engine_status.as_ref().and_then(|x| x.volume_db)
@@ -524,7 +553,8 @@ impl Engine {
     pub fn on_snapshot(&mut self, snap: AppSnapshot) {
         self.snap = snap;
         // chi sta suonando serve all'interfaccia (spettro del profilo): si avvisa solo quando cambia
-        let key = self.playing().join("|");
+        // e chi è in primo piano: l'overlay mostra il profilo del gioco
+        let key = format!("{}#{}", self.playing().join("|"), self.snap.foreground.as_deref().unwrap_or(""));
         if key != self.playing_key {
             self.playing_key = key;
             self.mark_changed();

@@ -45,6 +45,18 @@ export interface Settings {
   Loudness: boolean;         // più bassi e acuti quando si ascolta piano (dsp.rs loudness_bands)
   LoudnessLevel: number;     // "di solito ascolto": dB più piano del volume pieno (0–40)
   Tips: boolean;             // consigli sull'equalizzazione (avviso sui medio-alti): accesi di serie
+  Overlay: boolean;          // indicatore del profilo sopra le altre finestre (anche i giochi): acceso di serie
+  Keys: HotKeys;             // tasti rapidi dell'overlay e dell'analisi
+}
+
+/** tasti rapidi nel formato di Tauri ("F9", "Ctrl+Shift+A"); vuoto = nessun tasto */
+export interface HotKeys { Panel: string; Start: string; Create: string; Cancel: string; }
+export const DEFAULT_KEYS: HotKeys = { Panel: 'F8', Start: 'F9', Create: 'F10', Cancel: 'F11' };
+const KEY_RE = /^[A-Za-z0-9+]{0,40}$/;
+function sanitizeKeys(v: unknown): HotKeys {
+  const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
+  const k = (name: keyof HotKeys) => typeof o[name] === 'string' && KEY_RE.test(o[name] as string) ? (o[name] as string) : DEFAULT_KEYS[name];
+  return { Panel: k('Panel'), Start: k('Start'), Create: k('Create'), Cancel: k('Cancel') };
 }
 
 export const DEFAULT_FREQS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000] as const;
@@ -245,6 +257,8 @@ export function sanitizeSettings(raw: unknown): Settings {
     Loudness: r.Loudness === true,
     LoudnessLevel: typeof r.LoudnessLevel === 'number' && Number.isFinite(r.LoudnessLevel) ? Math.min(40, Math.max(0, r.LoudnessLevel)) : 0,
     Tips: r.Tips !== false,
+    Overlay: r.Overlay !== false,
+    Keys: sanitizeKeys(r.Keys),
   };
   const seenApps = new Set<string>();
   const list = Array.isArray(r.Profiles) ? r.Profiles.slice(0, LIMITS.maxProfiles) : [];

@@ -293,6 +293,8 @@ pub struct AppState {
     pub loudness_atten: f64,
     /// il volume di Windows in dB, se il motore lo conosce (0 = massimo)
     pub volume_db: Option<f64>,
+    /// l'app in primo piano adesso (es. il gioco): l'overlay mostra il suo profilo
+    pub foreground: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
