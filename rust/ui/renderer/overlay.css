@@ -40,3 +40,13 @@ body {
 .ind.rec { max-width: 280px; font-variant-numeric: tabular-nums; }
 .dot.blink { animation: blink 1s steps(1, end) infinite; }
 @keyframes blink { 50% { opacity: .25; } }
+
+/* F7: sotto il nome, per qualche secondo, i profili della famiglia del gioco (quello in uso in verde) */
+.fam {
+  min-width: 190px; box-sizing: border-box; padding: 8px 10px;
+  background: rgba(10, 12, 16, .82); border: 1px solid rgba(255, 255, 255, .16); border-radius: 10px;
+}
+.fam-row { display: flex; align-items: center; gap: 8px; padding: 4px 2px; color: #9a9da3; white-space: nowrap; }
+.fam-row.on { color: #fff; }
+.fam-row .d { width: 7px; height: 7px; border-radius: 50%; border: 1px solid #6b6e74; flex: none; }
+.fam-row.on .d { background: #97c459; border-color: #97c459; }

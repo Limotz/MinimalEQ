@@ -1,6 +1,6 @@
 // Interfaccia di MinimalEQ. Nessun accesso a Node: parla col processo principale solo tramite window.meq.
 import type { AppState, MeqApi, UpdateState } from '../shared/api';
-import { DEFAULT_Q, LIMITS, themeOf, waveOf, WAVES, type Band, type HotKeys, type Profile, type ThemeName } from '../shared/model';
+import { appProfile, DEFAULT_Q, LIMITS, themeOf, waveOf, WAVES, type Band, type HotKeys, type Profile, type ThemeName } from '../shared/model';
 import { fmtGain, profilePreamp } from '../shared/dsp';
 import { fatigueWarning } from '../shared/zones';
 import { untouchedFromAnalysis } from './fromAnalysis';
@@ -441,9 +441,22 @@ function buildProfilePanel(renameAfter?: string): void {
   renaming = null;
   // Il predefinito (l'audio di base) sta sempre in cima e non si elimina
   const def = st.settings.DefaultProfile;
-  const list = [...st.settings.Profiles.filter(p => p.Name === def), ...st.settings.Profiles.filter(p => p.Name !== def)];
-  for (const p of list) {
-    const row = el('div', 'row' + (p.Name === sel.Name ? ' sel' : ''));
+  // Famiglie: i profili che condividono un'app (es. Gray Zone · PvE e · PvP) stanno insieme,
+  // sotto il nome dell'app; accanto a ciascuno, "in uso" o il pulsante per usarlo
+  const others = st.settings.Profiles.filter(p => p.Name !== def);
+  const placed = new Set<string>();
+  const entries: Array<{ p: Profile; fam?: string; head?: string }> = [];
+  for (const p of st.settings.Profiles.filter(x => x.Name === def)) entries.push({ p });
+  for (const p of others) {
+    if (placed.has(p.Name)) continue;
+    const exe = p.Apps.find(a => others.filter(x => x.Apps.includes(a)).length > 1);
+    if (!exe) { placed.add(p.Name); entries.push({ p }); continue; }
+    const members = others.filter(x => x.Apps.includes(exe) && !placed.has(x.Name));
+    members.forEach((m, i) => { placed.add(m.Name); entries.push({ p: m, fam: exe, head: i === 0 ? appInfo.look(exe).name : undefined }); });
+  }
+  for (const { p, fam, head } of entries) {
+    if (head) panel.appendChild(el('div', 'fam-head', head));
+    const row = el('div', 'row' + (p.Name === sel.Name ? ' sel' : '') + (fam ? ' fam' : ''));
     row.setAttribute('role', 'menuitem');
     row.tabIndex = 0;
     const dot = el('span', 'dot' + (isOn(p.Name) ? ' on' : ''));
@@ -461,7 +474,21 @@ function buildProfilePanel(renameAfter?: string): void {
     mk(ICONS.copy, 'Duplica', () => void meq.duplicate(p.Name));
     if (p.Name !== def) mk(ICONS.share, 'Esporta in un file .meq da condividere', () => void meq.exportProfile(p.Name));
     if (p.Name !== def) mk(ICONS.x, 'Elimina', () => void meq.remove(p.Name));
-    row.append(dot, label, tag, icons);
+    row.append(dot, label, tag);
+    if (fam) {
+      const using = appProfile(st.settings, fam)?.Name === p.Name;
+      if (using) {
+        const u = el('span', 'fam-use on', 'in uso');
+        u.title = `${appInfo.look(fam).name} suona con questo profilo`;
+        row.appendChild(u);
+      } else {
+        const u = el('button', 'fam-use', 'usa');
+        u.title = `${appInfo.look(fam).name} suonerà con questo profilo (anche dal gioco: tasto «Profilo successivo del gioco»)`;
+        u.addEventListener('click', ev => { ev.stopPropagation(); void meq.chooseForApp(fam, p.Name); });
+        row.appendChild(u);
+      }
+    }
+    row.appendChild(icons);
     const pick = () => { void meq.select(p.Name); closeProfilePanel(); };
     row.addEventListener('click', pick);
     row.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target === row) pick(); });
@@ -555,7 +582,11 @@ function keysBox(): HTMLElement {
   const box = el('div', 'keys');
   box.appendChild(el('div', 'keys-head', 'Tasti rapidi (anche mentre giochi)'));
   const err = el('div', 'keys-err');
-  const rows: [keyof HotKeys, string][] = [['Panel', 'Mostra / nascondi l\'analisi'], ['Start', 'Avvia l\'analisi'], ['Create', 'Ferma e crea il profilo'], ['Cancel', 'Annulla l\'analisi']];
+  const rows: [keyof HotKeys, string][] = [
+    ['Cycle', 'Profilo successivo del gioco'],
+    ['Panel', 'Mostra / nascondi l\'analisi'], ['Start', 'Avvia l\'analisi'],
+    ['Create', 'Ferma e crea il profilo'], ['Cancel', 'Annulla l\'analisi'],
+  ];
   for (const [id, label] of rows) {
     const row = el('label', 'keys-row');
     const b = el('button', 'keys-btn', st.settings.Keys[id] || '—');
@@ -588,7 +619,7 @@ function keysBox(): HTMLElement {
       b.classList.remove('wait');
       b.textContent = k || '—';
       // salvando i tasti si registrano di nuovo (anche se non vanno: tornano quelli di prima)
-      meq.setKeys(keys.Panel, keys.Start, keys.Create, keys.Cancel).catch((x: unknown) => {
+      meq.setKeys(keys.Panel, keys.Start, keys.Create, keys.Cancel, keys.Cycle).catch((x: unknown) => {
         err.textContent = typeof x === 'string' ? x : 'Tasto non disponibile';
         b.textContent = st.settings.Keys[id] || '—';
         // tasto rifiutato (es. doppio): tornano attivi quelli salvati

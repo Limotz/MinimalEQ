@@ -88,7 +88,7 @@ export interface DialogRequest {
 // ---------- analisi intelligente ----------
 
 /** tasti rapidi dell'overlay: mostra il pannello, avvia l'analisi, fermala e crea il profilo */
-export type HotkeyAction = 'panel' | 'start' | 'create' | 'cancel';
+export type HotkeyAction = 'panel' | 'start' | 'create' | 'cancel' | 'cycle';
 
 export type AnalysisGoal = 'smart' | 'balanced' | 'competitive' | 'cinematic';
 
@@ -246,7 +246,9 @@ export interface MeqApi {
   setTips(on: boolean): Promise<void>;
   setOverlay(on: boolean): Promise<void>;
   /** i tre tasti rapidi; rifiuta con il motivo se uno non si può usare */
-  setKeys(panel: string, start: string, create: string, cancel: string): Promise<void>;
+  setKeys(panel: string, start: string, create: string, cancel: string, cycle: string): Promise<void>;
+  /** con quale profilo della sua famiglia suona un'app */
+  chooseForApp(exe: string, name: string): Promise<void>;
   /** overlay: una riga nel registro di MinimalEQ */
   overlayNote(msg: string): Promise<void>;
   /** sospende i tasti rapidi mentre se ne sceglie uno nuovo (true), poi li rimette (false) */

@@ -9,7 +9,7 @@
 // ogni volta che si attiva mostra il nome per qualche secondo, poi resta il quadratino. Il pallino
 // è verde quando il profilo suona, grigio quando è spento.
 import type { AnalysisMsg, AppState, HotkeyAction, MeqApi } from '../shared/api';
-import { DEFAULT_FREQS, type Band } from '../shared/model';
+import { appProfile as profileForApp, DEFAULT_FREQS, family, type Band } from '../shared/model';
 import { prettyExe } from './appinfo';
 
 const meq = (window as unknown as { meq: MeqApi }).meq;
@@ -60,7 +60,7 @@ const log = (msg: string) => void meq.overlayNote(msg).catch(() => {});
 function appProfile(s: AppState): string | null {
   const fg = s.foreground;
   if (fg) {
-    const p = s.settings.Profiles.find(x => x.Apps.includes(fg));
+    const p = profileForApp(s.settings, fg); // quello scelto della sua famiglia (es. PvE o PvP)
     if (p && p.Name !== s.settings.DefaultProfile) return p.Name;
   }
   return s.active !== s.settings.DefaultProfile ? s.active : null;
@@ -74,20 +74,54 @@ function profileOn(s: AppState, name: string): boolean {
 
 // ---------- indicatore ----------
 
-/** il nome per qualche secondo, poi solo il quadratino */
+/** il nome per qualche secondo, poi solo il quadratino (e la lista della famiglia sparisce) */
 function expand(): void {
   const ind = $('ind');
   ind.classList.remove('mini');
   clearTimeout(collapseTimer);
-  collapseTimer = window.setTimeout(() => { created = ''; ind.classList.add('mini'); renderIndicator(); }, SHOW_MS);
+  collapseTimer = window.setTimeout(() => {
+    created = '';
+    famFor = '';
+    ind.classList.add('mini');
+    renderIndicator();
+  }, SHOW_MS);
+}
+
+/** F7 o profilo appena creato: per qualche secondo, sotto il nome, i profili della famiglia di
+ *  quest'app (se ne ha più di uno) */
+let famFor = '';
+function showFamily(exe: string): void {
+  famFor = exe;
+  expand();
+  renderIndicator();
+}
+
+function renderFamily(current: string | null): void {
+  const box = $('fam');
+  const fam = st && famFor && current ? family(st.settings, famFor) : [];
+  if (fam.length < 2 || menuOpen() || phase !== 'idle') { box.hidden = true; return; }
+  box.replaceChildren(...fam.map(p => {
+    const row = document.createElement('div');
+    row.className = 'fam-row' + (p.Name === current ? ' on' : '');
+    const d = document.createElement('span');
+    d.className = 'd';
+    row.append(d, document.createTextNode(p.Name));
+    return row;
+  }));
+  box.hidden = false;
 }
 
 function renderIndicator(): void {
-  if (!st) return;
+  renderFamily(drawIndicator());
+}
+
+/** disegna l'indicatore; restituisce il profilo mostrato col pallino verde (o null) */
+function drawIndicator(): string | null {
+  if (!st) return null;
   const ind = $('ind');
   const dot = $('dot');
   // a menu aperto c'è solo il menu
-  if (menuOpen()) { ind.hidden = true; return; }
+  if (menuOpen()) { ind.hidden = true; return null; }
 
   // analisi in corso: pallino rosso che lampeggia e il tempo accanto
   if (phase === 'listen' || phase === 'finishing') {
@@ -99,7 +133,7 @@ function renderIndicator(): void {
     $('name').textContent = phase === 'finishing' ? `${t} · salvo…` : recNote ? `${t} · ${recNote}` : t;
     ind.title = `Analisi di ${niceName(app)}`;
     shownKey = '';
-    return;
+    return null;
   }
 
   // profilo appena creato: verde fisso e il suo nome
@@ -109,14 +143,14 @@ function renderIndicator(): void {
     $('name').textContent = created;
     ind.title = created;
     shownKey = `${created}|true`;
-    return;
+    return created;
   }
 
   // solo quando suona il profilo di un'app (il gioco): il predefinito è sempre attivo, vederlo
   // non direbbe niente. Chiusa l'app si torna al predefinito e l'indicatore sparisce
   const prof = st.settings.Overlay ? appProfile(st) : null;
   ind.hidden = !prof;
-  if (!prof) { shownKey = ''; return; }
+  if (!prof) { shownKey = ''; return null; }
   const on = profileOn(st, prof);
   dot.className = 'dot' + (on ? '' : ' off');
   $('name').textContent = prof;
@@ -127,6 +161,7 @@ function renderIndicator(): void {
     shownKey = key;
     expand();
   }
+  return prof;
 }
 
 // ---------- menu ----------
@@ -134,7 +169,7 @@ function renderIndicator(): void {
 function renderKeys(): void {
   if (!st) return;
   const k = st.settings.Keys;
-  for (const [id, key] of [['kStart', k.Start], ['kCreate', k.Create], ['kCancel', k.Cancel], ['kPanel', k.Panel]] as const) {
+  for (const [id, key] of [['kCycle', k.Cycle], ['kStart', k.Start], ['kCreate', k.Create], ['kCancel', k.Cancel], ['kPanel', k.Panel]] as const) {
     $(id).textContent = key;
     $(id).parentElement!.classList.toggle('none', key === '');
   }
@@ -246,7 +281,8 @@ async function onResult(m: Extract<AnalysisMsg, { state: 'result' }>): Promise<v
     created = name ?? `${niceName(exe)} · analisi`;
     shownKey = '';
     setMenu(false);
-    expand();
+    // se il gioco aveva già altri profili, sotto il nome la famiglia: si vede che si è aggiunto
+    showFamily(exe);
   } catch (e) {
     log(`profilo non creato: ${typeof e === 'string' ? e : 'errore'}`);
     reset();
@@ -274,7 +310,9 @@ function onHotkey(a: HotkeyAction): void {
   if (a === 'panel') setMenu(!menuOpen());
   else if (a === 'start') void start();
   else if (a === 'create') void create();
-  else void cancel();
+  else if (a === 'cancel') void cancel();
+  // F7: il profilo l'ha già cambiato il nativo (arriva con lo stato): qui la famiglia sotto il nome
+  else if (st?.foreground) showFamily(st.foreground);
 }
 
 // ---------- avvio ----------

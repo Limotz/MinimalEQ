@@ -4,7 +4,6 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashSet;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "PascalCase")]
@@ -119,6 +118,30 @@ pub struct Settings {
     /// tasti rapidi, validi anche mentre giochi
     #[serde(default)]
     pub keys: HotKeys,
+    /// Un'app può stare in più profili (es. Gray Zone "· PvE" cinematico e "· PvP" competitivo):
+    /// qui il profilo scelto per ciascuna. Senza scelta vale il primo che la contiene
+    #[serde(default)]
+    pub chosen: std::collections::BTreeMap<String, String>,
+}
+
+/// I profili a cui è collegata un'app: la sua "famiglia", nell'ordine dell'elenco
+pub fn family<'a>(s: &'a Settings, exe: &str) -> Vec<&'a Profile> {
+    s.profiles.iter().filter(|p| p.apps.iter().any(|a| a == exe)).collect()
+}
+
+/// Il profilo che suona per un'app: quello scelto, se è ancora collegato, se no il primo
+pub fn app_profile<'a>(s: &'a Settings, exe: &str) -> Option<&'a Profile> {
+    let fam = family(s, exe);
+    let chosen = s.chosen.get(exe).map(|n| n.to_lowercase());
+    fam.iter()
+        .find(|p| Some(p.name.to_lowercase()) == chosen)
+        .or_else(|| fam.first())
+        .copied()
+}
+
+/// il profilo è quello che suona per questa app (e non un altro della sua famiglia)
+pub fn plays_for(s: &Settings, p: &Profile, exe: &str) -> bool {
+    app_profile(s, exe).map(|x| x.name == p.name).unwrap_or(false)
 }
 
 /// I tasti rapidi: mostra il pannello dell'analisi, avviala sul gioco in primo piano, fermala e
@@ -132,11 +155,14 @@ pub struct HotKeys {
     /// annulla l'analisi avviata per errore
     #[serde(default)]
     pub cancel: String,
+    /// passa al profilo successivo dell'app in primo piano (se ne ha più di uno)
+    #[serde(default)]
+    pub cycle: String,
 }
 
 impl Default for HotKeys {
     fn default() -> Self {
-        Self { panel: "F8".into(), start: "F9".into(), create: "F10".into(), cancel: "F11".into() }
+        Self { panel: "F8".into(), start: "F9".into(), create: "F10".into(), cancel: "F11".into(), cycle: "F7".into() }
     }
 }
 
@@ -164,6 +190,7 @@ fn sanitize_keys(v: Option<&Value>) -> HotKeys {
         start: k("Start", d.start.clone()),
         create: k("Create", d.create.clone()),
         cancel: k("Cancel", d.cancel.clone()),
+        cycle: k("Cycle", d.cycle.clone()),
     }
 }
 
@@ -518,9 +545,8 @@ pub fn sanitize_settings(raw: Option<&Value>) -> Settings {
         tips: r.get("Tips") != Some(&Value::Bool(false)),
         overlay: r.get("Overlay") != Some(&Value::Bool(false)),
         keys: sanitize_keys(r.get("Keys")),
+        chosen: Default::default(),
     };
-
-    let mut seen_apps: HashSet<String> = HashSet::new();
     let list: Vec<&Value> = match r.get("Profiles") {
         Some(Value::Array(a)) => a.iter().take(limits::MAX_PROFILES).collect(),
         _ => Vec::new(),
@@ -534,8 +560,9 @@ pub fn sanitize_settings(raw: Option<&Value>) -> Settings {
         let mut apps: Vec<String> = Vec::new();
         if let Some(Value::Array(a)) = p.get("Apps") {
             for x in a.iter().take(limits::MAX_APPS) {
+                // la stessa app può stare in più profili, ma una volta sola per profilo
                 if let Some(app) = as_str(Some(x)).and_then(clean_app) {
-                    if seen_apps.insert(app.clone()) {
+                    if !apps.contains(&app) {
                         apps.push(app);
                     }
                 }
@@ -581,6 +608,16 @@ pub fn sanitize_settings(raw: Option<&Value>) -> Settings {
         .as_deref()
         .and_then(|n| find_index(&s, Some(n)))
         .map(|i| s.profiles[i].name.clone());
+    // il profilo scelto per ogni app: solo se esiste ed è davvero collegato a quell'app
+    if let Some(Value::Object(m)) = r.get("Chosen") {
+        for (exe, v) in m.iter().take(limits::MAX_PROFILES * limits::MAX_APPS) {
+            let (Some(exe), Some(name)) = (clean_app(exe), as_str(Some(v))) else { continue };
+            if let Some(p) = family(&s, &exe).into_iter().find(|p| p.name.to_lowercase() == name.to_lowercase()) {
+                let n = p.name.clone();
+                s.chosen.insert(exe, n);
+            }
+        }
+    }
     s
 }
 
@@ -658,16 +695,24 @@ mod tests {
     }
 
     #[test]
-    fn unapp_appartiene_a_un_solo_profilo() {
+    fn unapp_puo_stare_in_piu_profili_e_ne_suona_uno() {
         let raw = serde_json::json!({
             "Profiles": [
-                { "Name": "A", "Apps": ["SPOTIFY.EXE", "c:\\x\\game.exe"] },
+                { "Name": "A", "Apps": ["SPOTIFY.EXE", "c:\\x\\game.exe", "spotify.exe"] },
                 { "Name": "B", "Apps": ["spotify.exe"] },
             ],
+            "Chosen": { "spotify.exe": "b", "game.exe": "B", "altro.exe": "A" },
         });
         let s = sanitize_settings(Some(&raw));
+        // una volta sola per profilo, ma in tutti e due
         assert_eq!(s.profiles[0].apps, vec!["spotify.exe", "game.exe"]);
-        assert!(s.profiles[1].apps.is_empty());
+        assert_eq!(s.profiles[1].apps, vec!["spotify.exe"]);
+        // la scelta vale solo se il profilo contiene davvero l'app
+        assert_eq!(s.chosen.get("spotify.exe").map(String::as_str), Some("B"));
+        assert!(!s.chosen.contains_key("game.exe"));
+        assert!(!s.chosen.contains_key("altro.exe"));
+        assert_eq!(app_profile(&s, "spotify.exe").map(|p| p.name.as_str()), Some("B"));
+        assert_eq!(app_profile(&s, "game.exe").map(|p| p.name.as_str()), Some("A"));
     }
 
     #[test]

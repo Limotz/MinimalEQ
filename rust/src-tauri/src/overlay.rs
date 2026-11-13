@@ -94,7 +94,7 @@ fn keep_on_top(app: &AppHandle) {
 /// e si dice quale non va
 pub fn register(app: &AppHandle, keys: &HotKeys) -> Result<(), String> {
     let mut parsed = Vec::new();
-    for (k, action) in [(&keys.panel, "panel"), (&keys.start, "start"), (&keys.create, "create"), (&keys.cancel, "cancel")] {
+    for (k, action) in [(&keys.panel, "panel"), (&keys.start, "start"), (&keys.create, "create"), (&keys.cancel, "cancel"), (&keys.cycle, "cycle")] {
         if k.is_empty() {
             continue;
         }
@@ -116,7 +116,7 @@ pub fn register(app: &AppHandle, keys: &HotKeys) -> Result<(), String> {
             for s in old {
                 let _ = gs.register(s);
             }
-            let name = [&keys.panel, &keys.start, &keys.create, &keys.cancel]
+            let name = [&keys.panel, &keys.start, &keys.create, &keys.cancel, &keys.cycle]
                 .into_iter()
                 .find(|k| k.parse::<Shortcut>().ok() == Some(*sc))
                 .cloned()
@@ -134,10 +134,28 @@ pub fn on_key(app: &AppHandle, sc: &Shortcut, ev: ShortcutEvent) {
         return;
     }
     let action = KEYS.lock().iter().find(|(s, _)| s == sc).map(|(_, a)| *a);
-    if let Some(a) = action {
-        note(&format!("tasto rapido: {a}"));
-        let _ = app.emit_to(LABEL, HOTKEY, a);
+    let Some(a) = action else { return };
+    note(&format!("tasto rapido: {a}"));
+    // profilo successivo della famiglia del gioco: lo fa il nativo, l'overlay lo vede dallo
+    // stato (si riallarga col nome nuovo)
+    if a == "cycle" {
+        if let Some(shared) = app.try_state::<Shared>() {
+            let shared = (*shared).clone();
+            let next = shared.lock().engine.cycle_foreground();
+            let changed = next.is_some();
+            match next {
+                Some(n) => note(&format!("profilo del gioco: {n}")),
+                None => note("cambio profilo: l'app in primo piano ha un profilo solo"),
+            }
+            crate::emit::state(app, &shared);
+            // l'overlay mostra sotto il nome la famiglia del gioco, per qualche secondo
+            if changed {
+                let _ = app.emit_to(LABEL, HOTKEY, "cycle");
+            }
+        }
+        return;
     }
+    let _ = app.emit_to(LABEL, HOTKEY, a);
 }
 
 /// Sospende i tasti rapidi mentre nelle impostazioni se ne sceglie uno nuovo: registrati, Windows
@@ -165,7 +183,7 @@ pub fn start(app: &AppHandle, shared: &Shared) {
     if register(app, &def).is_ok() {
         shared.lock().engine.set_keys(def);
     } else {
-        let _ = register(app, &HotKeys { panel: String::new(), start: String::new(), create: String::new(), cancel: String::new() });
+        let _ = register(app, &HotKeys { panel: String::new(), start: String::new(), create: String::new(), cancel: String::new(), cycle: String::new() });
     }
 }
 

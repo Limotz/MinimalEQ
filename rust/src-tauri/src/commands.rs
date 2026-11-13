@@ -315,16 +315,9 @@ pub async fn add_apps(app: AppHandle, shared: State<'_, Shared>, name: String) -
         for f in files.into_iter().take(limits::MAX_APPS) {
             let Ok(path) = f.into_path() else { continue };
             let Some(exe) = clean_app(&path.to_string_lossy()) else { continue };
-            let moved = core.lock().engine.add_app(&n, &exe);
+            // se era già collegata ad altri profili ci resta (famiglia): da adesso suona con questo
+            core.lock().engine.add_app(&n, &exe);
             emit::state(&app, &core);
-            if let Some(from) = moved {
-                dialogs::info(
-                    &core,
-                    &app,
-                    "App spostata",
-                    &format!("{exe} era collegata a \"{from}\": ora è collegata a \"{n}\"."),
-                );
-            }
         }
     })
     .await
@@ -337,18 +330,19 @@ pub async fn add_app(app: AppHandle, shared: State<'_, Shared>, name: String, ex
     let a = clean_app(&exe).ok_or("app non valida")?;
     let core = shared.inner().clone();
     blocking(move || {
-        let moved = core.lock().engine.add_app(&n, &a);
+        core.lock().engine.add_app(&n, &a);
         emit::state(&app, &core);
-        if let Some(from) = moved {
-            dialogs::info(
-                &core,
-                &app,
-                "App spostata",
-                &format!("{a} era collegata a \"{from}\": ora è collegata a \"{n}\"."),
-            );
-        }
     })
     .await
+}
+
+/// con quale profilo della sua famiglia suona un'app
+#[tauri::command]
+pub fn choose_for_app(app: AppHandle, shared: State<'_, Shared>, exe: String, name: String) -> R<()> {
+    let a = clean_app(&exe).ok_or("app non valida")?;
+    shared.lock().engine.choose_for_app(&a, &name);
+    emit::state(&app, &shared);
+    Ok(())
 }
 
 #[tauri::command]
@@ -420,6 +414,7 @@ pub fn set_keys(
     start: String,
     create: String,
     cancel: String,
+    cycle: String,
 ) -> R<()> {
     let clean = |k: &str| meq_core::model::clean_key(k).ok_or_else(|| format!("tasto non valido: {k}"));
     let keys = meq_core::model::HotKeys {
@@ -427,6 +422,7 @@ pub fn set_keys(
         start: clean(&start)?,
         create: clean(&create)?,
         cancel: clean(&cancel)?,
+        cycle: clean(&cycle)?,
     };
     crate::overlay::register(&app, &keys)?;
     shared.lock().engine.set_keys(keys);

@@ -296,9 +296,10 @@ export class AnalysisDialog {
     link.title = `Il profilo nuovo si attiverà da solo quando usi ${name}.`;
     s.append(link);
     if (old) {
-      const moved = pill(`Ora su ${old.Name}`, ICONS.alert, 'warn');
-      moved.title = `${name} è collegata al profilo «${old.Name}»: passerà a questo nuovo.`;
-      s.append(moved);
+      // resta anche sul profilo di prima: si aggiunge alla sua famiglia (con F7 passi dall'uno all'altro)
+      const fam = pill(`Si aggiunge a ${old.Name}`, ICONS.link);
+      fam.title = `${name} resta collegata anche a «${old.Name}»: questo nuovo diventa quello in uso, e con il tasto «Profilo successivo del gioco» passi dall'uno all'altro.`;
+      s.append(fam);
     }
     main.disabled = false;
   }

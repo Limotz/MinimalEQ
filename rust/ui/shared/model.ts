@@ -47,16 +47,18 @@ export interface Settings {
   Tips: boolean;             // consigli sull'equalizzazione (avviso sui medio-alti): accesi di serie
   Overlay: boolean;          // indicatore del profilo sopra le altre finestre (anche i giochi): acceso di serie
   Keys: HotKeys;             // tasti rapidi dell'overlay e dell'analisi
+  // un'app può stare in più profili (la sua "famiglia"): qui quello scelto per ciascuna
+  Chosen: Record<string, string>;
 }
 
 /** tasti rapidi nel formato di Tauri ("F9", "Ctrl+Shift+A"); vuoto = nessun tasto */
-export interface HotKeys { Panel: string; Start: string; Create: string; Cancel: string; }
-export const DEFAULT_KEYS: HotKeys = { Panel: 'F8', Start: 'F9', Create: 'F10', Cancel: 'F11' };
+export interface HotKeys { Panel: string; Start: string; Create: string; Cancel: string; Cycle: string; }
+export const DEFAULT_KEYS: HotKeys = { Panel: 'F8', Start: 'F9', Create: 'F10', Cancel: 'F11', Cycle: 'F7' };
 const KEY_RE = /^[A-Za-z0-9+]{0,40}$/;
 function sanitizeKeys(v: unknown): HotKeys {
   const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
   const k = (name: keyof HotKeys) => typeof o[name] === 'string' && KEY_RE.test(o[name] as string) ? (o[name] as string) : DEFAULT_KEYS[name];
-  return { Panel: k('Panel'), Start: k('Start'), Create: k('Create'), Cancel: k('Cancel') };
+  return { Panel: k('Panel'), Start: k('Start'), Create: k('Create'), Cancel: k('Cancel'), Cycle: k('Cycle') };
 }
 
 export const DEFAULT_FREQS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000] as const;
@@ -259,8 +261,8 @@ export function sanitizeSettings(raw: unknown): Settings {
     Tips: r.Tips !== false,
     Overlay: r.Overlay !== false,
     Keys: sanitizeKeys(r.Keys),
+    Chosen: {},
   };
-  const seenApps = new Set<string>();
   const list = Array.isArray(r.Profiles) ? r.Profiles.slice(0, LIMITS.maxProfiles) : [];
   for (const item of list) {
     if (typeof item !== 'object' || item === null) continue;
@@ -271,7 +273,8 @@ export function sanitizeSettings(raw: unknown): Settings {
     if (Array.isArray(p.Apps)) {
       for (const a of p.Apps.slice(0, LIMITS.maxApps)) {
         const app = cleanApp(a);
-        if (app && !seenApps.has(app)) { seenApps.add(app); apps.push(app); }
+        // la stessa app può stare in più profili, ma una volta sola per profilo
+        if (app && !apps.includes(app)) apps.push(app);
       }
     }
     s.Profiles.push({
@@ -293,5 +296,26 @@ export function sanitizeSettings(raw: unknown): Settings {
   s.DefaultProfile = def.Name;
   const man = findProfile(s, s.ManualProfile);
   s.ManualProfile = man ? man.Name : null;
+  // il profilo scelto per ogni app: solo se esiste ed è davvero collegato a quell'app
+  if (r.Chosen && typeof r.Chosen === 'object') {
+    for (const [k, v] of Object.entries(r.Chosen as Record<string, unknown>)) {
+      const exe = cleanApp(k);
+      if (!exe || typeof v !== 'string') continue;
+      const p = family(s, exe).find(x => x.Name.toLowerCase() === v.toLowerCase());
+      if (p) s.Chosen[exe] = p.Name;
+    }
+  }
   return s;
+}
+
+/** i profili a cui è collegata un'app: la sua "famiglia", nell'ordine dell'elenco */
+export function family(s: Settings, exe: string): Profile[] {
+  return s.Profiles.filter(p => p.Apps.includes(exe));
+}
+
+/** il profilo che suona per un'app: quello scelto, se è ancora collegato, se no il primo */
+export function appProfile(s: Settings, exe: string): Profile | null {
+  const fam = family(s, exe);
+  const chosen = s.Chosen[exe]?.toLowerCase();
+  return fam.find(p => p.Name.toLowerCase() === chosen) ?? fam[0] ?? null;
 }

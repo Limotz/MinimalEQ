@@ -11,7 +11,7 @@ use crate::api::{
 use crate::apply::Applier;
 use crate::dsp::profile_preamp;
 use crate::model::{
-    clone_profile, find_index, flat_profile, is_listenable_app, limits, short_output_name,
+    clone_profile, family, find_index, flat_profile, is_listenable_app, limits, plays_for, short_output_name,
     unique_name, Band, Profile, Settings,
 };
 use crate::platform::{
@@ -352,10 +352,13 @@ impl Engine {
         let channels = s
             .profiles
             .iter()
-            .filter(|p| per_app && !p.apps.is_empty() && p.name != s.default_profile)
-            .map(|p| EngineChannel {
+            .filter(|p| per_app && p.name != s.default_profile)
+            // un'app con più profili sta solo nel canale di quello scelto
+            .map(|p| (p, p.apps.iter().filter(|a| plays_for(s, p, a)).cloned().collect::<Vec<_>>()))
+            .filter(|(_, apps)| !apps.is_empty())
+            .map(|(p, apps)| EngineChannel {
                 name: p.name.clone(),
-                apps: p.apps.clone(),
+                apps,
                 gain: if s.bypass {
                     0.0
                 } else {
@@ -563,7 +566,7 @@ impl Engine {
     }
 
     fn any_app_running(&self, p: &Profile) -> bool {
-        p.apps.iter().any(|a| self.snap.running.contains(a))
+        p.apps.iter().any(|a| self.snap.running.contains(a) && plays_for(&self.s, p, a))
     }
 
     fn auto_target(&mut self) -> String {
@@ -578,14 +581,14 @@ impl Engine {
             found = s
                 .profiles
                 .iter()
-                .find(|p| p.apps.iter().any(|a| a == exe))
+                .find(|p| p.apps.iter().any(|a| a == exe && plays_for(s, p, a)))
                 .map(|p| p.name.clone());
         }
         if found.is_none() {
             found = s
                 .profiles
                 .iter()
-                .find(|p| p.apps.iter().any(|a| self.snap.playing.contains(a)))
+                .find(|p| p.apps.iter().any(|a| self.snap.playing.contains(a) && plays_for(s, p, a)))
                 .map(|p| p.name.clone());
         }
         if found.is_none() {
@@ -655,8 +658,8 @@ impl Engine {
                 .find(|p| p.name != me.s.default_profile && !p.apps.is_empty() && f(p))
                 .map(|p| p.name.clone())
         };
-        let t = pick(self, &|p: &Profile| !exe.is_empty() && p.apps.iter().any(|a| a == exe))
-            .or_else(|| pick(self, &|p: &Profile| p.apps.iter().any(|a| self.snap.playing.contains(a))))
+        let t = pick(self, &|p: &Profile| !exe.is_empty() && p.apps.iter().any(|a| a == exe && plays_for(&self.s, p, a)))
+            .or_else(|| pick(self, &|p: &Profile| p.apps.iter().any(|a| self.snap.playing.contains(a) && plays_for(&self.s, p, a))))
             .or_else(|| pick(self, &|p: &Profile| self.any_app_running(p)))?;
         // già lì: niente da fare (e nessuna app con un profilo aperta = l'editor resta dov'è,
         // non torna indietro da solo)
@@ -829,6 +832,11 @@ impl Engine {
         swap(&mut self.last_auto_target);
         swap(&mut self.picked_profile);
         swap(&mut self.picked_base);
+        for v in self.s.chosen.values_mut() {
+            if *v == old {
+                *v = to.to_string();
+            }
+        }
         if self.selected == old {
             self.selected = to.to_string();
         }
@@ -859,6 +867,7 @@ impl Engine {
         let was_selected = real == self.selected;
         self.s.profiles.remove(i);
         self.saved.remove(&real);
+        self.s.chosen.retain(|_, v| *v != real);
         if find_index(&self.s, self.s.manual_profile.as_deref()).is_none() {
             self.s.manual_profile = Some(self.s.default_profile.clone());
         }
@@ -1000,29 +1009,57 @@ impl Engine {
     }
 
     /// Collega un'app a un profilo; restituisce il profilo da cui è stata spostata (se c'era).
-    pub fn add_app(&mut self, name: &str, exe: &str) -> Option<String> {
-        let Some(i) = find_index(&self.s, Some(name)) else { return None };
-        let mut moved_from: Option<String> = None;
-        for (j, other) in self.s.profiles.iter_mut().enumerate() {
-            if j == i {
-                continue;
-            }
-            if let Some(k) = other.apps.iter().position(|a| a == exe) {
-                other.apps.remove(k);
-                moved_from = Some(other.name.clone());
-            }
-        }
+    /// Collega un'app a un profilo. Se era già collegata ad altri resta anche lì (la sua
+    /// "famiglia", es. Gray Zone · PvE e · PvP), e da adesso suona con questo.
+    pub fn add_app(&mut self, name: &str, exe: &str) {
+        let Some(i) = find_index(&self.s, Some(name)) else { return };
         let p = &mut self.s.profiles[i];
         if !p.apps.iter().any(|a| a == exe) {
             p.apps.push(exe.to_string());
         }
+        let pname = p.name.clone();
+        self.s.chosen.insert(exe.to_string(), pname);
         self.after_apps_changed();
-        moved_from
+    }
+
+    /// Sceglie con quale profilo della sua famiglia suona un'app
+    pub fn choose_for_app(&mut self, exe: &str, name: &str) {
+        let Some(p) = family(&self.s, exe).into_iter().find(|p| p.name.to_lowercase() == name.to_lowercase()) else { return };
+        let n = p.name.clone();
+        self.s.chosen.insert(exe.to_string(), n);
+        self.after_apps_changed();
+    }
+
+    /// Passa al profilo successivo della famiglia dell'app in primo piano (o, se in primo piano
+    /// non c'è un'app con un profilo, di quella che sta suonando): restituisce il profilo nuovo.
+    /// Niente se l'app ha un profilo solo
+    pub fn cycle_foreground(&mut self) -> Option<String> {
+        let fg = self.snap.foreground.clone().unwrap_or_default();
+        let exe = if !fg.is_empty() && !family(&self.s, &fg).is_empty() {
+            fg
+        } else {
+            self.snap.playing.iter().find(|a| family(&self.s, a).len() > 1)?.clone()
+        };
+        let fam: Vec<String> = family(&self.s, &exe).iter().map(|p| p.name.clone()).collect();
+        if fam.len() < 2 {
+            return None;
+        }
+        let cur = crate::model::app_profile(&self.s, &exe).map(|p| p.name.clone()).unwrap_or_default();
+        let i = fam.iter().position(|n| *n == cur).unwrap_or(0);
+        let next = fam[(i + 1) % fam.len()].clone();
+        self.s.chosen.insert(exe, next.clone());
+        self.after_apps_changed();
+        Some(next)
     }
 
     pub fn remove_app(&mut self, name: &str, exe: &str) {
         let Some(i) = find_index(&self.s, Some(name)) else { return };
         self.s.profiles[i].apps.retain(|a| a != exe);
+        // era quello scelto per l'app: torna il primo della famiglia che resta
+        let pname = self.s.profiles[i].name.clone();
+        if self.s.chosen.get(exe) == Some(&pname) {
+            self.s.chosen.remove(exe);
+        }
         self.after_apps_changed();
     }
 
@@ -1343,14 +1380,18 @@ mod tests {
     }
 
     #[test]
-    fn unapp_si_sposta_da_un_profilo_allaltro() {
+    fn unapp_collegata_a_un_altro_profilo_resta_anche_nel_primo() {
         let mut e = engine_with(serde_json::json!({
             "Profiles": [{ "Name": "Predefinito" }, { "Name": "A", "Apps": ["x.exe"] }, { "Name": "B" }],
         }));
-        let moved = e.add_app("B", "x.exe");
-        assert_eq!(moved.as_deref(), Some("A"));
-        assert!(e.s.profiles[1].apps.is_empty());
+        e.add_app("B", "x.exe");
+        assert_eq!(e.s.profiles[1].apps, vec!["x.exe"]);
         assert_eq!(e.s.profiles[2].apps, vec!["x.exe"]);
+        // suona con l'ultimo a cui l'hai collegata
+        assert_eq!(crate::model::app_profile(&e.s, "x.exe").map(|p| p.name.as_str()), Some("B"));
+        // tolta da B torna su A
+        e.remove_app("B", "x.exe");
+        assert_eq!(crate::model::app_profile(&e.s, "x.exe").map(|p| p.name.as_str()), Some("A"));
     }
 
     #[test]
@@ -1541,5 +1582,50 @@ mod tests {
         assert_eq!(out.skipped, vec!["cs2.exe".to_string()]);
         assert_eq!(e.s.profiles[2].apps, vec!["altro.exe"]);
     }
-}
 
+    /// Gray Zone in due profili (PvE cinematico, PvP competitivo): l'app non viene tolta dal
+    /// primo, suona con quello scelto, e F7 passa all'altro
+    #[test]
+    fn una_app_in_piu_profili_suona_con_quello_scelto() {
+        let per_app = Arc::new(FakePerApp(Mutex::new(None)));
+        let raw = serde_json::json!({
+            "Profiles": [
+                { "Name": "Predefinito" },
+                { "Name": "Gray Zone · PvE", "Apps": ["gzw.exe"] },
+                { "Name": "Gray Zone · PvP" },
+            ],
+            "DefaultProfile": "Predefinito",
+            "AutoSwitch": true,
+        });
+        let mut e = Engine::new(sanitize_settings(Some(&raw)), platform(Some(per_app)), None);
+        e.start();
+        // collegarla al secondo non la toglie dal primo, e da adesso suona col secondo
+        e.add_app("Gray Zone · PvP", "gzw.exe");
+        assert_eq!(crate::model::family(&e.s, "gzw.exe").len(), 2);
+        let chan = |e: &Engine| -> Vec<String> {
+            e.engine_config().channels.iter().filter(|c| c.apps.iter().any(|a| a == "gzw.exe")).map(|c| c.name.clone()).collect()
+        };
+        assert_eq!(chan(&e), vec!["Gray Zone · PvP".to_string()]);
+
+        // F7 col gioco in primo piano: si torna a PvE, e l'app passa in quel canale soltanto
+        let mut snap = AppSnapshot::default();
+        snap.foreground = Some("gzw.exe".into());
+        snap.running.insert("gzw.exe".into());
+        e.on_snapshot(snap);
+        assert_eq!(e.cycle_foreground().as_deref(), Some("Gray Zone · PvE"));
+        assert_eq!(chan(&e), vec!["Gray Zone · PvE".to_string()]);
+        assert_eq!(e.selected, "Gray Zone · PvE");
+
+        // la scelta si salva: rilette le impostazioni vale ancora PvE
+        let back = sanitize_settings(Some(&serde_json::to_value(&e.s).unwrap()));
+        assert_eq!(crate::model::app_profile(&back, "gzw.exe").map(|p| p.name.as_str()), Some("Gray Zone · PvE"));
+
+        // rinominato ed eliminato: la scelta segue il nome, poi torna all'altro
+        e.rename("Gray Zone · PvE", "GZ cinema");
+        assert_eq!(chan(&e), vec!["GZ cinema".to_string()]);
+        e.remove("GZ cinema");
+        assert_eq!(chan(&e), vec!["Gray Zone · PvP".to_string()]);
+        // con un profilo solo F7 non fa niente
+        assert_eq!(e.cycle_foreground(), None);
+    }
+}

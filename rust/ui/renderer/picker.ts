@@ -113,16 +113,20 @@ export class AppPicker {
     b.append(icon, body);
 
     const where = this.linkedTo(a.exe);
-    if (where === this.profile) b.appendChild(el('span', 'pick-tag here', 'già collegata'));
-    else if (where) b.appendChild(el('span', 'pick-tag', where));
+    const here = this.state().settings.Profiles.some(p => p.Name === this.profile && p.Apps.includes(a.exe));
+    if (here) b.appendChild(el('span', 'pick-tag here', 'già collegata'));
+    else if (where) b.appendChild(el('span', 'pick-tag', `anche in ${where}`));
     else if (a.playing) b.appendChild(el('span', 'pick-tag live', 'sta suonando'));
     else if (a.open) b.appendChild(el('span', 'pick-tag', 'aperta'));
 
-    if (where === this.profile) {
+    if (here) {
       b.disabled = true;
       b.title = `${a.name} è già collegata a questo profilo`;
     } else {
-      b.title = where ? `Sposta ${a.name} da «${where}» a «${this.profile}»` : `Collega ${a.name} a «${this.profile}»`;
+      // collegata altrove resta anche lì: i due profili diventano la sua famiglia
+      b.title = where
+        ? `Collega ${a.name} anche a «${this.profile}»: resta pure su «${where}», e userà questo (passi dall'uno all'altro col tasto «Profilo successivo del gioco»)`
+        : `Collega ${a.name} a «${this.profile}»`;
       b.addEventListener('click', () => this.pick(a.exe));
     }
     return b;

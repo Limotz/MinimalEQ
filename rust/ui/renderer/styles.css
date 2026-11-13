@@ -648,3 +648,11 @@ body.dragging .hint { opacity: .3; }
     animation-iteration-count: infinite !important;
   }
 }
+
+/* famiglie di profili: più profili per la stessa app (es. Gray Zone · PvE e · PvP), raggruppati
+   sotto il nome dell'app, con "in uso" o il pulsante per usarlo */
+.fam-head { color: var(--sub); font-size: 11px; font-weight: 600; letter-spacing: .03em; padding: 10px 12px 2px; }
+.row.fam { padding-left: 22px; }
+.fam-use { flex: none; height: 20px; padding: 0 8px; border-radius: 10px; font: inherit; font-size: 11px; line-height: 18px; border: 1px solid var(--line); background: transparent; color: var(--sub); cursor: pointer; }
+.fam-use:hover { color: var(--text); border-color: var(--sub); }
+.fam-use.on { border-color: transparent; background: color-mix(in srgb, var(--wave) 18%, transparent); color: var(--wave); cursor: default; }

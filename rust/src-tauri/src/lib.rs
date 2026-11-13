@@ -384,6 +384,7 @@ pub fn run() {
             commands::overlay_ready,
             commands::overlay_note,
             commands::pause_keys,
+            commands::choose_for_app,
             commands::analysis_start_foreground,
             commands::set_new_engine,
             commands::open_link,
