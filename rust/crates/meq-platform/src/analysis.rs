@@ -152,19 +152,35 @@ pub fn classify(kind: AppKind, t: &Traits) -> (AnalysisGoal, &'static str) {
         AppKind::Voice => return (AnalysisGoal::Balanced, "voce"),
         _ => {}
     }
-    if sounds_like_music(t) {
-        return (AnalysisGoal::Balanced, "musica");
+    if kind == AppKind::Video {
+        // musica e voce si cercano solo nei browser e nelle app video. Un'app fuori dagli elenchi è
+        // quasi sempre un gioco, e i giochi ingannano: il looting di Tarkov (clic secchi, silenzi,
+        // quasi mono) misura come un podcast, la radio di Forza o la colonna sonora degli scontri di
+        // Cyberpunk come musica. Un gioco resta un gioco.
+        if sounds_like_music(t) {
+            return (AnalysisGoal::Balanced, "musica");
+        }
+        if sounds_like_voice(t) {
+            return (AnalysisGoal::Balanced, "voce o podcast");
+        }
+        return (AnalysisGoal::Cinematic, "film o serie");
     }
-    if sounds_like_voice(t) {
-        return (AnalysisGoal::Balanced, "voce o podcast");
+    if sounds_competitive(t) {
+        (AnalysisGoal::Competitive, "gioco d'azione")
+    } else {
+        (AnalysisGoal::Cinematic, "gioco")
     }
-    match kind {
-        AppKind::Video => (AnalysisGoal::Cinematic, "film o serie"),
-        // sparatutto competitivi: tanti colpi secchi (R6 ~1.5 al secondo); i giochi di storia e
-        // quelli tattici, che vogliono il Cinematico, stanno sotto (Metro ~0.9, Gray Zone ~0.4)
-        _ if t.hits >= 1.2 => (AnalysisGoal::Competitive, "gioco d'azione"),
-        _ => (AnalysisGoal::Cinematic, "gioco"),
-    }
+}
+
+/// sparatutto competitivi e battle royale (36 clip di gioco): suono "ruvido", con spettro piatto e
+/// poco tenuto (CS2, Valorant, Warzone, PUBG: piattezza 0.10-0.14, stabilità 0.48-0.62), con
+/// qualche pausa. I giochi di storia, horror e tattici hanno uno spettro più pieno e tenuto (piattezza
+/// 0.03-0.07) anche quando sparano tanto (Tarkov, Ready or Not, Hogwarts): contare i colpi da solo li
+/// scambiava per competitivi. R6 è più pulito degli altri, ma ha colpi fittissimi.
+fn sounds_competitive(t: &Traits) -> bool {
+    // fruscio forte e uniforme (vento e pioggia di Gray Zone, 0.19) non è uno sparatutto
+    let rough = t.flat >= 0.09 && t.flat < 0.16 && t.stab < 0.62 && t.pauses >= 0.03;
+    rough || (t.hits >= 1.4 && t.flat >= 0.06)
 }
 
 /// finestra corta per il carattere (~43 ms, un passo ogni ~21 ms)
@@ -854,6 +870,61 @@ mod tests {
         ("need for speed, con musica", AppKind::Other, [0.16, 0.036, 0.061, 0.664, 0.134, 0.009, 1.6], "gioco"),
         ("need for speed, senza musica", AppKind::Other, [0.07, 0.028, 0.055, 0.674, 0.043, 0.012, -7.9], "gioco"),
         ("rainbow six", AppKind::Other, [1.46, 0.234, 0.071, 0.593, 0.034, 0.263, 4.4], "gioco d'azione"),
+        // Tarkov a pezzi da 30 s: il looting sembra una voce ma da un gioco resta un gioco
+        ("tarkov, looting", AppKind::Other, [3.05, 0.013, 0.077, 0.609, 0.130, 0.673, -15.9], "gioco d'azione"),
+        ("tarkov, looting 2", AppKind::Other, [2.14, 0.018, 0.037, 0.631, 0.092, 0.382, -17.9], "gioco"),
+        ("tarkov, scontro", AppKind::Other, [0.94, 0.452, 0.065, 0.657, 0.119, 0.130, -24.9], "gioco"),
+        // clip di gioco (anche da YouTube senza commento): sparatutto competitivi e battle royale
+        // "gioco d'azione", il resto cinematico
+        ("Action rpg/cyberpunk2077 01", AppKind::Other, [1.58, 0.149, 0.028, 0.616, 0.040, 0.151, 14.3], "gioco"),
+        ("Action rpg/cyberpunk2077 02 - spari", AppKind::Other, [0.81, 0.194, 0.076, 0.590, 0.236, 0.025, 7.7], "gioco"),
+        ("Action rpg/thewitcher3 01-dialoghi", AppKind::Other, [1.30, 0.130, 0.026, 0.634, 0.068, 0.048, -1.4], "gioco"),
+        ("battle-royale/PUBG-01", AppKind::Other, [1.88, 0.206, 0.129, 0.531, 0.049, 0.212, -2.5], "gioco d'azione"),
+        ("battle-royale/PUBG-02", AppKind::Other, [0.38, 0.121, 0.103, 0.616, 0.067, 0.037, -1.3], "gioco d'azione"),
+        ("battle-royale/apex legends-01", AppKind::Other, [1.17, 0.249, 0.144, 0.403, 0.047, 0.122, -1.3], "gioco d'azione"),
+        ("battle-royale/apex legends-02", AppKind::Other, [1.23, 0.210, 0.119, 0.475, 0.089, 0.090, -0.2], "gioco d'azione"),
+        // open-world e rpg: clip mai viste quando la regola è stata tarata (17 su 19 giuste;
+        // Ghost of Yotei 01-02, duelli di spada col vento, escono competitivi)
+        ("open-world/elden ring-01", AppKind::Other, [0.50, 0.120, 0.054, 0.664, 0.033, 0.010, 10.9], "gioco"),
+        ("open-world/elden ring-02", AppKind::Other, [0.24, 0.106, 0.085, 0.597, 0.064, 0.004, 4.0], "gioco"),
+        ("open-world/elden ring-03", AppKind::Other, [0.71, 0.120, 0.063, 0.586, 0.042, 0.028, -0.3], "gioco"),
+        ("open-world/ghost of yotei-03", AppKind::Other, [0.73, 0.461, 0.076, 0.551, 0.034, 0.021, 5.0], "gioco"),
+        ("open-world/gta V-01", AppKind::Other, [1.47, 0.197, 0.053, 0.553, 0.205, 0.151, 0.3], "gioco"),
+        ("open-world/gta V-02- free roaming", AppKind::Other, [0.19, 0.051, 0.016, 0.752, 0.042, 0.004, 2.3], "gioco"),
+        ("open-world/red dead 2-01", AppKind::Other, [0.67, 0.048, 0.163, 0.443, 0.037, 0.113, -5.6], "gioco"),
+        ("open-world/red dead 2-02", AppKind::Other, [0.81, 0.139, 0.049, 0.640, 0.032, 0.066, -0.5], "gioco"),
+        ("open-world/red dead 2-03", AppKind::Other, [1.13, 0.096, 0.052, 0.570, 0.047, 0.119, 0.3], "gioco"),
+        ("rpg/baldurs gate 3-01", AppKind::Other, [1.17, 0.203, 0.033, 0.637, 0.050, 0.052, -0.1], "gioco"),
+        ("rpg/baldurs gate 3-02", AppKind::Other, [1.08, 0.187, 0.041, 0.647, 0.146, 0.056, 11.5], "gioco"),
+        ("rpg/mass effect-01", AppKind::Other, [1.05, 0.281, 0.017, 0.695, 0.120, 0.148, 9.0], "gioco"),
+        ("rpg/mass effect-02", AppKind::Other, [1.36, 0.058, 0.016, 0.669, 0.055, 0.157, 5.1], "gioco"),
+        ("rpg/mass effect-03", AppKind::Other, [0.84, 0.109, 0.062, 0.616, 0.045, 0.036, 13.2], "gioco"),
+        ("rpg/skyrim-01", AppKind::Other, [1.22, 0.276, 0.025, 0.635, 0.060, 0.089, 9.5], "gioco"),
+        ("rpg/skyrim-02", AppKind::Other, [0.61, 0.247, 0.085, 0.523, 0.134, 0.058, 3.7], "gioco"),
+        ("rpg/skyrim-03", AppKind::Other, [0.50, 1.097, 0.015, 0.720, 0.039, 0.024, 21.3], "gioco"),
+        ("battle-royale/warzone-01", AppKind::Other, [1.53, 0.145, 0.106, 0.541, 0.045, 0.155, 5.7], "gioco d'azione"),
+        ("battle-royale/warzone-02", AppKind::Other, [0.98, 0.100, 0.137, 0.481, 0.105, 0.086, 2.4], "gioco d'azione"),
+        ("corse/Star Wars Galactic Racer-01", AppKind::Other, [0.28, 0.088, 0.081, 0.626, 0.059, 0.010, -1.9], "gioco"),
+        ("corse/forza horizon 6-01", AppKind::Other, [0.14, 0.101, 0.076, 0.631, 0.287, 0.005, 3.4], "gioco"),
+        ("corse/forza horizon 6-02-gameplay", AppKind::Other, [0.09, 0.083, 0.060, 0.688, 0.087, 0.006, -2.6], "gioco"),
+        ("corse/forza horizon 6-02-intro gameplay + gameplay + menu gioco", AppKind::Other, [0.32, 0.074, 0.060, 0.661, 0.097, 0.006, -0.3], "gioco"),
+        ("fps-competitivi/cs2-01", AppKind::Other, [1.75, 0.073, 0.099, 0.532, 0.059, 0.223, -2.5], "gioco d'azione"),
+        ("fps-competitivi/cs2-02", AppKind::Other, [1.68, 0.136, 0.097, 0.536, 0.049, 0.254, -0.9], "gioco d'azione"),
+        ("fps-competitivi/valorant-01", AppKind::Other, [1.21, 0.239, 0.125, 0.500, 0.091, 0.145, -3.0], "gioco d'azione"),
+        ("fps-competitivi/valorant-02", AppKind::Other, [1.36, 0.295, 0.113, 0.492, 0.114, 0.118, 3.6], "gioco d'azione"),
+        ("horror/Outlast-01", AppKind::Other, [0.59, 0.349, 0.048, 0.677, 0.071, 0.035, -2.4], "gioco"),
+        ("horror/Visage-01- investigazione", AppKind::Other, [0.73, 0.550, 0.035, 0.682, 0.056, 0.089, 3.3], "gioco"),
+        ("horror/deadspace2-01-moviemento dialoghi", AppKind::Other, [0.72, 0.230, 0.046, 0.690, 0.046, 0.049, 3.2], "gioco"),
+        ("horror/deadspace2-02-combattimento", AppKind::Other, [0.52, 0.138, 0.103, 0.580, 0.044, 0.014, 6.2], "gioco"),
+        ("horror/visage-02- momenti paranormali", AppKind::Other, [0.69, 0.546, 0.013, 0.710, 0.108, 0.090, 9.9], "gioco"),
+        ("horror/visage-03- momenti paranorlmali + investigazione", AppKind::Other, [0.69, 0.186, 0.050, 0.613, 0.131, 0.122, 7.2], "gioco"),
+        ("storia-singleplayer/blackops-01", AppKind::Other, [0.73, 0.224, 0.067, 0.613, 0.065, 0.066, 7.9], "gioco"),
+        ("storia-singleplayer/hogwarts legacy-01-dialoghi + intro", AppKind::Other, [1.55, 0.188, 0.035, 0.618, 0.058, 0.205, -1.8], "gioco"),
+        ("storia-singleplayer/hogwarts legacy-02-dialoghi +azione", AppKind::Other, [1.02, 0.215, 0.038, 0.658, 0.068, 0.097, 2.9], "gioco"),
+        ("storia-singleplayer/hogwarts legacy-03-gameplay", AppKind::Other, [0.93, 0.217, 0.027, 0.686, 0.064, 0.043, 6.6], "gioco"),
+        ("storia-singleplayer/readyornotsteam-win64-shipping-01", AppKind::Other, [1.48, 0.180, 0.040, 0.653, 0.051, 0.176, 2.9], "gioco"),
+        ("tattici-estrazione/EscapeFromTarkov.exe", AppKind::Other, [1.98, 0.251, 0.051, 0.628, 0.094, 0.298, -19.9], "gioco"),
+        ("tattici-estrazione/Hunt Showdown-01", AppKind::Other, [0.62, 0.230, 0.053, 0.699, 0.032, 0.042, 2.5], "gioco"),
         ("acustica 1", AppKind::Video, [1.10, 0.254, 0.017, 0.682, 0.220, 0.073, -5.9], "musica"),
         ("acustica 2", AppKind::Video, [1.22, 0.223, 0.019, 0.555, 0.055, 0.079, -13.6], "musica"),
         ("acustica 3", AppKind::Video, [1.30, 0.035, 0.019, 0.551, 0.384, 0.038, -7.9], "musica"),
