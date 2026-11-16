@@ -37,9 +37,6 @@ export interface Settings {
   Wave: string | null;
   ParkDevice: string | null; // uscita "di parcheggio" (es. VB-CABLE) dove vengono spostate le app
   Spectrum: boolean;         // spettro audio dal vivo dietro la curva
-  // EQ per app con il motore nuovo (in prova): uscita vera in modalità esclusiva, niente audio doppio
-  // nelle dirette e condivisioni dello schermo (docs/motore-esclusivo.md)
-  NewEngine: boolean;
   // volume uguale: i profili col preamp automatico suonano tutti forte uguale (dsp.ts profilePreamp)
   EqualLoudness: boolean;
   Loudness: boolean;         // più bassi e acuti quando si ascolta piano (dsp.rs loudness_bands)
@@ -49,16 +46,18 @@ export interface Settings {
   Keys: HotKeys;             // tasti rapidi dell'overlay e dell'analisi
   // un'app può stare in più profili (la sua "famiglia"): qui quello scelto per ciascuna
   Chosen: Record<string, string>;
+  // nomi dati a mano alle app che il catalogo non conosce (titolo della famiglia, chip, overlay)
+  AppNames: Record<string, string>;
 }
 
 /** tasti rapidi nel formato di Tauri ("F9", "Ctrl+Shift+A"); vuoto = nessun tasto */
-export interface HotKeys { Panel: string; Start: string; Create: string; Cancel: string; Cycle: string; }
-export const DEFAULT_KEYS: HotKeys = { Panel: 'F8', Start: 'F9', Create: 'F10', Cancel: 'F11', Cycle: 'F7' };
+export interface HotKeys { Panel: string; Start: string; Create: string; Cancel: string; Cycle: string; Compare: string; }
+export const DEFAULT_KEYS: HotKeys = { Panel: 'F8', Start: 'F9', Create: 'F10', Cancel: 'F11', Cycle: 'F7', Compare: 'F6' };
 const KEY_RE = /^[A-Za-z0-9+]{0,40}$/;
 function sanitizeKeys(v: unknown): HotKeys {
   const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
   const k = (name: keyof HotKeys) => typeof o[name] === 'string' && KEY_RE.test(o[name] as string) ? (o[name] as string) : DEFAULT_KEYS[name];
-  return { Panel: k('Panel'), Start: k('Start'), Create: k('Create'), Cancel: k('Cancel'), Cycle: k('Cycle') };
+  return { Panel: k('Panel'), Start: k('Start'), Create: k('Create'), Cancel: k('Cancel'), Cycle: k('Cycle'), Compare: k('Compare') };
 }
 
 export const DEFAULT_FREQS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000] as const;
@@ -254,7 +253,6 @@ export function sanitizeSettings(raw: unknown): Settings {
     // sempre attivo dove il motore c'è (vedi `Engine.perAppOn`)
     ParkDevice: typeof r.ParkDevice === 'string' && r.ParkDevice.length < 300 ? r.ParkDevice : null,
     Spectrum: r.Spectrum === true, // spento di serie: lo accendi tu (MinimalEQ è pensato anche per giocare: zero lavoro inutile)
-    NewEngine: r.NewEngine === true,
     EqualLoudness: r.EqualLoudness === true, // spento di serie: abbassa un po' tutti i profili
     Loudness: r.Loudness === true,
     LoudnessLevel: typeof r.LoudnessLevel === 'number' && Number.isFinite(r.LoudnessLevel) ? Math.min(40, Math.max(0, r.LoudnessLevel)) : 0,
@@ -262,6 +260,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     Overlay: r.Overlay !== false,
     Keys: sanitizeKeys(r.Keys),
     Chosen: {},
+    AppNames: {},
   };
   const list = Array.isArray(r.Profiles) ? r.Profiles.slice(0, LIMITS.maxProfiles) : [];
   for (const item of list) {
@@ -303,6 +302,13 @@ export function sanitizeSettings(raw: unknown): Settings {
       if (!exe || typeof v !== 'string') continue;
       const p = family(s, exe).find(x => x.Name.toLowerCase() === v.toLowerCase());
       if (p) s.Chosen[exe] = p.Name;
+    }
+  }
+  if (r.AppNames && typeof r.AppNames === 'object') {
+    for (const [k, v] of Object.entries(r.AppNames as Record<string, unknown>)) {
+      const exe = cleanApp(k);
+      const name = typeof v === 'string' ? v.trim().slice(0, 64) : '';
+      if (exe && name) s.AppNames[exe] = name;
     }
   }
   return s;

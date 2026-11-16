@@ -208,6 +208,14 @@ button { cursor: pointer; }
 .spec-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
 .spec-btn:hover { background: var(--hover); color: var(--text); }
 .spec-btn[aria-pressed="true"] { color: var(--wave); background: color-mix(in srgb, var(--wave) 16%, transparent); }
+/* A/B accanto a ON/OFF: si tiene premuto per sentire l'audio originale */
+.ab-btn {
+  height: 24px; padding: 0 10px; border: 1px solid var(--line); border-radius: 12px; background: transparent; color: var(--sub);
+  font-size: 11px; font-weight: 700; letter-spacing: .03em; user-select: none; touch-action: none; cursor: pointer;
+  transition: background-color .12s, color .12s, border-color .12s;
+}
+.ab-btn:hover { color: var(--text); border-color: var(--sub); }
+.ab-btn[aria-pressed="true"] { color: #fff; background: var(--wave); border-color: var(--wave); }
 /* I gesti del grafico: quattro pill invece di una riga di istruzioni tagliata a metà. Mentre
    lavori sulla curva si fanno da parte: hai già capito come si fa. */
 .hint { margin: 10px 0 0 2px; min-height: 24px; transition: opacity .2s; }
@@ -562,7 +570,6 @@ body.dragging .hint { opacity: .3; }
 .an-app-icon img { width: 24px; height: 24px; image-rendering: -webkit-optimize-contrast; }
 .an-app-icon.letter { background: var(--hover); color: var(--sub); font-size: 12px; font-weight: 650; }
 .an-opt.sel .an-opt-title { color: var(--text); }
-.an-opt-detail { color: var(--sub); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* nessuna app sta suonando: una riga con l'icona, dentro il riquadro dell'elenco */
 .an-empty {
   display: flex; align-items: center; gap: 10px; padding: 14px 12px;
@@ -655,8 +662,35 @@ body.dragging .hint { opacity: .3; }
 
 /* famiglie di profili: più profili per la stessa app (es. Gray Zone · PvE e · PvP), raggruppati
    sotto il nome dell'app, con "in uso" o il pulsante per usarlo */
-.fam-head { color: var(--sub); font-size: 11px; font-weight: 600; letter-spacing: .03em; padding: 10px 12px 2px; }
+.fam-head { color: var(--sub); font-size: 11px; font-weight: 600; letter-spacing: .03em; padding: 10px 12px 2px; display: flex; align-items: center; gap: 4px; min-height: 30px; }
+.fam-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fam-head .fam-edit { visibility: hidden; flex: none; width: 22px; height: 22px; }
+.fam-head:hover .fam-edit, .fam-edit:focus-visible { visibility: visible; }
+.fam-head input.fam-rename { flex: 1; height: 26px; border: 0; border-radius: 5px; background: var(--line); padding: 0 8px; font-size: 12px; font-weight: 600; letter-spacing: normal; color: var(--text); user-select: text; }
+.fam-head input.fam-rename:focus { outline: 1px solid var(--wave); }
 .row.fam { padding-left: 22px; }
 .fam-use { flex: none; height: 20px; padding: 0 8px; border-radius: 10px; font: inherit; font-size: 11px; line-height: 18px; border: 1px solid var(--line); background: transparent; color: var(--sub); cursor: pointer; }
 .fam-use:hover { color: var(--text); border-color: var(--sub); }
 .fam-use.on { border-color: transparent; background: color-mix(in srgb, var(--wave) 18%, transparent); color: var(--wave); cursor: default; }
+
+/* ---------- guida al primo avvio: il buco illumina l'elemento, il resto si scurisce ---------- */
+.tour { position: fixed; inset: 0; z-index: 40; animation: fade .18s ease-out; }
+.tour-hole {
+  position: fixed; border-radius: 10px; border: 2px solid var(--wave); pointer-events: none;
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, .62);
+  transition: left .22s cubic-bezier(.2, .8, .3, 1), top .22s cubic-bezier(.2, .8, .3, 1), width .22s cubic-bezier(.2, .8, .3, 1), height .22s cubic-bezier(.2, .8, .3, 1);
+}
+.tour-card {
+  position: fixed; width: min(320px, calc(100vw - 24px)); padding: 16px 18px 14px; border-radius: 12px;
+  background: var(--card); border: 1px solid var(--line); box-shadow: 0 12px 32px rgba(0, 0, 0, .35);
+  transition: left .22s cubic-bezier(.2, .8, .3, 1), top .22s cubic-bezier(.2, .8, .3, 1);
+}
+.tour-count { font-size: 11px; font-weight: 600; letter-spacing: .02em; color: var(--wave); }
+.tour-title { margin: 4px 0 6px; font-size: 15px; font-weight: 600; }
+.tour-text { margin: 0; color: var(--sub); font-size: 13px; line-height: 1.5; white-space: pre-line; }
+.tour-actions { display: flex; gap: 8px; margin-top: 14px; }
+.tour-actions .btn { padding: 0 14px; }
+.tour-skip { margin-right: auto; background: transparent; color: var(--sub); }
+/* durante la guida l'analisi si sposta a destra: a sinistra sta la scheda che la spiega */
+#analysis.tour-aside { place-items: center end; }
+#analysis.tour-aside .an-card { width: min(560px, 100%); }

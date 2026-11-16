@@ -135,7 +135,7 @@ fn cable_infs(dir: &Path) -> Vec<PathBuf> {
         } else {
             String::from_utf8_lossy(&bytes).into_owned()
         };
-        if text.lines().any(|l| is_cable_catalog(l)) {
+        if text.lines().any(is_cable_catalog) {
             out.push(p);
         }
     }

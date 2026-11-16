@@ -3,56 +3,6 @@
 // Gemello di `rust/crates/meq-core/src/api.rs`: i nomi dei campi sono gli stessi.
 import type { Band, Settings, ThemeName } from './model';
 
-export const CH = {
-  getState: 'meq:get-state',
-  state: 'meq:state',          // main -> interfaccia
-  select: 'meq:select',
-  create: 'meq:create',
-  duplicate: 'meq:duplicate',
-  exportProfile: 'meq:export-profile',
-  importProfiles: 'meq:import-profiles',
-  rename: 'meq:rename',
-  remove: 'meq:remove',
-  setDefault: 'meq:set-default',
-  setProfileOn: 'meq:set-profile-on',
-  edit: 'meq:edit',
-  addApps: 'meq:add-apps',
-  addApp: 'meq:add-app',
-  appCatalog: 'meq:app-catalog',
-  removeApp: 'meq:remove-app',
-  setAutoSwitch: 'meq:set-auto-switch',
-  setBypass: 'meq:set-bypass',
-  setLook: 'meq:set-look',
-  setAutostart: 'meq:set-autostart',
-  backendAction: 'meq:backend-action',
-  setParkDevice: 'meq:set-park-device',
-  setupAction: 'meq:setup-action',
-  saveProfile: 'meq:save-profile',
-  revertProfile: 'meq:revert-profile',
-  spectrum: 'meq:spectrum',      // main -> interfaccia, ~30 volte al secondo
-  setSpectrum: 'meq:set-spectrum',
-  setEqualLoudness: 'meq:set-equal-loudness',
-  setLoudness: 'meq:set-loudness',
-  setTips: 'meq:set-tips',
-  setOverlay: 'meq:set-overlay',
-  setKeys: 'meq:set-keys',
-  hotkey: 'meq:hotkey',          // main -> overlay: tasto rapido premuto ("panel", "start", "create")
-  setNewEngine: 'meq:set-new-engine',
-  openLink: 'meq:open-link',
-  analysis: 'meq:analysis',      // main -> interfaccia, durante l'analisi intelligente
-  analysisApps: 'meq:analysis-apps',
-  analysisStart: 'meq:analysis-start',
-  analysisFinish: 'meq:analysis-finish',
-  analysisStop: 'meq:analysis-stop',
-  analysisCreate: 'meq:analysis-create',
-  dialog: 'meq:dialog',          // main -> interfaccia: mostra una finestra di messaggio
-  dialogReply: 'meq:dialog-reply',
-  update: 'meq:update',          // main -> interfaccia: com'è andato il controllo aggiornamenti
-  updateState: 'meq:update-state',
-  updateCheck: 'meq:update-check',
-  updateInstall: 'meq:update-install',
-} as const;
-
 // ---------- aggiornamenti ----------
 
 // Il controllo e lo scaricamento li fa il processo nativo: la pagina non ha rete e non vede
@@ -217,7 +167,6 @@ export interface MeqApi {
   importProfiles(): Promise<void>;
   rename(from: string, to: string): Promise<boolean>;
   remove(name: string): Promise<void>;
-  setDefault(name: string): Promise<void>;
   // ON/OFF di un solo profilo
   setProfileOn(name: string, on: boolean): Promise<void>;
   // final = modifica conclusa (si salva); false = trascinamento in corso (si applica soltanto)
@@ -229,11 +178,9 @@ export interface MeqApi {
   appCatalog(): Promise<AppCatalog>;
   removeApp(name: string, app: string): Promise<void>;
   setAutoSwitch(on: boolean): Promise<void>;
-  setBypass(on: boolean): Promise<void>;
   setLook(theme: ThemeName, wave: string): Promise<void>;
   setAutostart(on: boolean): Promise<void>;
   backendAction(id: 'link' | 'download'): Promise<void>;
-  setParkDevice(id: string): Promise<void>;
   // l'uscita su cui vuoi sentire l'audio, scelta dentro MinimalEQ
   setOutput(id: string): Promise<void>;
   setupAction(id: SetupActionId): Promise<void>;
@@ -245,9 +192,14 @@ export interface MeqApi {
   setEqualLoudness(on: boolean): Promise<void>;
   setLoudness(on: boolean, level: number): Promise<void>;
   setTips(on: boolean): Promise<void>;
+  setAppName(exe: string, name: string): Promise<void>;
   setOverlay(on: boolean): Promise<void>;
   /** i tre tasti rapidi; rifiuta con il motivo se uno non si può usare */
-  setKeys(panel: string, start: string, create: string, cancel: string, cycle: string): Promise<void>;
+  setKeys(panel: string, start: string, create: string, cancel: string, cycle: string, compare: string): Promise<void>;
+  // confronto A/B: true finché tieni premuto, poi false
+  setCompare(on: boolean): Promise<void>;
+  // un file di testo con versione, stato, impostazioni e registro, da mandare quando c'è un problema
+  exportDiagnostics(): Promise<void>;
   /** con quale profilo della sua famiglia suona un'app */
   chooseForApp(exe: string, name: string): Promise<void>;
   /** overlay: una riga nel registro di MinimalEQ */
@@ -259,7 +211,6 @@ export interface MeqApi {
   /** overlay: avvia l'analisi sull'app in primo piano che suona; restituisce quale */
   analysisStartForeground(): Promise<string>;
   onHotkey(cb: (action: HotkeyAction) => void): () => void;
-  setNewEngine(on: boolean): Promise<void>;
   openLink(id: 'vb-cable'): Promise<void>;
   // analisi intelligente
   analysisApps(): Promise<string[]>;               // app che stanno suonando adesso

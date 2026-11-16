@@ -51,6 +51,24 @@ pub fn run(shared: &Shared, app: &AppHandle, id: SetupActionId) {
         c.touch();
     }
     emit::state(app, shared);
+
+    if id == SetupActionId::InstallCable && result == SetupResult::Ok {
+        restart_for_cable(shared, app);
+    }
+}
+
+/// Il cavo appena installato il motore lo usa bene solo ripartendo: lo diciamo nella
+/// configurazione, lasciamo qualche secondo per leggerlo, poi MinimalEQ si riavvia da solo
+/// (profili salvati e audio rimesso com'era, come quando esci dal menu dell'icona).
+fn restart_for_cable(shared: &Shared, app: &AppHandle) {
+    {
+        let mut c = shared.lock();
+        c.setup.restart_after_install();
+        c.touch();
+    }
+    emit::state(app, shared);
+    std::thread::sleep(std::time::Duration::from_secs(4));
+    crate::restart(app);
 }
 
 /// Prima configurazione automatica al primo avvio: una sola richiesta di permessi, nessun

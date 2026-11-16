@@ -62,6 +62,8 @@ pub struct Engine {
     playing_key: String,
     apply_at: Option<Instant>,
     push_at: Option<Instant>,
+    /// confronto A/B: mentre lo tieni premuto senti l'audio originale. Non si salva
+    compare: bool,
     engine_status: Option<EngineStatus>,
     engine_key: String,
     /// Le modifiche all'EQ si sentono subito ma restano "in prova" finché non premi Salva:
@@ -96,6 +98,7 @@ impl Engine {
             playing_key: String::new(),
             apply_at: None,
             push_at: None,
+            compare: false,
             engine_status: None,
             engine_key: String::new(),
             saved: BTreeMap::new(),
@@ -209,6 +212,16 @@ impl Engine {
     }
 
     /// consigli sull'equalizzazione (solo interfaccia: l'audio non cambia)
+    /// nome dato a mano a un'app; vuoto = torna quello automatico
+    pub fn set_app_name(&mut self, exe: &str, name: Option<String>) {
+        match name {
+            Some(n) => { self.s.app_names.insert(exe.to_string(), n); }
+            None => { self.s.app_names.remove(exe); }
+        }
+        self.save(false);
+        self.mark_changed();
+    }
+
     pub fn set_tips(&mut self, on: bool) {
         self.s.tips = on;
         self.save(false);
@@ -330,6 +343,8 @@ impl Engine {
     /// esattamente): il risultato è `base(TUTTO − ΣXi) + Σ Pi(Xi)`, con un solo EQ finale.
     pub fn engine_config(&self) -> EngineConfig {
         let s = &self.s;
+        // EQ spento, o confronto A/B in corso: audio originale
+        let off = s.bypass || self.compare;
         let exclusive = self.new_engine_on();
         // l'EQ passa tutto da qui: in esclusiva nessun effetto di sistema agisce sull'uscita
         let per_app = self.per_app_on();
@@ -346,7 +361,7 @@ impl Engine {
         // un profilo spento vale come piatto: il canale annulla solo l'EQ di APO (audio originale)
         let active_p = find_index(s, Some(&self.active)).map(|i| &s.profiles[i]);
         let base: Option<&Profile> = match active_p {
-            Some(p) if !s.bypass && !p.off => Some(p),
+            Some(p) if !off && !p.off => Some(p),
             _ => None,
         };
         let base_pre = base.map(|b| profile_preamp(b, s)).unwrap_or(0.0);
@@ -360,13 +375,13 @@ impl Engine {
             .map(|(p, apps)| EngineChannel {
                 name: p.name.clone(),
                 apps,
-                gain: if s.bypass {
+                gain: if off {
                     0.0
                 } else {
                     let own = if p.off { 0.0 } else { profile_preamp(p, s) };
                     ((own - base_pre) * 100.0).round() / 100.0
                 },
-                filters: if s.bypass {
+                filters: if off {
                     Vec::new()
                 } else {
                     let own = if p.off { &[][..] } else { &p.bands[..] };
@@ -391,10 +406,10 @@ impl Engine {
         // motore nuovo: tutto passa dal motore, che applica anche il profilo di base (prima delle uscite)
         // loudness: due mensole sul suono finale (tutte le app), e il volume giù di quanto alzano,
         // così non distorce. Con l'EQ spento niente: è l'audio originale
-        let loud = if s.bypass { Vec::new() } else { crate::dsp::loudness_bands(self.loudness_atten()) };
+        let loud = if off { Vec::new() } else { crate::dsp::loudness_bands(self.loudness_atten()) };
         let loud_pre = if loud.is_empty() { 0.0 } else { -crate::dsp::max_response(&loud).max(0.0) };
         let base_cfg = match base {
-            Some(b) if !s.bypass => Some(EngineBase {
+            Some(b) if !off => Some(EngineBase {
                 gain: ((profile_preamp(b, s) + loud_pre) * 100.0).round() / 100.0,
                 filters: b.bands.iter().filter(|x| x.active()).copied().chain(loud.iter().copied()).collect(),
             }),
@@ -419,16 +434,9 @@ impl Engine {
         self.push_at = Some(Instant::now() + PUSH_ENGINE);
     }
 
-    /// motore nuovo acceso: su Windows sempre (il motore di oggi non c'è più), altrove a scelta
+    /// motore esclusivo (docs/motore-esclusivo.md): c'è solo su Windows, ed è sempre acceso
     pub fn new_engine_on(&self) -> bool {
-        self.s.new_engine || cfg!(windows)
-    }
-
-    pub fn set_new_engine(&mut self, on: bool) {
-        self.s.new_engine = on;
-        self.push_engine();
-        self.save(true);
-        self.mark_changed();
+        cfg!(windows)
     }
 
     pub fn set_park_device(&mut self, id: String) {
@@ -520,6 +528,9 @@ impl Engine {
     /// L'elenco delle app e il nome dell'uscita non stanno qui: le app sono già le loro icone
     /// sotto il grafico, l'uscita (con il suo formato) è nel pannello delle impostazioni.
     pub fn status_text(&self) -> String {
+        if self.compare {
+            return t("Confronto: stai sentendo l'audio originale").to_string();
+        }
         if self.s.bypass {
             return t("EQ spento: senti l'audio originale").to_string();
         }
@@ -705,7 +716,7 @@ impl Engine {
             p.preamp = profile_preamp(&p, &self.s);
             p.auto_preamp = false;
         }
-        let bypass = self.s.bypass || p.off;
+        let bypass = self.s.bypass || self.compare || p.off;
         self.applier.apply(p, bypass);
     }
 
@@ -730,6 +741,20 @@ impl Engine {
         let Some(i) = find_index(&self.s, Some(name)) else { return };
         let real = self.s.profiles[i].name.clone();
         self.selected = real.clone();
+        // un profilo di una famiglia (es. Gray Zone · PvE e · PvP): sceglierlo lo fa anche suonare
+        // per le sue app, come «usa» o il tasto del profilo successivo. Si modifica quello che si sente
+        let fam_apps: Vec<String> = self.s.profiles[i]
+            .apps
+            .iter()
+            .filter(|a| family(&self.s, a).len() > 1 && self.s.chosen.get(*a) != Some(&real))
+            .cloned()
+            .collect();
+        if !fam_apps.is_empty() {
+            for a in fam_apps {
+                self.s.chosen.insert(a, real.clone());
+            }
+            self.after_apps_changed();
+        }
         if !self.s.auto_switch && self.s.manual_profile.as_ref() != Some(&real) {
             self.s.manual_profile = Some(real);
             self.evaluate(true);
@@ -882,15 +907,6 @@ impl Engine {
         self.save(false);
     }
 
-    pub fn set_default(&mut self, name: &str) {
-        let Some(i) = find_index(&self.s, Some(name)) else { return };
-        self.s.default_profile = self.s.profiles[i].name.clone();
-        self.push_engine();
-        self.evaluate(false);
-        self.save(false);
-        self.mark_changed();
-    }
-
     // ---------- modifiche, salvataggio e ripristino ----------
 
     pub fn dirty(&self) -> Vec<String> {
@@ -1027,8 +1043,17 @@ impl Engine {
     pub fn choose_for_app(&mut self, exe: &str, name: &str) {
         let Some(p) = family(&self.s, exe).into_iter().find(|p| p.name.to_lowercase() == name.to_lowercase()) else { return };
         let n = p.name.clone();
-        self.s.chosen.insert(exe.to_string(), n);
+        self.s.chosen.insert(exe.to_string(), n.clone());
+        self.follow_family(exe, &n);
         self.after_apps_changed();
+    }
+
+    /// la finestra mostrava un profilo della stessa famiglia: passa a quello che ora suona, così
+    /// curva e spettro sono quelli che senti
+    fn follow_family(&mut self, exe: &str, now: &str) {
+        if family(&self.s, exe).iter().any(|p| p.name == self.selected) {
+            self.selected = now.to_string();
+        }
     }
 
     /// Passa al profilo successivo della famiglia dell'app in primo piano (o, se in primo piano
@@ -1048,7 +1073,8 @@ impl Engine {
         let cur = crate::model::app_profile(&self.s, &exe).map(|p| p.name.clone()).unwrap_or_default();
         let i = fam.iter().position(|n| *n == cur).unwrap_or(0);
         let next = fam[(i + 1) % fam.len()].clone();
-        self.s.chosen.insert(exe, next.clone());
+        self.s.chosen.insert(exe.clone(), next.clone());
+        self.follow_family(&exe, &next);
         self.after_apps_changed();
         Some(next)
     }
@@ -1100,6 +1126,21 @@ impl Engine {
         self.apply_now();
         self.save(true);
         self.mark_changed();
+    }
+
+    /// confronto A/B: `true` finché tieni premuto il pulsante (o il tasto), poi torna il profilo.
+    /// Come l'EQ spento, ma non si salva e non cambia l'interruttore
+    pub fn set_compare(&mut self, on: bool) {
+        if self.compare == on {
+            return;
+        }
+        self.compare = on;
+        self.evaluate(true);
+        self.mark_changed();
+    }
+
+    pub fn compare_on(&self) -> bool {
+        self.compare
     }
 
     pub fn set_bypass(&mut self, on: bool) {
@@ -1227,8 +1268,7 @@ mod tests {
         e.start();
         assert_eq!(e.active, "Predefinito");
 
-        let mut snap = AppSnapshot::default();
-        snap.foreground = Some("cs2.exe".into());
+        let mut snap = AppSnapshot { foreground: Some("cs2.exe".into()), ..Default::default() };
         snap.running.insert("cs2.exe".into());
         e.on_snapshot(snap);
         assert_eq!(e.active, "Gioco");
@@ -1245,8 +1285,7 @@ mod tests {
             "DefaultProfile": "Predefinito",
         }));
         e.start();
-        let mut snap = AppSnapshot::default();
-        snap.foreground = Some("".into());
+        let mut snap = AppSnapshot { foreground: Some("".into()), ..Default::default() };
         snap.playing.insert("spotify.exe".into());
         snap.running.insert("spotify.exe".into());
         e.on_snapshot(snap);
@@ -1270,8 +1309,7 @@ mod tests {
         let mut e = Engine::new(sanitize_settings(Some(&raw)), platform(Some(per_app)), None);
         e.start();
 
-        let mut snap = AppSnapshot::default();
-        snap.foreground = Some("spotify.exe".into());
+        let mut snap = AppSnapshot { foreground: Some("spotify.exe".into()), ..Default::default() };
         snap.running.insert("spotify.exe".into());
         snap.running.insert("msedge.exe".into());
         e.on_snapshot(snap);
@@ -1303,8 +1341,7 @@ mod tests {
         let mut e = Engine::new(sanitize_settings(Some(&raw)), platform(Some(per_app)), None);
         e.start();
         e.window_focused = true;
-        let mut snap = AppSnapshot::default();
-        snap.foreground = Some("spotify.exe".into());
+        let mut snap = AppSnapshot { foreground: Some("spotify.exe".into()), ..Default::default() };
         snap.running.insert("spotify.exe".into());
         e.on_snapshot(snap);
         assert_eq!(e.selected, "Predefinito");
@@ -1320,8 +1357,7 @@ mod tests {
         e.start();
         e.select("Gioco");
         assert_eq!(e.active, "Gioco");
-        let mut snap = AppSnapshot::default();
-        snap.foreground = Some("altro.exe".into());
+        let snap = AppSnapshot { foreground: Some("altro.exe".into()), ..Default::default() };
         e.on_snapshot(snap);
         assert_eq!(e.active, "Gioco");
     }
@@ -1545,8 +1581,7 @@ mod tests {
         });
         let mut e = Engine::new(sanitize_settings(Some(&raw)), platform(Some(per_app)), None);
         e.start();
-        let mut snap = AppSnapshot::default();
-        snap.foreground = Some("cs2.exe".into());
+        let mut snap = AppSnapshot { foreground: Some("cs2.exe".into()), ..Default::default() };
         snap.running.insert("cs2.exe".into());
         e.on_snapshot(snap);
         assert_eq!(e.active, DEFAULT_PROFILE_NAME);
@@ -1558,6 +1593,50 @@ mod tests {
         e.start();
         e.set_bypass(true);
         assert_eq!(e.status_text(), "EQ spento: senti l'audio originale");
+    }
+
+    /// confronto A/B: finché è premuto niente EQ (né base né canali), poi torna tutto; non tocca
+    /// l'interruttore salvato
+    #[test]
+    fn il_confronto_fa_sentire_l_originale_e_poi_torna() {
+        let mut e = engine_with(serde_json::json!({ "Profiles": [
+            { "Name": "Predefinito", "Bands": [{ "Freq": 1000.0, "Gain": 3.0, "Q": 1.0 }] },
+            { "Name": "Gioco", "Apps": ["cs2.exe"], "Bands": [{ "Freq": 100.0, "Gain": 4.0, "Q": 1.0 }] },
+        ]}));
+        e.start();
+        let prima = e.engine_config();
+        e.set_compare(true);
+        let ab = e.engine_config();
+        assert!(ab.base.is_none());
+        assert!(ab.channels.iter().all(|c| c.filters.is_empty() && c.gain == 0.0));
+        assert!(e.status_text().starts_with("Confronto"));
+        assert!(!e.s.bypass);
+        e.set_compare(false);
+        let dopo = e.engine_config();
+        assert_eq!(dopo.base.is_some(), prima.base.is_some());
+        assert_eq!(dopo.channels.len(), prima.channels.len());
+    }
+
+    /// scegliere a mano un profilo della famiglia lo fa suonare per la sua app (come F7 o «usa»)
+    #[test]
+    fn scegliere_un_profilo_della_famiglia_lo_fa_suonare() {
+        let mut e = engine_with(serde_json::json!({ "Profiles": [
+            { "Name": "Predefinito" },
+            { "Name": "PvE", "Apps": ["gzw.exe"] },
+            { "Name": "PvP", "Apps": ["gzw.exe"] },
+            { "Name": "Musica", "Apps": ["spotify.exe"] },
+        ]}));
+        e.start();
+        assert_eq!(crate::model::app_profile(&e.s, "gzw.exe").map(|p| p.name.as_str()), Some("PvE"));
+        e.select("PvP");
+        assert_eq!(crate::model::app_profile(&e.s, "gzw.exe").map(|p| p.name.as_str()), Some("PvP"));
+        // e il contrario: «usa» su PvE mentre la finestra mostra PvP, la finestra lo segue
+        e.choose_for_app("gzw.exe", "PvE");
+        assert_eq!(e.selected, "PvE");
+        // un profilo senza famiglia non tocca le scelte
+        e.select("Musica");
+        assert_eq!(crate::model::app_profile(&e.s, "gzw.exe").map(|p| p.name.as_str()), Some("PvE"));
+        assert!(!e.s.chosen.contains_key("spotify.exe"));
     }
 
     #[test]
@@ -1609,8 +1688,7 @@ mod tests {
         assert_eq!(chan(&e), vec!["Gray Zone · PvP".to_string()]);
 
         // F7 col gioco in primo piano: si torna a PvE, e l'app passa in quel canale soltanto
-        let mut snap = AppSnapshot::default();
-        snap.foreground = Some("gzw.exe".into());
+        let mut snap = AppSnapshot { foreground: Some("gzw.exe".into()), ..Default::default() };
         snap.running.insert("gzw.exe".into());
         e.on_snapshot(snap);
         assert_eq!(e.cycle_foreground().as_deref(), Some("Gray Zone · PvE"));

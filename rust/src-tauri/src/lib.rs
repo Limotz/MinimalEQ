@@ -31,7 +31,7 @@ static BALLOON_SHOWN: AtomicBool = AtomicBool::new(false);
 
 /// Impostazioni nella stessa cartella della versione 1.x e della 2.0, così i profili
 /// esistenti si aprono senza conversioni: `%APPDATA%\MinimalEQ` su Windows.
-fn user_data_dir() -> PathBuf {
+pub(crate) fn user_data_dir() -> PathBuf {
     #[cfg(windows)]
     {
         if let Ok(appdata) = std::env::var("APPDATA") {
@@ -175,6 +175,15 @@ pub fn teardown(app: &AppHandle) {
     }
 }
 
+/// Riavvia MinimalEQ (VB-CABLE appena installato, aggiornamento). Profili salvati e audio
+/// rimesso com'era prima, come all'uscita. Va segnato che stiamo uscendo: altrimenti la richiesta
+/// di uscita che Tauri manda per riavviare verrebbe fermata (l'app resta nell'area di notifica).
+pub fn restart(app: &AppHandle) -> ! {
+    QUITTING.store(true, Ordering::SeqCst);
+    teardown(app);
+    app.restart()
+}
+
 pub fn quit(app: &AppHandle) {
     if QUITTING.swap(true, Ordering::SeqCst) {
         return;
@@ -207,7 +216,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, sc, ev| overlay::on_key(app, sc, ev))
+                .with_handler(overlay::on_key)
                 .build(),
         )
         .setup(|app| {
@@ -358,7 +367,6 @@ pub fn run() {
             commands::import_profiles,
             commands::rename,
             commands::remove,
-            commands::set_default,
             commands::set_profile_on,
             commands::edit,
             commands::add_apps,
@@ -366,11 +374,9 @@ pub fn run() {
             commands::app_catalog,
             commands::remove_app,
             commands::set_auto_switch,
-            commands::set_bypass,
             commands::set_look,
             commands::set_autostart,
             commands::backend_action,
-            commands::set_park_device,
             commands::set_output,
             commands::setup_action,
             commands::save_profile,
@@ -379,6 +385,9 @@ pub fn run() {
             commands::set_equal_loudness,
             commands::set_loudness,
             commands::set_tips,
+            commands::set_compare,
+            commands::export_diagnostics,
+            commands::set_app_name,
             commands::set_overlay,
             commands::set_keys,
             commands::overlay_ready,
@@ -386,7 +395,6 @@ pub fn run() {
             commands::pause_keys,
             commands::choose_for_app,
             commands::analysis_start_foreground,
-            commands::set_new_engine,
             commands::open_link,
             commands::analysis_apps,
             commands::analysis_start,

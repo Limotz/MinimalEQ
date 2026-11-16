@@ -47,9 +47,18 @@ export class AppInfo {
     } catch { /* niente di salvato */ }
   }
 
+  // nomi dati a mano (impostazioni «AppNames»): vincono sul catalogo
+  private custom: Record<string, string> = {};
+  setNames(names: Record<string, string>): void { this.custom = names; }
+
   look(exe: string): AppLook {
-    return this.map.get(exe) ?? { name: prettyExe(exe), icon: null };
+    const l = this.map.get(exe) ?? { name: prettyExe(exe), icon: null };
+    const mine = this.custom[exe];
+    return mine ? { name: mine, icon: l.icon } : l;
   }
+
+  /** il nome che l'app avrebbe senza quello dato a mano */
+  autoName(exe: string): string { return this.map.get(exe)?.name ?? prettyExe(exe); }
 
   known(exe: string): boolean { return this.map.has(exe); }
 

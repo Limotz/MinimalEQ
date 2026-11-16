@@ -42,6 +42,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Importa profili", "Import profiles"),
     ("Installa", "Install"),
     ("Installato · tutto l'audio del PC passa da MinimalEQ.", "Installed · all of the PC's audio goes through MinimalEQ."),
+    ("Installato. MinimalEQ si riavvia tra qualche secondo per usarlo…", "Installed. MinimalEQ will restart in a few seconds to use it…"),
     ("Installazione in corso… premi Sì / Installa se Windows lo chiede.", "Installing… press Yes / Install if Windows asks."),
     ("Installazione non riuscita. Riprova.", "Installation failed. Try again."),
     ("Installazione non riuscita: {why}", "Installation failed: {why}"),
@@ -100,4 +101,7 @@ pub const EN: &[(&str, &str)] = &[
     ("voce o podcast", "voice or podcast"),
     ("{key} è già usato da un altro programma", "{key} is already used by another program"),
     ("{key} è usato due volte", "{key} is used twice"),
+    ("Confronto: stai sentendo l'audio originale", "Comparing: you're hearing the original audio"),
+    ("Esporta diagnostica", "Export diagnostics"),
+    ("File di testo", "Text file"),
 ];

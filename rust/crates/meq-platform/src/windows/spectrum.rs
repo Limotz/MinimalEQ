@@ -3,6 +3,7 @@
 //! - motore nuovo acceso: l'uscita predefinita è CABLE (senza EQ), quindi il motore passa qui il
 //!   suono finale, o solo le app del profilo mostrato nella finestra (`FEED`);
 //! - altrimenti: cattura (loopback) dell'uscita predefinita, già con l'EQ di Equalizer APO.
+//!
 //! Solo lettura: niente viene cambiato.
 
 use super::excl::wasapi::{self, Com};

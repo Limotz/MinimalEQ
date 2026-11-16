@@ -329,8 +329,8 @@ impl BandAnalyzer {
         if self.frames == 0 {
             return s;
         }
-        for b in 0..10 {
-            s[b] = self.shape_sum[b] / self.frames as f64;
+        for (v, sum) in s.iter_mut().zip(&self.shape_sum) {
+            *v = sum / self.frames as f64;
         }
         let mid = (s[3] + s[4] + s[5] + s[6] + s[7]) / 5.0;
         for v in s.iter_mut() {
@@ -377,9 +377,9 @@ impl BandAnalyzer {
         let mut band = [0.0f64; 10];
         let mut total = 0.0;
         let hz = RATE as f64 / N as f64;
-        for b in 0..10 {
+        for (b, slot) in band.iter_mut().enumerate() {
             let s: f64 = (self.lo[b]..=self.hi[b]).map(|k| self.re[k] * self.re[k] + self.im[k] * self.im[k]).sum();
-            band[b] = s;
+            *slot = s;
             total += s;
         }
         if total <= 0.0 {
@@ -387,8 +387,8 @@ impl BandAnalyzer {
             return;
         }
         self.frames += 1;
-        for b in 0..10 {
-            let db = 10.0 * (band[b] / total + 1e-12).log10();
+        for (b, &e) in band.iter().enumerate() {
+            let db = 10.0 * (e / total + 1e-12).log10();
             self.shape_sum[b] += db;
             self.live[b] = self.live[b] * 0.6 + db * 0.4;
         }
@@ -857,6 +857,8 @@ mod tests {
 
     /// Le misure dei campioni veri registrati per la taratura (12/11/2026):
     /// (nome, programma, hits, width, flat, stab, beat, pauses, sub, riconoscimento atteso)
+    // un audiolibro misura 3.14 colpi al secondo: non è pi greco
+    #[allow(clippy::approx_constant)]
     const SAMPLES: &[(&str, AppKind, [f64; 7], &str)] = &[
         ("harry potter, azione", AppKind::Video, [0.25, 0.502, 0.057, 0.690, 0.067, 0.000, -5.0], "film o serie"),
         ("the lioness, azione", AppKind::Video, [1.09, 0.097, 0.065, 0.655, 0.041, 0.017, 8.9], "film o serie"),

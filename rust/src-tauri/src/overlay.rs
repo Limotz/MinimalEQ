@@ -94,7 +94,7 @@ fn keep_on_top(app: &AppHandle) {
 /// e si dice quale non va
 pub fn register(app: &AppHandle, keys: &HotKeys) -> Result<(), String> {
     let mut parsed = Vec::new();
-    for (k, action) in [(&keys.panel, "panel"), (&keys.start, "start"), (&keys.create, "create"), (&keys.cancel, "cancel"), (&keys.cycle, "cycle")] {
+    for (k, action) in [(&keys.panel, "panel"), (&keys.start, "start"), (&keys.create, "create"), (&keys.cancel, "cancel"), (&keys.cycle, "cycle"), (&keys.compare, "compare")] {
         if k.is_empty() {
             continue;
         }
@@ -116,7 +116,7 @@ pub fn register(app: &AppHandle, keys: &HotKeys) -> Result<(), String> {
             for s in old {
                 let _ = gs.register(s);
             }
-            let name = [&keys.panel, &keys.start, &keys.create, &keys.cancel, &keys.cycle]
+            let name = [&keys.panel, &keys.start, &keys.create, &keys.cancel, &keys.cycle, &keys.compare]
                 .into_iter()
                 .find(|k| k.parse::<Shortcut>().ok() == Some(*sc))
                 .cloned()
@@ -130,11 +130,20 @@ pub fn register(app: &AppHandle, keys: &HotKeys) -> Result<(), String> {
 
 /// Un tasto rapido premuto: lo si passa alla pagina dell'overlay
 pub fn on_key(app: &AppHandle, sc: &Shortcut, ev: ShortcutEvent) {
+    let action = KEYS.lock().iter().find(|(s, _)| s == sc).map(|(_, a)| *a);
+    let Some(a) = action else { return };
+    // confronto A/B: premuto = audio originale, lasciato = torna il profilo
+    if a == "compare" {
+        if let Some(shared) = app.try_state::<Shared>() {
+            let shared = (*shared).clone();
+            shared.lock().engine.set_compare(ev.state() == ShortcutState::Pressed);
+            crate::emit::state(app, &shared);
+        }
+        return;
+    }
     if ev.state() != ShortcutState::Pressed {
         return;
     }
-    let action = KEYS.lock().iter().find(|(s, _)| s == sc).map(|(_, a)| *a);
-    let Some(a) = action else { return };
     note(&format!("tasto rapido: {a}"));
     // profilo successivo della famiglia del gioco: lo fa il nativo, l'overlay lo vede dallo
     // stato (si riallarga col nome nuovo)
@@ -183,7 +192,7 @@ pub fn start(app: &AppHandle, shared: &Shared) {
     if register(app, &def).is_ok() {
         shared.lock().engine.set_keys(def);
     } else {
-        let _ = register(app, &HotKeys { panel: String::new(), start: String::new(), create: String::new(), cancel: String::new(), cycle: String::new() });
+        let _ = register(app, &HotKeys { panel: String::new(), start: String::new(), create: String::new(), cancel: String::new(), cycle: String::new(), compare: String::new() });
     }
 }
 

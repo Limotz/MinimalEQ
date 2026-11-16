@@ -175,8 +175,11 @@ fn full_path(pid: u32) -> Option<PathBuf> {
 // ---------- icone ----------
 
 /// le icone non cambiano finché l'eseguibile resta lo stesso: si rifanno solo se il file cambia
+/// eseguibile → (data di modifica, icona in PNG base64)
+type IconCache = HashMap<PathBuf, (Option<SystemTime>, Option<String>)>;
+
 fn icon_cached(path: &Path) -> Option<String> {
-    static CACHE: OnceLock<Mutex<HashMap<PathBuf, (Option<SystemTime>, Option<String>)>>> = OnceLock::new();
+    static CACHE: OnceLock<Mutex<IconCache>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     let mtime = std::fs::metadata(path).and_then(|m| m.modified()).ok();
     if let Some((t, icon)) = cache.lock().get(path) {

@@ -42,7 +42,7 @@ let created = '';
 const menuOpen = () => $('panel').hidden !== true;
 /** nomi veri delle app (dal catalogo: "Ready Or Not" invece di "readyornotsteam-win64-shipping.exe") */
 const names = new Map<string, string>();
-const niceName = (exe: string): string => names.get(exe) ?? prettyExe(exe);
+const niceName = (exe: string): string => st?.settings.AppNames[exe] ?? names.get(exe) ?? prettyExe(exe);
 async function learnName(exe: string): Promise<void> {
   if (names.has(exe)) return;
   try {
@@ -170,7 +170,7 @@ function drawIndicator(): string | null {
 function renderKeys(): void {
   if (!st) return;
   const k = st.settings.Keys;
-  for (const [id, key] of [['kCycle', k.Cycle], ['kStart', k.Start], ['kCreate', k.Create], ['kCancel', k.Cancel], ['kPanel', k.Panel]] as const) {
+  for (const [id, key] of [['kCycle', k.Cycle], ['kCompare', k.Compare], ['kStart', k.Start], ['kCreate', k.Create], ['kCancel', k.Cancel], ['kPanel', k.Panel]] as const) {
     $(id).textContent = key;
     $(id).parentElement!.classList.toggle('none', key === '');
   }

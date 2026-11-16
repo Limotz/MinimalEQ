@@ -79,7 +79,7 @@ so the page needs no network. Regenerate them from the repo root:
 ```bash
 node -e 'const fs=require("fs");
  const f=fs.readFileSync("rust/ui/renderer/fonts/quicksand-latin-wght-normal.woff2").toString("base64");
- const l=fs.readFileSync("logo (1).png").toString("base64");
+ const l=fs.readFileSync("marketing/logo.png").toString("base64");
  fs.writeFileSync("marketing/assets.css",`@font-face{font-family:"Quicksand";font-weight:300 700;src:url(data:font/woff2;base64,${f}) format("woff2-variations");}`);
  fs.writeFileSync("marketing/assets.js",`window.LOGO="data:image/png;base64,${l}";`);'
 ```

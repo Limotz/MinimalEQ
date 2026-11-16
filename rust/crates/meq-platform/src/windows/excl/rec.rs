@@ -2,6 +2,7 @@
 //! motore salva per 3 minuti due WAV accanto alle impostazioni:
 //! - `rec-tutto.wav`: l'audio di TUTTO come arriva da Windows (prima delle correzioni per app);
 //! - `rec-uscita.wav`: quello che va al DAC.
+//!
 //! Il thread audio copia solo i blocchi in una coda; scrive su disco un thread a parte.
 
 use crate::excl::log;

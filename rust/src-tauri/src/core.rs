@@ -82,9 +82,7 @@ impl Core {
 
     pub fn state(&self) -> AppState {
         let e = &self.engine;
-        // motore nuovo sempre acceso su Windows: l'interfaccia lo vede acceso
-        let mut settings = e.s.clone();
-        settings.new_engine = e.new_engine_on();
+        let settings = e.s.clone();
         AppState {
             version: env!("CARGO_PKG_VERSION").to_string(),
             platform: PLATFORM,

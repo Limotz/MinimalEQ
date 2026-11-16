@@ -15,7 +15,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_updater::UpdaterExt;
 
-/// canale verso l'interfaccia: gemello di `CH.update` in `rust/ui/shared/api.ts`
+/// canale verso l'interfaccia: lo ascolta `onUpdate` in `rust/ui/bridge.ts`
 pub const UPDATE: &str = "meq:update";
 
 /// Il primo controllo arriva tardi: all'avvio contano l'audio e la finestra, non questo.
@@ -291,6 +291,8 @@ pub fn install(app: &AppHandle) {
             return;
         }
         // in modalità "passive" l'installer chiude l'app da sé; se torna qui ci pensiamo noi
+        // (già sistemato tutto sopra: basta dire che stiamo uscendo, se no il riavvio si ferma)
+        crate::QUITTING.store(true, Ordering::SeqCst);
         app.restart();
     });
 }

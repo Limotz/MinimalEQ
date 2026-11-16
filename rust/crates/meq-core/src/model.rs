@@ -96,9 +96,6 @@ pub struct Settings {
     pub output: Option<String>,
     /// spettro audio dal vivo dietro la curva
     pub spectrum: bool,
-    /// motore nuovo: uscita vera in modalità esclusiva (docs/motore-esclusivo.md)
-    #[serde(rename = "NewEngine")]
-    pub new_engine: bool,
     /// volume uguale: i profili col preamp automatico suonano tutti forte uguale (`dsp::profile_preamp`)
     #[serde(default)]
     pub equal_loudness: bool,
@@ -122,6 +119,10 @@ pub struct Settings {
     /// qui il profilo scelto per ciascuna. Senza scelta vale il primo che la contiene
     #[serde(default)]
     pub chosen: std::collections::BTreeMap<String, String>,
+    /// Nomi dati a mano alle app ("Gray Zone Warfare" invece di "gzwclientsteam-win64-shipping"),
+    /// per quelle che il catalogo non conosce: titolo della famiglia, chip, overlay
+    #[serde(default)]
+    pub app_names: std::collections::BTreeMap<String, String>,
 }
 
 /// I profili a cui è collegata un'app: la sua "famiglia", nell'ordine dell'elenco
@@ -158,11 +159,14 @@ pub struct HotKeys {
     /// passa al profilo successivo dell'app in primo piano (se ne ha più di uno)
     #[serde(default)]
     pub cycle: String,
+    /// confronto A/B: tenuto premuto fa sentire l'audio originale
+    #[serde(default)]
+    pub compare: String,
 }
 
 impl Default for HotKeys {
     fn default() -> Self {
-        Self { panel: "F8".into(), start: "F9".into(), create: "F10".into(), cancel: "F11".into(), cycle: "F7".into() }
+        Self { panel: "F8".into(), start: "F9".into(), create: "F10".into(), cancel: "F11".into(), cycle: "F7".into(), compare: "F6".into() }
     }
 }
 
@@ -191,6 +195,7 @@ fn sanitize_keys(v: Option<&Value>) -> HotKeys {
         create: k("Create", d.create.clone()),
         cancel: k("Cancel", d.cancel.clone()),
         cycle: k("Cycle", d.cycle.clone()),
+        compare: k("Compare", d.compare.clone()),
     }
 }
 
@@ -537,7 +542,6 @@ pub fn sanitize_settings(raw: Option<&Value>) -> Settings {
             .map(|x| x.to_string()),
         // spento di serie: lo accendi tu (MinimalEQ è pensato anche per giocare: zero lavoro inutile)
         spectrum: r.get("Spectrum") == Some(&Value::Bool(true)),
-        new_engine: r.get("NewEngine") == Some(&Value::Bool(true)),
         // spento di serie: abbassa un po' tutti i profili, lo accendi tu
         equal_loudness: r.get("EqualLoudness") == Some(&Value::Bool(true)),
         loudness: r.get("Loudness") == Some(&Value::Bool(true)),
@@ -546,6 +550,7 @@ pub fn sanitize_settings(raw: Option<&Value>) -> Settings {
         overlay: r.get("Overlay") != Some(&Value::Bool(false)),
         keys: sanitize_keys(r.get("Keys")),
         chosen: Default::default(),
+        app_names: Default::default(),
     };
     let list: Vec<&Value> = match r.get("Profiles") {
         Some(Value::Array(a)) => a.iter().take(limits::MAX_PROFILES).collect(),
@@ -616,6 +621,12 @@ pub fn sanitize_settings(raw: Option<&Value>) -> Settings {
                 let n = p.name.clone();
                 s.chosen.insert(exe, n);
             }
+        }
+    }
+    if let Some(Value::Object(m)) = r.get("AppNames") {
+        for (exe, v) in m.iter().take(limits::MAX_PROFILES * limits::MAX_APPS) {
+            let (Some(exe), Some(name)) = (clean_app(exe), as_str(Some(v)).and_then(clean_name)) else { continue };
+            s.app_names.insert(exe, name);
         }
     }
     s
@@ -692,6 +703,21 @@ mod tests {
         let s = sanitize_settings(Some(&raw));
         assert_eq!(s.default_profile, DEFAULT_PROFILE_NAME);
         assert_eq!(s.manual_profile.as_deref(), Some(DEFAULT_PROFILE_NAME));
+    }
+
+    /// i nomi dati a mano alle app: chiave ripulita come le app collegate, nome senza spazi ai
+    /// bordi; quelli vuoti si scartano
+    #[test]
+    fn i_nomi_delle_app_si_leggono_ripuliti() {
+        let raw = serde_json::json!({
+            "AppNames": { "C:\\Giochi\\MSEDGE.EXE": "  Microsoft Edge ", "vuota.exe": "   ", "n.exe": 3 },
+        });
+        let s = sanitize_settings(Some(&raw));
+        assert_eq!(s.app_names.get("msedge.exe").map(String::as_str), Some("Microsoft Edge"));
+        assert_eq!(s.app_names.len(), 1);
+        // e tornano uguali nel file
+        let back = serde_json::to_value(&s).unwrap();
+        assert_eq!(back["AppNames"]["msedge.exe"], "Microsoft Edge");
     }
 
     #[test]

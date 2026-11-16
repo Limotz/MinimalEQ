@@ -79,13 +79,6 @@ pub fn duplicate(app: AppHandle, shared: State<'_, Shared>, name: String) -> R<(
 }
 
 #[tauri::command]
-pub fn set_default(app: AppHandle, shared: State<'_, Shared>, name: String) -> R<()> {
-    shared.lock().engine.set_default(str_ok(&name)?);
-    emit::state(&app, &shared);
-    Ok(())
-}
-
-#[tauri::command]
 pub fn set_profile_on(app: AppHandle, shared: State<'_, Shared>, name: String, on: bool) -> R<()> {
     shared.lock().engine.set_profile_on(str_ok(&name)?, on);
     emit::state(&app, &shared);
@@ -204,6 +197,62 @@ pub async fn export_profile(app: AppHandle, shared: State<'_, Shared>, name: Str
             .set_title(tf("Esporta \"{name}\"", &[("name", &title)]))
             .add_filter(t("Profilo MinimalEQ"), &[PROFILE_FILE_EXT])
             .set_file_name(format!("{safe}.{PROFILE_FILE_EXT}"))
+            .blocking_save_file();
+        let Some(path) = file.and_then(|p| p.into_path().ok()) else { return };
+        if std::fs::write(&path, text).is_err() {
+            dialogs::info(
+                &core,
+                &app,
+                t("Esportazione non riuscita"),
+                t("Non è stato possibile scrivere il file in quella cartella. Prova a salvarlo altrove."),
+            );
+        }
+    })
+    .await
+}
+
+/// Un file di testo con tutto quello che serve per capire un problema: versione, stato del
+/// motore, impostazioni e la coda del registro. Lo salvi dove vuoi e lo mandi a chi ti aiuta.
+#[tauri::command]
+pub async fn export_diagnostics(app: AppHandle, shared: State<'_, Shared>) -> R<()> {
+    let core = shared.inner().clone();
+    blocking(move || {
+        let dir = crate::user_data_dir();
+        let (status, per_app) = {
+            let c = core.lock();
+            (c.engine.status_text(), serde_json::to_string_pretty(&c.engine.per_app()).unwrap_or_default())
+        };
+        // un registro interrotto a metà (PC bloccato o spento di colpo) può avere dei caratteri
+        // nulli: via, così il file resta testo per qualsiasi programma
+        let read = |name: &str| {
+            std::fs::read(dir.join(name))
+                .map(|b| String::from_utf8_lossy(&b).replace('\0', ""))
+                .unwrap_or_else(|_| "(non c'è)".into())
+        };
+        // del registro basta la fine: è lì che c'è il problema di adesso
+        let tail = |name: &str, n: usize| {
+            let all = read(name);
+            let lines: Vec<&str> = all.lines().collect();
+            lines[lines.len().saturating_sub(n)..].join("\r\n")
+        };
+        let mut text = String::new();
+        let mut section = |title: &str, body: &str| {
+            text.push_str(&format!("===== {title} =====\r\n{body}\r\n\r\n"));
+        };
+        section("MinimalEQ", &format!("versione {}\r\nsistema {} {}", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH));
+        section("stato", &status);
+        section("motore audio", &per_app);
+        section("settings.json", &read("settings.json"));
+        section("setup.json", &read("setup.json"));
+        section("real-output.txt", &read("real-output.txt"));
+        section("engine.log (ultime 2000 righe)", &tail("engine.log", 2000));
+        section("engine.log.old (ultime 300 righe)", &tail("engine.log.old", 300));
+        let file = app
+            .dialog()
+            .file()
+            .set_title(t("Esporta diagnostica"))
+            .add_filter(t("File di testo"), &["txt"])
+            .set_file_name("MinimalEQ-diagnostica.txt")
             .blocking_save_file();
         let Some(path) = file.and_then(|p| p.into_path().ok()) else { return };
         if std::fs::write(&path, text).is_err() {
@@ -373,13 +422,19 @@ pub fn set_auto_switch(app: AppHandle, shared: State<'_, Shared>, on: bool) {
     emit::state(&app, &shared);
 }
 
+/// nome dato a mano a un'app (titolo della famiglia); vuoto = quello automatico
 #[tauri::command]
-pub fn set_bypass(app: AppHandle, shared: State<'_, Shared>, on: bool) {
-    {
-        let mut c = shared.lock();
-        c.engine.set_bypass(on);
-        c.touch();
-    }
+pub fn set_app_name(app: AppHandle, shared: State<'_, Shared>, exe: String, name: String) -> R<()> {
+    let a = clean_app(&exe).ok_or("app non valida")?;
+    shared.lock().engine.set_app_name(&a, meq_core::model::clean_name(&name));
+    emit::state(&app, &shared);
+    Ok(())
+}
+
+/// confronto A/B: `true` finché tieni premuto il pulsante sul grafico
+#[tauri::command]
+pub fn set_compare(app: AppHandle, shared: State<'_, Shared>, on: bool) {
+    shared.lock().engine.set_compare(on);
     emit::state(&app, &shared);
 }
 
@@ -397,8 +452,10 @@ pub fn set_overlay(app: AppHandle, shared: State<'_, Shared>, on: bool) {
     emit::state(&app, &shared);
 }
 
-/// i tre tasti rapidi; se uno non si può usare restano quelli di prima e si dice perché
+/// i tasti rapidi; se uno non si può usare restano quelli di prima e si dice perché.
+/// Un argomento per tasto: è così che arrivano dalla pagina
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub fn set_keys(
     app: AppHandle,
     shared: State<'_, Shared>,
@@ -407,6 +464,7 @@ pub fn set_keys(
     create: String,
     cancel: String,
     cycle: String,
+    compare: String,
 ) -> R<()> {
     let clean = |k: &str| meq_core::model::clean_key(k).ok_or_else(|| tf("tasto non valido: {key}", &[("key", &k)]));
     let keys = meq_core::model::HotKeys {
@@ -415,6 +473,7 @@ pub fn set_keys(
         create: clean(&create)?,
         cancel: clean(&cancel)?,
         cycle: clean(&cycle)?,
+        compare: clean(&compare)?,
     };
     crate::overlay::register(&app, &keys)?;
     shared.lock().engine.set_keys(keys);
@@ -480,12 +539,6 @@ pub fn set_spectrum(app: AppHandle, shared: State<'_, Shared>, on: bool) {
 }
 
 #[tauri::command]
-pub fn set_new_engine(app: AppHandle, shared: State<'_, Shared>, on: bool) {
-    shared.lock().engine.set_new_engine(on);
-    emit::state(&app, &shared);
-}
-
-#[tauri::command]
 pub fn set_look(app: AppHandle, shared: State<'_, Shared>, theme: String, wave: String) -> R<()> {
     let t = match theme.as_str() {
         "dark" => ThemeName::Dark,
@@ -502,27 +555,6 @@ pub fn set_look(app: AppHandle, shared: State<'_, Shared>, theme: String, wave: 
         .set_look(t == ThemeName::Light, t == ThemeName::Oled, &wave);
     // icona della finestra, sfondo sotto la pagina e icona nell'area di notifica
     crate::apply_look(&app, shared.inner());
-    emit::state(&app, &shared);
-    Ok(())
-}
-
-#[tauri::command]
-pub fn set_park_device(app: AppHandle, shared: State<'_, Shared>, id: String) -> R<()> {
-    let v = str_ok(&id)?.to_string();
-    {
-        let mut c = shared.lock();
-        // solo un'uscita che esiste davvero e non è quella predefinita
-        let ok = c
-            .engine
-            .per_app()
-            .devices
-            .iter()
-            .any(|d| d.id == v && !d.default);
-        if !ok {
-            return Err("uscita non valida".into());
-        }
-        c.engine.set_park_device(v);
-    }
     emit::state(&app, &shared);
     Ok(())
 }

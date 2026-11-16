@@ -1,5 +1,5 @@
-//! Messaggi dal processo nativo all'interfaccia, sui nomi di canale elencati in `CH`
-//! (`rust/ui/shared/api.ts`): un posto solo dove sono scritti, da entrambe le parti.
+//! Messaggi dal processo nativo all'interfaccia. I nomi dei canali sono gli stessi che ascolta
+//! `rust/ui/bridge.ts` (`on('meq:…')`).
 
 use crate::core::Shared;
 use meq_core::api::{AnalysisMsg, DialogRequest};

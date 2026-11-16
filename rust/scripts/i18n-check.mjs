@@ -49,13 +49,13 @@ for (const f of walk(path.join(rust, 'ui'), ['.ts'])) {
   }
 }
 // testi che arrivano a t() da una costante (obiettivi, passi, zone, tipi di filtro, sezioni…)
-const CONST_FILES = ['ui/renderer/analysis.ts', 'ui/renderer/app.ts', 'ui/renderer/picker.ts', 'ui/shared/zones.ts', 'ui/shared/model.ts'];
+const CONST_FILES = ['ui/renderer/analysis.ts', 'ui/renderer/app.ts', 'ui/renderer/picker.ts', 'ui/renderer/tour.ts', 'ui/shared/zones.ts', 'ui/shared/model.ts'];
 const CONST_PATTERNS = [
   /\['(?:smart|balanced|competitive|cinematic|playlist)', ICONS\.\w+, '([^']*)', '((?:[^'\\]|\\.)*)'\]/g,
   /\['(?:choose|listen|result)', '([^']*)'\]/g,
   /(?:balanced|competitive|cinematic|playlist): '([^']*)'/g,
   /(?:call|mic|split): '([^']*)'/g,
-  /\['(?:Cycle|Panel|Start|Create|Cancel)', '((?:[^'\\]|\\.)*)'\]/g,
+  /\['(?:Cycle|Compare|Panel|Start|Create|Cancel)', '((?:[^'\\]|\\.)*)'\]/g,
   /settingsSection\(panel, '\w+', '([^']*)'/g,
   /section\('([^']*)'/g,
   /\['(?:dark|light|oled)', '([^']*)'\]/g,
@@ -63,6 +63,7 @@ const CONST_PATTERNS = [
   /(?:peak|lowshelf|highshelf|highpass|lowpass|notch): '([^']+)'/g,
   /label: '([^']*)' \}/g,
   /const PLAYLIST_HINT = '([^']*)'/g,
+  /^\s+title: '((?:[^'\\]|\\.)*)',\r?$/gm,
   /'(Avvia al login|Avvia all\\'accesso|Avvia con Windows)'/g,
   /'(TUTTE LE APP|APP INSTALLATE)'/g,
 ];

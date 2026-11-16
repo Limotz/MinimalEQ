@@ -14,7 +14,7 @@ use meq_core::model::CALL_APPS;
 use meq_core::platform::{EngineApp, EngineBase, EngineChannel, EngineSkipped, EngineStatus, EngineStatusCb};
 use parking_lot::{Condvar, Mutex};
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -200,7 +200,7 @@ impl NativeEngine {
 
 // ---------- uscita predefinita di prima ----------
 
-fn save_state(saved: &[Option<String>; 3], cable: &str, exe: &PathBuf) {
+fn save_state(saved: &[Option<String>; 3], cable: &str, exe: &Path) {
     let p = state_file();
     if let Some(d) = p.parent() {
         let _ = std::fs::create_dir_all(d);
@@ -218,7 +218,7 @@ fn save_state(saved: &[Option<String>; 3], cable: &str, exe: &PathBuf) {
 
 /// Rimette le uscite predefinite di prima (anche dopo una chiusura brusca: il file è rimasto).
 /// Un ruolo si rimette solo se adesso è ancora su CABLE: se nel frattempo l'hai cambiato tu, resta.
-pub fn restore_defaults(exe: &PathBuf) {
+pub fn restore_defaults(exe: &Path) {
     let p = state_file();
     if let Ok(text) = std::fs::read_to_string(&p) {
         let l: Vec<&str> = text.lines().collect();
@@ -243,7 +243,7 @@ pub fn restore_defaults(exe: &PathBuf) {
 /// Voce RunOnce "ripristino audio al prossimo accesso": se il PC si spegne di colpo con l'uscita
 /// predefinita su CABLE, al prossimo accesso MinimalEQ (`--restore`, senza finestra) la rimette
 /// com'era.
-fn run_once(exe: &PathBuf, on: bool) {
+fn run_once(exe: &Path, on: bool) {
     use windows::core::PCWSTR;
     use windows::Win32::System::Registry::{RegDeleteKeyValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ};
     let key = wasapi::wide(RUN_ONCE_KEY);

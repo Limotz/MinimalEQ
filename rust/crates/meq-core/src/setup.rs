@@ -70,6 +70,8 @@ pub struct SetupManager {
     engine_error: Option<String>,
     /// da quando si aspetta che il motore parta: dopo un po' non è più "un momento"
     waiting_since: Option<Instant>,
+    /// VB-CABLE appena installato: MinimalEQ sta per riavviarsi per usarlo
+    restarting: bool,
 }
 
 impl SetupManager {
@@ -88,6 +90,7 @@ impl SetupManager {
             fallback: None,
             engine_error: None,
             waiting_since: None,
+            restarting: false,
         };
         m.load();
         m
@@ -215,6 +218,14 @@ impl SetupManager {
         self.save();
     }
 
+    /// VB-CABLE installato: il motore lo vede bene solo ripartendo, quindi MinimalEQ si riavvia.
+    /// Prima lo dice nella configurazione; la prima configurazione automatica è comunque fatta.
+    pub fn restart_after_install(&mut self) {
+        self.auto = AutoState::Done;
+        self.save();
+        self.restarting = true;
+    }
+
     // ---------- esecuzione di un'azione ----------
 
     /// `false` = c'è già un'azione in corso
@@ -281,7 +292,17 @@ impl SetupManager {
         let err = self.errors.get(&SetupActionId::InstallCable).cloned();
 
         // 1) VB-CABLE: tutto l'audio del PC passa da qui prima di arrivare al motore
-        if let Some((SetupActionId::InstallCable, pct)) = self.busy {
+        if self.restarting {
+            steps.push(SetupStep {
+                id: SetupStepId::Cable,
+                state: SetupStepState::Done,
+                title: "VB-CABLE".into(),
+                detail: t("Installato. MinimalEQ si riavvia tra qualche secondo per usarlo…").into(),
+                progress: None,
+                optional: false,
+                action: None,
+            });
+        } else if let Some((SetupActionId::InstallCable, pct)) = self.busy {
             let detail = match pct {
                 Some(p) => tf("Download in corso… {p}%", &[("p", &p)]),
                 None => t("Installazione in corso… premi Sì / Installa se Windows lo chiede.").into(),
@@ -487,6 +508,20 @@ mod tests {
         // il motore parte: l'attesa riparte da zero
         m.set_engine(Some("Cuffie".into()), None, None);
         assert!(m.state().ready);
+    }
+
+    /// cavo appena installato: la configurazione dice che MinimalEQ si riavvia, e la prima
+    /// configurazione automatica non riparte al riavvio
+    #[test]
+    fn dopo_l_installazione_avvisa_del_riavvio() {
+        let mut m = SetupManager::new(true, tmp("r"));
+        m.on_sys(sys(false));
+        assert_eq!(m.maybe_auto(), Some(SetupActionId::InstallCable));
+        m.restart_after_install();
+        let s = &m.state().steps[0];
+        assert_eq!(s.state, SetupStepState::Done);
+        assert!(s.detail.contains("riavvia"), "dettaglio: {}", s.detail);
+        assert_eq!(m.maybe_auto(), None);
     }
 
     #[test]

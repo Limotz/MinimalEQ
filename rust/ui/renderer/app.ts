@@ -9,6 +9,7 @@ import { AnalysisDialog } from './analysis';
 import { AppPicker } from './picker';
 import { AppInfo } from './appinfo';
 import { MessageDialogs } from './dialog';
+import { Tour, tourSeen } from './tour';
 import { $, el, ICONS, pill, svgIcon } from './ui';
 import { setLang, shownName, t, translatePage } from '../shared/i18n';
 
@@ -41,6 +42,23 @@ const appInfo = new AppInfo(meq, () => st ? st.settings.Profiles.flatMap(p => p.
 const analysis = new AnalysisDialog(meq, () => st, appInfo);
 const picker = new AppPicker(meq, () => st, c => appInfo.absorb(c));
 const dialogs = new MessageDialogs(meq);
+// l'ultimo passo della guida apre le impostazioni su «Giochi e overlay»; chiudendo torna la
+// sezione che avevi aperta tu
+let tourPrevSection: SettingsSection | null | undefined;
+const tour = new Tour(() => st, {
+  open: what => {
+    // la finestra dell'analisi si sposta a destra: a sinistra c'è posto per la scheda della guida
+    if (what === 'analysis') { $('analysis').classList.add('tour-aside'); openAnalysis(); return; }
+    if (tourPrevSection === undefined) tourPrevSection = openSection;
+    setOpenSection('games');
+    openSettingsPanel();
+  },
+  close: what => {
+    if (what === 'analysis') { if (analysis.open) analysis.close(); $('analysis').classList.remove('tour-aside'); return; }
+    closeSettingsPanel();
+    if (tourPrevSection !== undefined) { setOpenSection(tourPrevSection); tourPrevSection = undefined; }
+  },
+});
 
 function openAnalysis(): void {
   closeProfilePanel();
@@ -80,6 +98,7 @@ function statusState(): 'ok' | 'off' | 'wait' | 'warn' {
 }
 
 function render(s: AppState): void {
+  appInfo.setNames(s.settings.AppNames);
   // mentre trascini un punto lo stato in arrivo aspetta: l'editor non deve saltare
   if (graph.dragging) { pendingState = s; return; }
   const prevSelected = st?.selected;
@@ -131,10 +150,20 @@ function render(s: AppState): void {
   renderChips();
   renderFooter();
   renderSetup();
-  if (!$('profilePanel').hidden && !renaming) buildProfilePanel();
+  if (!$('profilePanel').hidden && !renaming && !famRenaming) buildProfilePanel();
   if (!$('settingsPanel').hidden) buildSettingsPanel();
   analysis.onState();
   picker.onState();
+  maybeStartTour();
+}
+
+// la guida parte una volta sola, quando non c'è niente davanti: finita la configurazione audio
+// (o mentre il motore parte in sottofondo), senza analisi, selettore o messaggi aperti
+function maybeStartTour(): void {
+  if (tour.open || tourSeen() || !$('setup').hidden || setupDeferred) return;
+  if (analysis.open || picker.open || dialogs.open || !$('profilePanel').hidden || !$('settingsPanel').hidden) return;
+  // dopo il disegno: il buco si misura sugli elementi già al loro posto
+  requestAnimationFrame(() => { if (!tourSeen()) tour.start(); });
 }
 
 // cosa sta facendo il loudness, in parole (fumetto dell'interruttore)
@@ -413,6 +442,8 @@ function renderSetup(): void {
 // ---------- pannello profili ----------
 
 let renaming: string | null = null;
+// titolo di una famiglia in modifica (l'app): il pannello non si ridisegna sotto le dita
+let famRenaming: string | null = null;
 
 function placePanel(panel: HTMLElement, anchor: HTMLElement, alignRight: boolean): void {
   const r = anchor.getBoundingClientRect();
@@ -458,7 +489,7 @@ function buildProfilePanel(renameAfter?: string): void {
     members.forEach((m, i) => { placed.add(m.Name); entries.push({ p: m, fam: exe, head: i === 0 ? appInfo.look(exe).name : undefined }); });
   }
   for (const { p, fam, head } of entries) {
-    if (head) panel.appendChild(el('div', 'fam-head', head));
+    if (head && fam) panel.appendChild(famHead(fam, head));
     const row = el('div', 'row' + (p.Name === sel.Name ? ' sel' : '') + (fam ? ' fam' : ''));
     row.setAttribute('role', 'menuitem');
     row.tabIndex = 0;
@@ -512,6 +543,47 @@ function buildProfilePanel(renameAfter?: string): void {
   const pair = el('div', 'add-pair');
   pair.append(add, imp);
   panel.appendChild(pair);
+}
+
+// titolo di una famiglia: il nome dell'app, che si può cambiare (matita) per quelle che il
+// catalogo non conosce ("Msedge" → "Microsoft Edge"). Vuoto = torna quello automatico
+function famHead(exe: string, name: string): HTMLElement {
+  const head = el('div', 'fam-head');
+  const label = el('span', 'fam-name', name);
+  const pen = el('button', 'icon fam-edit');
+  pen.title = t('Rinomina {app}', { app: name });
+  pen.appendChild(svgIcon(ICONS.pen));
+  head.append(label, pen);
+  const edit = () => {
+    famRenaming = exe;
+    const input = el('input', 'rename fam-rename');
+    input.value = name;
+    input.maxLength = LIMITS.maxName;
+    input.spellcheck = false;
+    input.placeholder = appInfo.autoName(exe);
+    head.replaceChildren(input);
+    let done = false;
+    const finish = (save: boolean) => {
+      if (done) return;
+      done = true;
+      famRenaming = null;
+      const v = input.value.trim();
+      const p = save && v !== name ? meq.setAppName(exe, v === appInfo.autoName(exe) ? '' : v) : Promise.resolve();
+      void p.then(() => { if (!$('profilePanel').hidden) buildProfilePanel(); });
+    };
+    input.addEventListener('click', e => e.stopPropagation());
+    input.addEventListener('keydown', e => {
+      e.stopPropagation();
+      if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    });
+    input.addEventListener('blur', () => finish(true));
+    input.focus();
+    input.select();
+  };
+  pen.addEventListener('click', e => { e.stopPropagation(); edit(); });
+  label.addEventListener('dblclick', e => { e.stopPropagation(); edit(); });
+  return head;
 }
 
 function startPanelRename(row: HTMLElement, name: string): void {
@@ -587,6 +659,7 @@ function keysBox(): HTMLElement {
   const err = el('div', 'keys-err');
   const rows: [keyof HotKeys, string][] = [
     ['Cycle', 'Passa al profilo successivo'],
+    ['Compare', 'Confronto A/B (tieni premuto)'],
     ['Panel', 'Mostra / nascondi l\'analisi'], ['Start', 'Avvia l\'analisi'],
     ['Create', 'Ferma e crea il profilo'], ['Cancel', 'Annulla l\'analisi'],
   ];
@@ -622,7 +695,7 @@ function keysBox(): HTMLElement {
       b.classList.remove('wait');
       b.textContent = k || '—';
       // salvando i tasti si registrano di nuovo (anche se non vanno: tornano quelli di prima)
-      meq.setKeys(keys.Panel, keys.Start, keys.Create, keys.Cancel, keys.Cycle).catch((x: unknown) => {
+      meq.setKeys(keys.Panel, keys.Start, keys.Create, keys.Cancel, keys.Cycle, keys.Compare).catch((x: unknown) => {
         err.textContent = typeof x === 'string' ? x : t('Tasto non disponibile');
         b.textContent = st.settings.Keys[id] || '—';
         // tasto rifiutato (es. doppio): tornano attivi quelli salvati
@@ -708,6 +781,14 @@ function buildSettingsPanel(): void {
       t('Avvisi sotto il grafico quando alzi troppo le zone che affaticano l\'ascolto (2–6 kHz) o fanno fischiare le "s"')));
     body.appendChild(el('span', 'caps', t('AGGIORNAMENTI')));
     buildUpdates(body);
+    // in fondo, sotto gli aggiornamenti: la diagnostica (per chi ti aiuta) e la guida
+    const diag = el('button', 'opt', t('Esporta diagnostica…'));
+    diag.title = t('Salva un file di testo con versione, impostazioni e registro di MinimalEQ: mandalo a chi ti aiuta quando qualcosa non va');
+    diag.addEventListener('click', () => { closeSettingsPanel(); void meq.exportDiagnostics(); });
+    body.appendChild(diag);
+    const guide = el('button', 'opt', t('Rivedi la guida'));
+    guide.addEventListener('click', () => { closeSettingsPanel(); tour.start(); });
+    body.appendChild(guide);
   });
 
   // ---- audio: dove suona, VB-CABLE, spettro, loudness, configurazione ----
@@ -1015,13 +1096,14 @@ function wire(): void {
   $('saveBtn').addEventListener('click', save);
   $('revertBtn').addEventListener('click', revert);
   document.addEventListener('keydown', e => {
-    if (!(e.ctrlKey || e.metaKey) || e.altKey || !$('setup').hidden || analysis.open || picker.open) return;
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || !$('setup').hidden || analysis.open || picker.open || tour.open) return;
     const k = e.key.toLowerCase();
     if (k === 's') { e.preventDefault(); save(); }
     else if (k === 'z' && !(document.activeElement instanceof HTMLInputElement)) { e.preventDefault(); revert(); }
   });
 
   $('specBtn').addEventListener('click', () => void meq.setSpectrum(!st.settings.Spectrum));
+  wireCompare();
   meq.onSpectrum(levels => { if (st?.settings.Spectrum && specLive()) graph.setSpectrum(levels); });
   $('backendBtn').addEventListener('click', () => {
     if (setupPending()) openSetup();
@@ -1062,3 +1144,23 @@ async function init(): Promise<void> {
 }
 
 void init();
+
+// Confronto A/B: finché tieni premuto il pulsante sul grafico (o Spazio/Invio su di lui) senti
+// l'audio originale; lasciando torna il profilo. Niente si salva: è solo per ascoltare la differenza
+function wireCompare(): void {
+  const b = $<HTMLButtonElement>('abBtn');
+  let on = false;
+  const set = (v: boolean) => {
+    if (on === v) return;
+    on = v;
+    b.setAttribute('aria-pressed', String(v));
+    void meq.setCompare(v);
+  };
+  b.addEventListener('pointerdown', e => { if (e.button !== 0) return; b.setPointerCapture(e.pointerId); set(true); });
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) b.addEventListener(ev, () => set(false));
+  b.addEventListener('keydown', e => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); set(true); } });
+  b.addEventListener('keyup', e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); set(false); } });
+  b.addEventListener('blur', () => set(false));
+  // finestra che perde il fuoco a pulsante premuto: si torna sempre al profilo
+  window.addEventListener('blur', () => set(false));
+}
