@@ -102,6 +102,11 @@ const STEPS: Step[] = [
     text,
   })),
   {
+    target: () => $('hpBtn'),
+    title: 'Le tue cuffie',
+    text: () => t('Qui carichi la correzione del tuo modello di cuffie, presa da AutoEQ: raddrizza i loro difetti, sotto tutti i profili. Il pannello ti spiega i tre passi.'),
+  },
+  {
     // le impostazioni si aprono davvero, sulla sezione dei giochi: si vede dove sono i tasti
     target: () => $('settingsPanel'),
     opens: 'games',

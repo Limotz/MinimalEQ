@@ -123,6 +123,149 @@ pub struct Settings {
     /// per quelle che il catalogo non conosce: titolo della famiglia, chip, overlay
     #[serde(default)]
     pub app_names: std::collections::BTreeMap<String, String>,
+    /// correzione delle cuffie importata da AutoEQ: vale sotto tutti i profili
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headphones: Option<Headphones>,
+}
+
+/// La correzione di un modello di cuffie (file «ParametricEQ» di AutoEQ, formato Equalizer APO).
+/// Raddrizza i difetti delle cuffie; i profili ci vanno sopra, uguali per tutti
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "PascalCase")]
+pub struct Headphones {
+    pub name: String,
+    pub on: bool,
+    pub bands: Vec<Band>,
+}
+
+/// Legge un file di Equalizer APO / AutoEQ («ParametricEQ.txt»):
+///   Preamp: -6.4 dB
+///   Filter 1: ON LSC Fc 105 Hz Gain 5.5 dB Q 0.70
+///   Filter 2: ON PK Fc 2400 Hz Gain -3.1 dB Q 1.41
+/// Il preamp non serve: lo ricalcola MinimalEQ. None = non è un file di correzione
+pub fn parse_parametric_eq(text: &str) -> Option<Vec<Band>> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let l = line.trim();
+        if !l.to_lowercase().starts_with("filter") {
+            continue;
+        }
+        let Some((_, rest)) = l.split_once(':') else { continue };
+        let w: Vec<&str> = rest.split_whitespace().collect();
+        if w.first().map(|x| x.eq_ignore_ascii_case("on")) != Some(true) {
+            continue;
+        }
+        let Some(kind) = w.get(1).map(|x| x.to_uppercase()) else { continue };
+        let kind = match kind.as_str() {
+            "PK" | "PEQ" | "MODAL" => FilterKind::Peak,
+            "LS" | "LSC" | "LSQ" => FilterKind::LowShelf,
+            "HS" | "HSC" | "HSQ" => FilterKind::HighShelf,
+            "LP" | "LPQ" => FilterKind::LowPass,
+            "HP" | "HPQ" => FilterKind::HighPass,
+            "NO" => FilterKind::Notch,
+            _ => continue,
+        };
+        // il numero dopo una parola chiave ("Fc 105", "Gain -3.1", "Q 0.70")
+        let after = |key: &str| {
+            w.iter()
+                .position(|x| x.eq_ignore_ascii_case(key))
+                .and_then(|i| w.get(i + 1))
+                .and_then(|x| x.replace(',', ".").parse::<f64>().ok())
+                .filter(|v| v.is_finite())
+        };
+        let Some(freq) = after("Fc") else { continue };
+        let gain = after("Gain").unwrap_or(0.0);
+        let q = after("Q").unwrap_or(if kind == FilterKind::Peak { DEFAULT_Q } else { 0.71 });
+        let v = serde_json::json!({ "Freq": freq, "Gain": gain, "Q": q, "Type": kind });
+        out.push(clean_band(&v)?);
+        if out.len() > limits::MAX_BANDS {
+            return None;
+        }
+    }
+    if out.is_empty() {
+        return parse_autoeq_table(text);
+    }
+    Some(out)
+}
+
+/// La tabella dei filtri copiata da autoeq.app (scelto «EqualizerAPO ParametricEq»):
+///   Filter Type  Center frequency (Hz)  Q factor  Gain (dB)
+///   Low-shelf    105                    0.70      7.7
+///   Peaking      89                     0.52      -3.0
+/// Le celle possono arrivare separate da tab, spazi o a capo: conta l'ordine tipo, frequenza, Q, guadagno
+fn parse_autoeq_table(text: &str) -> Option<Vec<Band>> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let num = |i: usize| words.get(i).and_then(|x| x.replace(',', ".").parse::<f64>().ok()).filter(|v| v.is_finite());
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < words.len() {
+        let kind = match words[i].to_lowercase().as_str() {
+            "peaking" | "peak" => Some(FilterKind::Peak),
+            "low-shelf" | "lowshelf" => Some(FilterKind::LowShelf),
+            "high-shelf" | "highshelf" => Some(FilterKind::HighShelf),
+            "low-pass" | "lowpass" => Some(FilterKind::LowPass),
+            "high-pass" | "highpass" => Some(FilterKind::HighPass),
+            _ => None,
+        };
+        if let (Some(kind), Some(freq), Some(q), Some(gain)) = (kind, num(i + 1), num(i + 2), num(i + 3)) {
+            let v = serde_json::json!({ "Freq": freq, "Gain": gain, "Q": q, "Type": kind });
+            out.push(clean_band(&v)?);
+            if out.len() > limits::MAX_BANDS {
+                return None;
+            }
+            i += 4;
+        } else {
+            i += 1;
+        }
+    }
+    if out.is_empty() {
+        return parse_graphic_table(text);
+    }
+    Some(out)
+}
+
+/// La tabella «10-band Graphic Eq» di autoeq.app: solo frequenza e guadagno
+///   Frequency (Hz)  Gain (dB)
+///   31              4.3
+///   63              0.2
+/// Diventano campane larghe un'ottava (Q 1.41), come le bande di partenza di MinimalEQ.
+/// Si legge solo se c'è l'intestazione: due numeri qualsiasi non bastano a fare una correzione
+fn parse_graphic_table(text: &str) -> Option<Vec<Band>> {
+    let low = text.to_lowercase();
+    if !(low.contains("frequency") && low.contains("gain")) {
+        return None;
+    }
+    let nums: Vec<f64> = text
+        .split_whitespace()
+        .filter_map(|x| x.replace(',', ".").parse::<f64>().ok())
+        .filter(|v| v.is_finite())
+        .collect();
+    let mut out = Vec::new();
+    for pair in nums.chunks_exact(2) {
+        let (freq, gain) = (pair[0], pair[1]);
+        if !(limits::FREQ_MIN..=limits::FREQ_MAX).contains(&freq) {
+            return None;
+        }
+        let v = serde_json::json!({ "Freq": freq, "Gain": gain, "Q": DEFAULT_Q });
+        out.push(clean_band(&v)?);
+        if out.len() > limits::MAX_BANDS {
+            return None;
+        }
+    }
+    (out.len() >= 3).then_some(out)
+}
+
+/// il nome delle cuffie dal nome del file: "Sennheiser HD 650 ParametricEQ.txt" → "Sennheiser HD 650"
+pub fn headphones_name(file: &str) -> String {
+    let base = file.rsplit(['\\', '/']).next().unwrap_or(file);
+    let base = base.strip_suffix(".txt").or_else(|| base.strip_suffix(".TXT")).unwrap_or(base);
+    let mut n = base.to_string();
+    for tail in [" ParametricEQ", " ParametricEq", " parametriceq", " FixedBandEQ", " GraphicEQ"] {
+        if let Some(x) = n.strip_suffix(tail) {
+            n = x.to_string();
+        }
+    }
+    clean_name(n.trim()).unwrap_or_else(|| "Cuffie".into())
 }
 
 /// I profili a cui è collegata un'app: la sua "famiglia", nell'ordine dell'elenco
@@ -417,6 +560,24 @@ pub fn clean_name(v: &str) -> Option<String> {
     }
 }
 
+/// L'ingresso stereo di VB-CABLE, quello su cui suonano le app. Di solito «CABLE Input»; appena
+/// installato, prima che Windows lo rinomini, «Speakers (VB-Audio Virtual Cable)». Mai «CABLE In
+/// 16 Ch», il cavo a 16 canali che il pacchetto installa accanto. 0 = il nome giusto, 1 = quello
+/// provvisorio, None = non è lui
+pub fn cable_input_rank(name: &str) -> Option<u8> {
+    let n = name.to_lowercase();
+    if n.contains("16 ch") || n.contains("16ch") {
+        return None;
+    }
+    if n.starts_with("cable input") {
+        Some(0)
+    } else if n.contains("vb-audio virtual cable") {
+        Some(1)
+    } else {
+        None
+    }
+}
+
 pub fn clean_app(v: &str) -> Option<String> {
     let base = v.rsplit(['\\', '/']).next().unwrap_or("");
     let a: String = base
@@ -551,6 +712,7 @@ pub fn sanitize_settings(raw: Option<&Value>) -> Settings {
         keys: sanitize_keys(r.get("Keys")),
         chosen: Default::default(),
         app_names: Default::default(),
+        headphones: None,
     };
     let list: Vec<&Value> = match r.get("Profiles") {
         Some(Value::Array(a)) => a.iter().take(limits::MAX_PROFILES).collect(),
@@ -621,6 +783,12 @@ pub fn sanitize_settings(raw: Option<&Value>) -> Settings {
                 let n = p.name.clone();
                 s.chosen.insert(exe, n);
             }
+        }
+    }
+    // correzione delle cuffie: nome, acceso o spento, filtri come quelli dei profili
+    if let Some(Value::Object(h)) = r.get("Headphones") {
+        if let (Some(name), Some(bands)) = (as_str(h.get("Name")).and_then(clean_name), h.get("Bands").and_then(clean_bands)) {
+            s.headphones = Some(Headphones { name, on: h.get("On") != Some(&Value::Bool(false)), bands });
         }
     }
     if let Some(Value::Object(m)) = r.get("AppNames") {
@@ -707,6 +875,55 @@ mod tests {
 
     /// i nomi dati a mano alle app: chiave ripulita come le app collegate, nome senza spazi ai
     /// bordi; quelli vuoti si scartano
+    #[test]
+    fn l_ingresso_di_vb_cable_si_riconosce_anche_appena_installato() {
+        assert_eq!(cable_input_rank("CABLE Input (VB-Audio Virtual Cable)"), Some(0));
+        assert_eq!(cable_input_rank("Speakers (VB-Audio Virtual Cable)"), Some(1));
+        assert_eq!(cable_input_rank("CABLE In 16 Ch (VB-Audio Virtual Cable)"), None);
+        assert_eq!(cable_input_rank("CABLE In 16ch (VB-Audio Virtual Cable)"), None);
+        assert_eq!(cable_input_rank("Realtek HD Audio 2nd output (Realtek(R) Audio)"), None);
+    }
+
+    #[test]
+    fn un_file_di_autoeq_diventa_una_correzione() {
+        let txt = "Preamp: -6.4 dB
+Filter 1: ON LSC Fc 105 Hz Gain 5.5 dB Q 0.70
+Filter 2: ON PK Fc 2400 Hz Gain -3.1 dB Q 1.41
+Filter 3: OFF PK Fc 3000 Hz Gain 2 dB Q 1
+Filter 4: ON HSC Fc 10000 Hz Gain -2.0 dB Q 0.70
+";
+        let b = parse_parametric_eq(txt).unwrap();
+        assert_eq!(b.len(), 3);
+        assert_eq!(b[0].kind, FilterKind::LowShelf);
+        assert_eq!((b[0].freq, b[0].gain, b[0].q), (105.0, 5.5, 0.7));
+        assert_eq!(b[1].kind, FilterKind::Peak);
+        assert_eq!(b[2].kind, FilterKind::HighShelf);
+        assert!(parse_parametric_eq("ciao").is_none());
+        // la tabella copiata dal sito, con tab o una cella per riga
+        let table = "Filter Type\tCenter frequency (Hz)\tQ factor\tGain (dB)\nLow-shelf\t105\t0.70\t7.7\nPeaking\t89\t0.52\t-3.0\nHigh-shelf\t10000\t0.70\t-1.4";
+        let t = parse_parametric_eq(table).unwrap();
+        assert_eq!(t.len(), 3);
+        assert_eq!((t[0].kind, t[0].freq, t[0].q, t[0].gain), (FilterKind::LowShelf, 105.0, 0.7, 7.7));
+        assert_eq!((t[1].kind, t[1].freq, t[1].q, t[1].gain), (FilterKind::Peak, 89.0, 0.52, -3.0));
+        let per_riga = table.replace('\t', "\n");
+        assert_eq!(parse_parametric_eq(&per_riga).unwrap().len(), 3);
+        // la tabella «10-band Graphic Eq»: frequenza e guadagno, campane d'ottava
+        let graphic = "Frequency (Hz)\tGain (dB)\n31\t4.3\n63\t0.2\n125\t-1.4\n250\t-3.5\n500\t1.9\n1000\t0.8\n2000\t2.0\n4000\t1.1\n8000\t-1.9\n16000\t-11.5";
+        let g = parse_parametric_eq(graphic).unwrap();
+        assert_eq!(g.len(), 10);
+        assert_eq!((g[0].kind, g[0].freq, g[0].gain), (FilterKind::Peak, 31.0, 4.3));
+        assert_eq!((g[9].freq, g[9].gain), (16000.0, -11.5));
+        // numeri senza intestazione non sono una correzione
+        assert!(parse_parametric_eq("31 4.3\n63 0.2\n125 -1.4").is_none());
+        assert_eq!(headphones_name("C:\\Download\\Sennheiser HD 650 ParametricEQ.txt"), "Sennheiser HD 650");
+        // e si legge dal file delle impostazioni
+        let raw = serde_json::json!({ "Headphones": { "Name": "HD 650", "On": false, "Bands": [{ "Freq": 105.0, "Gain": 5.5, "Q": 0.7, "Type": "lowshelf" }] } });
+        let s = sanitize_settings(Some(&raw));
+        let h = s.headphones.unwrap();
+        assert!(!h.on);
+        assert_eq!(h.bands[0].kind, FilterKind::LowShelf);
+    }
+
     #[test]
     fn i_nomi_delle_app_si_leggono_ripuliti() {
         let raw = serde_json::json!({

@@ -267,6 +267,86 @@ pub async fn export_diagnostics(app: AppHandle, shared: State<'_, Shared>) -> R<
     .await
 }
 
+// ---------- correzione delle cuffie (AutoEQ) ----------
+// MinimalEQ non contiene misure di cuffie: l'utente scarica la correzione del suo modello da
+// autoeq.app (formato Equalizer APO «ParametricEQ») e la importa qui.
+
+#[tauri::command]
+pub async fn import_headphones(app: AppHandle, shared: State<'_, Shared>) -> R<()> {
+    let core = shared.inner().clone();
+    blocking(move || {
+        let picked = app
+            .dialog()
+            .file()
+            .set_title(t("Importa la correzione delle cuffie"))
+            .add_filter(t("Correzione AutoEQ (ParametricEQ)"), &["txt"])
+            .blocking_pick_file();
+        let Some(path) = picked.and_then(|p| p.into_path().ok()) else { return };
+        // una correzione vera pesa meno di 1 KB
+        let text = std::fs::metadata(&path)
+            .ok()
+            .filter(|m| m.len() <= 64 * 1024)
+            .and_then(|_| std::fs::read(&path).ok())
+            .map(|b| String::from_utf8_lossy(&b).into_owned());
+        let bands = text.as_deref().and_then(meq_core::model::parse_parametric_eq);
+        let Some(bands) = bands else {
+            dialogs::info(
+                &core,
+                &app,
+                t("File non valido"),
+                t("Questo file non è una correzione di AutoEQ. Su autoeq.app scegli le tue cuffie, come formato «Equalizer APO ParametricEQ», e scarica il file .txt."),
+            );
+            return;
+        };
+        let name = meq_core::model::headphones_name(&path.to_string_lossy());
+        {
+            let mut c = core.lock();
+            c.engine.set_headphones(Some(meq_core::model::Headphones { name, on: true, bands }));
+            c.touch();
+        }
+        emit::state(&app, &core);
+    })
+    .await
+}
+
+/// il file trascinato sul riquadro del pannello cuffie: la pagina lo legge e manda nome e testo
+#[tauri::command]
+pub async fn drop_headphones(app: AppHandle, shared: State<'_, Shared>, file: String, text: String) -> R<()> {
+    let core = shared.inner().clone();
+    blocking(move || {
+        let bands = (text.len() <= 64 * 1024).then(|| meq_core::model::parse_parametric_eq(&text)).flatten();
+        let Some(bands) = bands else {
+            dialogs::info(
+                &core,
+                &app,
+                t("File non valido"),
+                t("Questo file non è una correzione di AutoEQ. Su autoeq.app scegli le tue cuffie, come formato «Equalizer APO ParametricEQ», e scarica il file .txt."),
+            );
+            return;
+        };
+        let name = meq_core::model::headphones_name(&file);
+        {
+            let mut c = core.lock();
+            c.engine.set_headphones(Some(meq_core::model::Headphones { name, on: true, bands }));
+            c.touch();
+        }
+        emit::state(&app, &core);
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn set_headphones_on(app: AppHandle, shared: State<'_, Shared>, on: bool) {
+    shared.lock().engine.set_headphones_on(on);
+    emit::state(&app, &shared);
+}
+
+#[tauri::command]
+pub fn remove_headphones(app: AppHandle, shared: State<'_, Shared>) {
+    shared.lock().engine.set_headphones(None);
+    emit::state(&app, &shared);
+}
+
 #[tauri::command]
 pub async fn import_profiles(app: AppHandle, shared: State<'_, Shared>) -> R<()> {
     let core = shared.inner().clone();
@@ -662,6 +742,7 @@ pub async fn setup_action(app: AppHandle, shared: State<'_, Shared>, id: SetupAc
 pub fn open_link(app: AppHandle, id: String) -> R<()> {
     match id.as_str() {
         "vb-cable" => crate::open_link_safe(&app, "https://vb-audio.com/Cable/"),
+        "autoeq" => crate::open_link_safe(&app, "https://autoeq.app/"),
         _ => return Err("indirizzo non valido".into()),
     }
     Ok(())

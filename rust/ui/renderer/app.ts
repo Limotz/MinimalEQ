@@ -152,6 +152,9 @@ function render(s: AppState): void {
   renderSetup();
   if (!$('profilePanel').hidden && !renaming && !famRenaming) buildProfilePanel();
   if (!$('settingsPanel').hidden) buildSettingsPanel();
+  if (!$('hpPanel').hidden) buildHpPanel();
+  // il pulsante delle cuffie si colora quando la correzione è accesa
+  $('hpBtn').classList.toggle('on', !!s.settings.Headphones?.On);
   analysis.onState();
   picker.onState();
   maybeStartTour();
@@ -836,6 +839,80 @@ function buildSettingsPanel(): void {
   });
 }
 
+// Cuffie: la correzione del proprio modello, presa da autoeq.app. MinimalEQ non contiene misure:
+// il pulsante con le cuffie (accanto all'analisi) apre un pannellino con i tre passi: il sito,
+// quale formato scegliere, il file da caricare. La correzione vale sotto tutti i profili
+function openHpPanel(): void {
+  closeProfilePanel();
+  closeSettingsPanel();
+  const panel = $('hpPanel');
+  buildHpPanel();
+  panel.hidden = false;
+  placePanel(panel, $('hpBtn'), true);
+  $('hpBtn').setAttribute('aria-expanded', 'true');
+}
+
+function closeHpPanel(): void {
+  $('hpPanel').hidden = true;
+  $('hpBtn').setAttribute('aria-expanded', 'false');
+}
+
+function buildHpPanel(): void {
+  const panel = $('hpPanel');
+  panel.replaceChildren(el('span', 'caps', t('LE TUE CUFFIE')));
+  const h = st.settings.Headphones;
+  if (h) {
+    // le cuffie caricate: interruttore, nome e (passando sopra) la ✕ per toglierle
+    const row = el('div', 'hp-current');
+    const sw = el('label', 'toggle');
+    sw.title = t('Raddrizza i difetti delle tue cuffie (misure di AutoEQ). Vale sotto tutti i profili: con il confronto A/B senti la differenza');
+    const input = el('input');
+    input.type = 'checkbox';
+    input.checked = h.On;
+    input.addEventListener('change', () => void meq.setHeadphonesOn(input.checked));
+    sw.append(input, el('span', 'track'));
+    const x = el('button', 'hp-x', '✕');
+    x.type = 'button';
+    x.title = t('Togli la correzione');
+    x.setAttribute('aria-label', t('Togli la correzione'));
+    x.addEventListener('click', () => void meq.removeHeadphones());
+    row.append(sw, el('span', 'hp-name', h.Name), x);
+    panel.append(row, el('div', 'hp-sep'));
+  } else {
+    panel.appendChild(el('p', 'panel-note', t('Correggi i difetti delle tue cuffie con le misure di AutoEQ. La correzione vale sotto tutti i profili.')));
+  }
+  const step = (n: string, body: HTMLElement) => {
+    const row = el('div', 'hp-step');
+    row.append(el('span', 'hp-num', n), body);
+    panel.appendChild(row);
+  };
+  // 1: il sito, come link dentro la frase
+  const s1 = el('span', 'hp-text');
+  const link = el('button', 'hp-link', 'autoeq.app');
+  link.type = 'button';
+  link.addEventListener('click', () => void meq.openLink('autoeq'));
+  s1.append(t('Cerca il tuo modello su') + ' ', link);
+  step('1', s1);
+  step('2', el('span', 'hp-text', t('Scegli «EqualizerAPO ParametricEq» e scarica il profilo')));
+  // 3: il riquadro: ci si trascina il file, o si clicca per sceglierlo
+  const drop = el('button', 'hp-drop');
+  drop.type = 'button';
+  drop.title = t('Trascina qui il file scaricato, oppure clicca per sceglierlo');
+  drop.append(svgIcon(['M12 15V4', 'M7.5 8.5 12 4l4.5 4.5', 'M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3']), el('span', '', t('Trascina qui')));
+  drop.addEventListener('click', () => { closeHpPanel(); void meq.importHeadphones(); });
+  drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', e => {
+    e.preventDefault();
+    drop.classList.remove('over');
+    const f = e.dataTransfer?.files[0];
+    if (!f) return;
+    if (f.size > 64 * 1024) { void meq.dropHeadphones(f.name, ''); return; }
+    void f.text().then(text => meq.dropHeadphones(f.name, text)).catch(() => {});
+  });
+  step('3', drop);
+}
+
 // Loudness: "di solito ascolto", per chi tiene Windows al massimo e abbassa dentro le app
 // (quel volume MinimalEQ non lo vede). Vale il più alto tra questo e il volume di Windows
 function buildLoudnessLevel(panel: HTMLElement): void {
@@ -997,6 +1074,7 @@ function wire(): void {
     const tgt = e.target as Node;
     if (!$('profilePanel').hidden && !$('profilePanel').contains(tgt) && !$('profileBtn').contains(tgt)) closeProfilePanel();
     if (!$('settingsPanel').hidden && !$('settingsPanel').contains(tgt) && !$('gear').contains(tgt)) closeSettingsPanel();
+    if (!$('hpPanel').hidden && !$('hpPanel').contains(tgt) && !$('hpBtn').contains(tgt)) closeHpPanel();
   });
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape' || renaming || dialogs.open) return;
@@ -1005,8 +1083,9 @@ function wire(): void {
     if (!$('setup').hidden) { closeSetup(); return; }
     closeProfilePanel();
     closeSettingsPanel();
+    closeHpPanel();
   });
-  window.addEventListener('resize', () => { closeProfilePanel(); closeSettingsPanel(); });
+  window.addEventListener('resize', () => { closeProfilePanel(); closeSettingsPanel(); closeHpPanel(); });
   // la versione nuova trovata a finestra chiusa si annuncia quando la finestra torna davanti
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && announcePending && upd.phase === 'available') announce();
@@ -1040,6 +1119,7 @@ function wire(): void {
 
   // "Reset" azzera tutte le bande del profilo mostrato (resta da salvare: si può annullare)
   $('smartBtn').addEventListener('click', () => openAnalysis());
+  $('hpBtn').addEventListener('click', () => ($('hpPanel').hidden ? openHpPanel() : closeHpPanel()));
 
   $('resetBtn').addEventListener('click', () => {
     const bands: Band[] = sel.Bands.map(b => ({ ...b, Gain: 0, Q: DEFAULT_Q }));

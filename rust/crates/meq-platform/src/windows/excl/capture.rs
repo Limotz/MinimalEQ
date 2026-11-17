@@ -2,6 +2,7 @@
 //! una cattura per processo (Windows 10 2004+ / 11) per ogni app con un profilo (lei e i figli).
 
 use super::wasapi::{self, Com};
+use crate::excl::log;
 use crate::excl::ring::{Track, Writer};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{sync_channel, SyncSender};
@@ -105,6 +106,8 @@ pub fn start(track: Arc<Track>, master: Option<Arc<Track>>, exclude: bool, endpo
         let _com = Com::init();
         wasapi::mmcss("Audio");
         if let Err(e) = run(&t2, master, exclude, endpoint.as_deref()) {
+            // anche nel registro: la finestra lo mostra, ma la diagnostica deve poterlo vedere
+            log::add(format!("cattura di {}: {e}", t2.exe));
             *t2.error.lock() = Some(e);
         }
         t2.alive.store(false, Ordering::Release);

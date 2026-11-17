@@ -21,6 +21,28 @@ pub const MAX_SECONDS: f64 = 900.0;
 /// alzava gli acuti a tutto, e il preamp poi abbassava tutto il resto
 const REFERENCE: [f64; 10] = [-14.0, 1.0, 4.5, 5.5, 5.5, 1.0, -3.0, -9.0, -17.0, -25.5];
 
+/// Giochi e film non sono mixati come una canzone: hanno molti più acuti (gli sparatutto ~10 dB a
+/// 16 kHz). Confrontati con la musica sembravano "troppo brillanti" e l'analisi tagliava gli acuti a
+/// tutti, anche al profilo competitivo, che vuole proprio quelli. Ognuno si confronta con la media
+/// della sua categoria, misurata (17/11/2026) sui campioni:
+/// sparatutto competitivi e battle royale (16 clip)
+const REFERENCE_GAME_COMPETITIVE: [f64; 10] = [-5.5, 2.7, 3.7, 2.5, 1.6, 0.3, -1.1, -3.4, -7.1, -15.9];
+/// tutti gli altri giochi: storia, open-world, rpg, horror, tattici, corse, sport, strategia (81 clip)
+const REFERENCE_GAME_CINEMATIC: [f64; 10] = [-9.3, 1.4, 3.8, 3.9, 3.4, 1.1, -2.0, -6.5, -11.6, -23.3];
+/// film e serie (13 clip, senza documentari e scene di solo dialogo)
+const REFERENCE_FILM: [f64; 10] = [-3.4, 3.8, 3.9, 3.3, 3.3, 1.2, -1.7, -6.1, -12.1, -22.7];
+
+/// il riferimento giusto per l'obiettivo e per chi suona: la musica (e la voce) col suo, i
+/// giochi e i film col loro
+fn reference(goal: AnalysisGoal, kind: AppKind) -> &'static [f64; 10] {
+    match goal {
+        AnalysisGoal::Competitive => &REFERENCE_GAME_COMPETITIVE,
+        AnalysisGoal::Cinematic if kind == AppKind::Video => &REFERENCE_FILM,
+        AnalysisGoal::Cinematic => &REFERENCE_GAME_CINEMATIC,
+        _ => &REFERENCE,
+    }
+}
+
 /// Playlist: al massimo così su o giù (dB), perché il profilo vale per ogni genere che ascolti
 const PLAYLIST_LIMIT_DB: f64 = 3.0;
 
@@ -179,8 +201,12 @@ pub fn classify(kind: AppKind, t: &Traits) -> (AnalysisGoal, &'static str) {
 /// scambiava per competitivi. R6 è più pulito degli altri, ma ha colpi fittissimi.
 fn sounds_competitive(t: &Traits) -> bool {
     // fruscio forte e uniforme (vento e pioggia di Gray Zone, 0.19) non è uno sparatutto
-    let rough = t.flat >= 0.09 && t.flat < 0.16 && t.stab < 0.62 && t.pauses >= 0.03;
-    rough || (t.hits >= 1.4 && t.flat >= 0.06)
+    // senza pause (combattimento continuo) serve uno spettro che cambia ancora di più: Overwatch
+    // (stabilità 0.43) sì, gli scontri di Dead Space (0.58) no
+    let rough = t.flat >= 0.09 && t.flat < 0.16 && t.stab < 0.62 && (t.pauses >= 0.03 || t.stab < 0.5);
+    // quasi tutto silenzio con qualche suono isolato (Minecraft: 0.42) è un gioco tranquillo; gli
+    // sparatutto, anche i più silenziosi (R6, CS2), stanno sotto 0.3
+    (rough || (t.hits >= 1.4 && t.flat >= 0.06)) && t.pauses < 0.35
 }
 
 /// finestra corta per il carattere (~43 ms, un passo ogni ~21 ms)
@@ -532,9 +558,10 @@ impl BandAnalyzer {
             (goal, None)
         };
         let m = self.shape();
+        let reference = reference(goal, app_kind(exe));
         let mut diff = [0.0; 10];
         for b in 0..10 {
-            diff[b] = REFERENCE[b] - m[b];
+            diff[b] = reference[b] - m[b];
         }
         let anchor = (diff[3] + diff[4] + diff[5] + diff[6] + diff[7]) / 5.0;
         for d in diff.iter_mut() {
@@ -873,18 +900,66 @@ mod tests {
         ("need for speed, senza musica", AppKind::Other, [0.07, 0.028, 0.055, 0.674, 0.043, 0.012, -7.9], "gioco"),
         ("rainbow six", AppKind::Other, [1.46, 0.234, 0.071, 0.593, 0.034, 0.263, 4.4], "gioco d'azione"),
         // Tarkov a pezzi da 30 s: il looting sembra una voce ma da un gioco resta un gioco
-        ("tarkov, looting", AppKind::Other, [3.05, 0.013, 0.077, 0.609, 0.130, 0.673, -15.9], "gioco d'azione"),
+        ("tarkov, looting", AppKind::Other, [3.05, 0.013, 0.077, 0.609, 0.130, 0.673, -15.9], "gioco"),
         ("tarkov, looting 2", AppKind::Other, [2.14, 0.018, 0.037, 0.631, 0.092, 0.382, -17.9], "gioco"),
         ("tarkov, scontro", AppKind::Other, [0.94, 0.452, 0.065, 0.657, 0.119, 0.130, -24.9], "gioco"),
         // clip di gioco (anche da YouTube senza commento): sparatutto competitivi e battle royale
         // "gioco d'azione", il resto cinematico
         ("Action rpg/cyberpunk2077 01", AppKind::Other, [1.58, 0.149, 0.028, 0.616, 0.040, 0.151, 14.3], "gioco"),
         ("Action rpg/cyberpunk2077 02 - spari", AppKind::Other, [0.81, 0.194, 0.076, 0.590, 0.236, 0.025, 7.7], "gioco"),
-        ("Action rpg/thewitcher3 01-dialoghi", AppKind::Other, [1.30, 0.130, 0.026, 0.634, 0.068, 0.048, -1.4], "gioco"),
         ("battle-royale/PUBG-01", AppKind::Other, [1.88, 0.206, 0.129, 0.531, 0.049, 0.212, -2.5], "gioco d'azione"),
         ("battle-royale/PUBG-02", AppKind::Other, [0.38, 0.121, 0.103, 0.616, 0.067, 0.037, -1.3], "gioco d'azione"),
         ("battle-royale/apex legends-01", AppKind::Other, [1.17, 0.249, 0.144, 0.403, 0.047, 0.122, -1.3], "gioco d'azione"),
         ("battle-royale/apex legends-02", AppKind::Other, [1.23, 0.210, 0.119, 0.475, 0.089, 0.090, -0.2], "gioco d'azione"),
+        // Overwatch (rifatto in stereo): combattimento continuo, quasi senza pause; la 02 resta fuori
+        ("fps-competitivi/overwatch-01", AppKind::Other, [0.90, 0.135, 0.132, 0.367, 0.040, 0.054, 9.0], "gioco d'azione"),
+        ("fps-competitivi/overwatch-03", AppKind::Other, [0.58, 0.119, 0.118, 0.425, 0.081, 0.014, 11.4], "gioco d'azione"),
+        // terza tornata: strategia e sandbox cinematici (Minecraft, quasi tutto silenzio, non è uno
+        // sparatutto), altre clip di Rainbow Six. Fuori Overwatch (registrato in mono), Rainbow Six 02,
+        // Rust 01 e Terraria 03, che misurano dall'altra parte
+        ("fps-competitivi/rainbow six-01", AppKind::Other, [1.29, 0.281, 0.094, 0.557, 0.034, 0.141, 2.4], "gioco d'azione"),
+        ("fps-competitivi/rainbow six-03", AppKind::Other, [1.36, 0.158, 0.092, 0.568, 0.038, 0.137, -0.5], "gioco d'azione"),
+        ("sandbox/minecraft-01", AppKind::Other, [1.81, 0.096, 0.162, 0.464, 0.046, 0.417, -3.1], "gioco"),
+        ("sandbox/minecraft-02", AppKind::Other, [2.69, 0.073, 0.118, 0.500, 0.047, 0.416, -2.5], "gioco"),
+        ("sandbox/minecraft-03", AppKind::Other, [1.40, 0.225, 0.032, 0.697, 0.037, 0.181, 0.2], "gioco"),
+        ("sandbox/rust-02", AppKind::Other, [1.38, 0.123, 0.032, 0.602, 0.048, 0.210, 3.4], "gioco"),
+        ("sandbox/rust-03", AppKind::Other, [1.25, 0.076, 0.084, 0.631, 0.052, 0.146, -2.6], "gioco"),
+        ("sandbox/terraria-01", AppKind::Other, [2.02, 0.419, 0.034, 0.593, 0.201, 0.070, -7.1], "gioco"),
+        ("sandbox/terraria-02", AppKind::Other, [1.12, 0.191, 0.069, 0.535, 0.274, 0.044, 0.3], "gioco"),
+        ("strategia/Age of Empires IV-01", AppKind::Other, [1.39, 0.132, 0.065, 0.564, 0.033, 0.130, -3.1], "gioco"),
+        ("strategia/Age of Empires IV-02", AppKind::Other, [1.39, 0.207, 0.060, 0.559, 0.026, 0.090, -5.0], "gioco"),
+        ("strategia/Age of Empires IV-03", AppKind::Other, [1.29, 0.207, 0.061, 0.577, 0.081, 0.107, -1.9], "gioco"),
+        ("strategia/Civilization 6-01", AppKind::Other, [0.69, 0.139, 0.054, 0.574, 0.054, 0.057, -7.1], "gioco"),
+        ("strategia/Civilization 6-02", AppKind::Other, [0.23, 0.314, 0.027, 0.748, 0.032, 0.007, -2.8], "gioco"),
+        ("strategia/Civilization 6-03", AppKind::Other, [0.65, 0.215, 0.057, 0.641, 0.079, 0.014, -0.3], "gioco"),
+        ("strategia/Total War WARHAMMER III-01", AppKind::Other, [0.57, 0.148, 0.033, 0.671, 0.045, 0.033, 6.1], "gioco"),
+        ("strategia/Total War WARHAMMER III-02", AppKind::Other, [0.18, 0.219, 0.044, 0.708, 0.038, 0.006, 6.6], "gioco"),
+        ("strategia/Total War WARHAMMER III-03", AppKind::Other, [0.77, 0.221, 0.033, 0.641, 0.043, 0.062, 1.6], "gioco"),
+        // seconda tornata: Diablo 4, The Witcher 3, Outlast 2, WRC, For Honor e Assassin's Creed 2
+        // (cinematici anche nei duelli: chi li vuole competitivi lo sceglie nell'analisi), sport
+        // cinematici. Restano fuori i duelli che misurano come uno sparatutto (Ghost of Yōtei
+        // 01-02, Assassin's Creed 2-03)
+        ("Action rpg/diablo 4-01", AppKind::Other, [0.91, 0.236, 0.058, 0.635, 0.057, 0.056, 5.8], "gioco"),
+        ("Action rpg/diablo 4-02", AppKind::Other, [0.70, 0.254, 0.079, 0.574, 0.042, 0.043, -1.5], "gioco"),
+        ("Action rpg/diablo 4-03", AppKind::Other, [0.62, 0.146, 0.113, 0.570, 0.093, 0.010, 1.2], "gioco"),
+        ("Action rpg/the witcher 3-01", AppKind::Other, [1.30, 0.130, 0.026, 0.634, 0.068, 0.048, -1.4], "gioco"),
+        ("Action rpg/the witcher 3-02", AppKind::Other, [1.30, 0.277, 0.061, 0.562, 0.078, 0.152, 1.8], "gioco"),
+        ("Action rpg/the witcher 3-03", AppKind::Other, [0.38, 0.226, 0.071, 0.630, 0.105, 0.022, 2.5], "gioco"),
+        ("corse/wrc-01", AppKind::Other, [0.76, 0.000, 0.057, 0.588, 0.059, 0.012, -6.2], "gioco"),
+        ("horror/outlast 2-01", AppKind::Other, [0.82, 0.155, 0.068, 0.623, 0.049, 0.033, 0.1], "gioco"),
+        ("horror/outlast 2-02", AppKind::Other, [0.51, 0.295, 0.061, 0.663, 0.250, 0.015, 1.9], "gioco"),
+        ("horror/outlast 2-03", AppKind::Other, [0.93, 0.150, 0.085, 0.535, 0.069, 0.064, -2.0], "gioco"),
+        ("open-world/assassins creed 2-01", AppKind::Other, [0.60, 0.345, 0.027, 0.740, 0.129, 0.016, 10.3], "gioco"),
+        ("open-world/assassins creed 2-02", AppKind::Other, [1.40, 0.157, 0.046, 0.569, 0.063, 0.124, 9.8], "gioco"),
+        ("open-world/for honor-01", AppKind::Other, [1.25, 0.041, 0.162, 0.410, 0.035, 0.198, -2.7], "gioco"),
+        ("open-world/for honor-02", AppKind::Other, [1.03, 0.076, 0.076, 0.574, 0.041, 0.157, -0.8], "gioco"),
+        ("open-world/for honor-03", AppKind::Other, [1.03, 0.091, 0.085, 0.536, 0.051, 0.092, 4.4], "gioco"),
+        ("sport/UFC 5 carrer mode-01", AppKind::Other, [1.62, 0.107, 0.028, 0.565, 0.036, 0.219, 12.1], "gioco"),
+        ("sport/UFC-01", AppKind::Other, [0.48, 0.168, 0.075, 0.607, 0.050, 0.005, -11.7], "gioco"),
+        ("sport/fc26-01", AppKind::Other, [0.01, 0.724, 0.053, 0.756, 0.031, 0.000, -6.4], "gioco"),
+        ("sport/fc26-02", AppKind::Other, [0.26, 0.427, 0.033, 0.777, 0.050, 0.006, -17.0], "gioco"),
+        ("sport/nba 2k27-01", AppKind::Other, [0.75, 0.274, 0.049, 0.697, 0.041, 0.042, -9.5], "gioco"),
+        ("sport/nba 2k27-02", AppKind::Other, [0.44, 0.455, 0.070, 0.668, 0.057, 0.011, -12.2], "gioco"),
         // open-world e rpg: clip mai viste quando la regola è stata tarata (17 su 19 giuste;
         // Ghost of Yotei 01-02, duelli di spada col vento, escono competitivi)
         ("open-world/elden ring-01", AppKind::Other, [0.50, 0.120, 0.054, 0.664, 0.033, 0.010, 10.9], "gioco"),
@@ -924,9 +999,9 @@ mod tests {
         ("storia-singleplayer/hogwarts legacy-01-dialoghi + intro", AppKind::Other, [1.55, 0.188, 0.035, 0.618, 0.058, 0.205, -1.8], "gioco"),
         ("storia-singleplayer/hogwarts legacy-02-dialoghi +azione", AppKind::Other, [1.02, 0.215, 0.038, 0.658, 0.068, 0.097, 2.9], "gioco"),
         ("storia-singleplayer/hogwarts legacy-03-gameplay", AppKind::Other, [0.93, 0.217, 0.027, 0.686, 0.064, 0.043, 6.6], "gioco"),
-        ("storia-singleplayer/readyornotsteam-win64-shipping-01", AppKind::Other, [1.48, 0.180, 0.040, 0.653, 0.051, 0.176, 2.9], "gioco"),
-        ("tattici-estrazione/EscapeFromTarkov.exe", AppKind::Other, [1.98, 0.251, 0.051, 0.628, 0.094, 0.298, -19.9], "gioco"),
-        ("tattici-estrazione/Hunt Showdown-01", AppKind::Other, [0.62, 0.230, 0.053, 0.699, 0.032, 0.042, 2.5], "gioco"),
+        ("tattici/readyornotsteam-win64-shipping-01", AppKind::Other, [1.48, 0.180, 0.040, 0.653, 0.051, 0.176, 2.9], "gioco"),
+        ("tattici/EscapeFromTarkov.exe", AppKind::Other, [1.98, 0.251, 0.051, 0.628, 0.094, 0.298, -19.9], "gioco"),
+        ("tattici/Hunt Showdown-01", AppKind::Other, [0.62, 0.230, 0.053, 0.699, 0.032, 0.042, 2.5], "gioco"),
         ("acustica 1", AppKind::Video, [1.10, 0.254, 0.017, 0.682, 0.220, 0.073, -5.9], "musica"),
         ("acustica 2", AppKind::Video, [1.22, 0.223, 0.019, 0.555, 0.055, 0.079, -13.6], "musica"),
         ("acustica 3", AppKind::Video, [1.30, 0.035, 0.019, 0.551, 0.384, 0.038, -7.9], "musica"),
@@ -992,6 +1067,19 @@ mod tests {
 
     fn traits(v: [f64; 7]) -> Traits {
         Traits { hits: v[0], width: v[1], flat: v[2], stab: v[3], beat: v[4], pauses: v[5], sub: v[6] }
+    }
+
+    /// ogni obiettivo si confronta con la sua categoria: la musica con la musica, i giochi con i
+    /// giochi, film e serie (app video) coi film
+    #[test]
+    fn ogni_obiettivo_ha_il_suo_riferimento() {
+        assert_eq!(reference(AnalysisGoal::Balanced, AppKind::Music), &REFERENCE);
+        assert_eq!(reference(AnalysisGoal::Playlist, AppKind::Music), &REFERENCE);
+        assert_eq!(reference(AnalysisGoal::Competitive, AppKind::Other), &REFERENCE_GAME_COMPETITIVE);
+        assert_eq!(reference(AnalysisGoal::Cinematic, AppKind::Other), &REFERENCE_GAME_CINEMATIC);
+        assert_eq!(reference(AnalysisGoal::Cinematic, AppKind::Video), &REFERENCE_FILM);
+        // giochi e film hanno più acuti della musica: il riferimento non li deve tagliare
+        const { assert!(REFERENCE_GAME_COMPETITIVE[8] > REFERENCE[8] + 5.0) };
     }
 
     #[test]

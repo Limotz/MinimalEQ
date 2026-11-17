@@ -298,7 +298,10 @@ impl Engine {
                 .and_then(|st| {
                     st.devices
                         .iter()
-                        .find(|d| !d.default && d.name.to_lowercase().contains("cable input"))
+                        .filter(|d| !d.default)
+                        .filter_map(|d| crate::model::cable_input_rank(&d.name).map(|r| (r, d)))
+                        .min_by_key(|(r, _)| *r)
+                        .map(|(_, d)| d)
                 })
                 .map(|d| d.id.clone());
             if let Some(id) = cable {
@@ -408,13 +411,22 @@ impl Engine {
         // così non distorce. Con l'EQ spento niente: è l'audio originale
         let loud = if off { Vec::new() } else { crate::dsp::loudness_bands(self.loudness_atten()) };
         let loud_pre = if loud.is_empty() { 0.0 } else { -crate::dsp::max_response(&loud).max(0.0) };
+        // correzione delle cuffie (AutoEQ): sotto tutto, anche sotto i profili delle app (che
+        // annullano solo il profilo di base). Col suo preamp, così non distorce mai
+        let hp: Vec<crate::model::Band> = match &s.headphones {
+            Some(h) if h.on && !off => h.bands.iter().filter(|x| x.active()).copied().collect(),
+            _ => Vec::new(),
+        };
+        let hp_pre = if hp.is_empty() { 0.0 } else { -crate::dsp::max_response(&hp).max(0.0) };
+        let extra: Vec<crate::model::Band> = loud.iter().copied().chain(hp.iter().copied()).collect();
+        let extra_pre = loud_pre + hp_pre;
         let base_cfg = match base {
             Some(b) if !off => Some(EngineBase {
-                gain: ((profile_preamp(b, s) + loud_pre) * 100.0).round() / 100.0,
-                filters: b.bands.iter().filter(|x| x.active()).copied().chain(loud.iter().copied()).collect(),
+                gain: ((profile_preamp(b, s) + extra_pre) * 100.0).round() / 100.0,
+                filters: b.bands.iter().filter(|x| x.active()).copied().chain(extra.iter().copied()).collect(),
             }),
-            // profilo di base spento, ma il loudness vale lo stesso per tutto
-            _ if !loud.is_empty() => Some(EngineBase { gain: (loud_pre * 100.0).round() / 100.0, filters: loud }),
+            // profilo di base spento, ma loudness e cuffie valgono lo stesso per tutto
+            _ if !extra.is_empty() => Some(EngineBase { gain: (extra_pre * 100.0).round() / 100.0, filters: extra }),
             _ => None,
         };
         EngineConfig {
@@ -1128,6 +1140,23 @@ impl Engine {
         self.mark_changed();
     }
 
+    /// correzione delle cuffie importata da AutoEQ (None = tolta)
+    pub fn set_headphones(&mut self, h: Option<crate::model::Headphones>) {
+        self.s.headphones = h;
+        self.push_engine();
+        self.save(true);
+        self.mark_changed();
+    }
+
+    pub fn set_headphones_on(&mut self, on: bool) {
+        if let Some(h) = self.s.headphones.as_mut() {
+            h.on = on;
+            self.push_engine();
+            self.save(true);
+            self.mark_changed();
+        }
+    }
+
     /// confronto A/B: `true` finché tieni premuto il pulsante (o il tasto), poi torna il profilo.
     /// Come l'EQ spento, ma non si salva e non cambia l'interruttore
     pub fn set_compare(&mut self, on: bool) {
@@ -1464,6 +1493,7 @@ mod tests {
         );
         e.start();
         let cfg = e.engine_config();
+        assert!(cfg.on, "motore di prova senza EQ per app");
         assert!(cfg.on);
         assert_eq!(cfg.channels.len(), 1);
         let f = &cfg.channels[0].filters;
@@ -1546,6 +1576,7 @@ mod tests {
         let mut e = Engine::new(sanitize_settings(Some(&raw)), platform(Some(Arc::clone(&per_app))), None);
         e.start();
         let cfg = e.engine_config();
+        assert!(cfg.on, "motore di prova senza EQ per app");
         let base = cfg.base.unwrap();
         assert_eq!(base.filters.len(), 2, "il passa-alto senza guadagno è un filtro vero");
         let f = &cfg.channels[0].filters;
@@ -1637,6 +1668,35 @@ mod tests {
         e.select("Musica");
         assert_eq!(crate::model::app_profile(&e.s, "gzw.exe").map(|p| p.name.as_str()), Some("PvE"));
         assert!(!e.s.chosen.contains_key("spotify.exe"));
+    }
+
+    /// la correzione delle cuffie vale per tutto il suono (nel profilo di base), anche col
+    /// predefinito piatto; spenta o in confronto A/B non c'è
+    #[test]
+    fn la_correzione_delle_cuffie_sta_sotto_tutto() {
+        let per_app = Arc::new(FakePerApp(Mutex::new(None)));
+        let raw = serde_json::json!({ "Profiles": [{ "Name": "Predefinito" }, { "Name": "Gioco", "Apps": ["cs2.exe"] }] });
+        let mut e = Engine::new(sanitize_settings(Some(&raw)), platform(Some(per_app)), None);
+        e.start();
+        let hp = crate::model::Headphones {
+            name: "HD 650".into(),
+            on: true,
+            bands: vec![crate::model::Band { freq: 100.0, gain: 4.0, q: 0.7, kind: crate::model::FilterKind::LowShelf }],
+        };
+        e.set_headphones(Some(hp));
+        let cfg = e.engine_config();
+        assert!(cfg.on, "motore di prova senza EQ per app");
+        if cfg.on {
+            let b = cfg.base.expect("correzione nel profilo di base");
+            assert!(b.filters.iter().any(|f| f.freq == 100.0 && f.gain == 4.0));
+            assert!(b.gain <= -3.9, "preamp {}", b.gain);
+            e.set_headphones_on(false);
+            assert!(e.engine_config().base.map(|b| b.filters.iter().all(|f| f.freq != 100.0)).unwrap_or(true));
+            e.set_headphones_on(true);
+            e.set_compare(true);
+            assert!(e.engine_config().base.is_none());
+        }
+        assert!(e.s.headphones.is_some());
     }
 
     #[test]

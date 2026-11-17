@@ -297,6 +297,18 @@ export const EN: Record<string, string> = {
   'Confronto A/B (tieni premuto)': 'A/B comparison (hold)',
   'Confronto A/B: tieni premuto per sentire l\'audio originale, lascia per tornare al profilo': 'A/B comparison: hold to hear the original audio, release to go back to the profile',
   'tieni premuto: audio originale': 'hold: original audio',
+  // cuffie (AutoEQ)
+  'Raddrizza i difetti delle tue cuffie (misure di AutoEQ). Vale sotto tutti i profili: con il confronto A/B senti la differenza': 'Straightens out your headphones\' flaws (AutoEQ measurements). It sits under every profile: use the A/B comparison to hear the difference',
+  'Togli la correzione': 'Remove the correction',
+  'Cerca il tuo modello su': 'Look up your model on',
+  'Scegli «EqualizerAPO ParametricEq» e scarica il profilo': 'Choose "EqualizerAPO ParametricEq" and download the profile',
+  'Trascina qui': 'Drop it here',
+  'Trascina qui il file scaricato, oppure clicca per sceglierlo': 'Drop the downloaded file here, or click to choose it',
+  'Le tue cuffie': 'Your headphones',
+  'Le tue cuffie: correggi i loro difetti con le misure di AutoEQ': 'Your headphones: correct their flaws with AutoEQ measurements',
+  'LE TUE CUFFIE': 'YOUR HEADPHONES',
+  'Correggi i difetti delle tue cuffie con le misure di AutoEQ. La correzione vale sotto tutti i profili.': 'Correct your headphones\' flaws with AutoEQ measurements. The correction sits under every profile.',
+  'Qui carichi la correzione del tuo modello di cuffie, presa da AutoEQ: raddrizza i loro difetti, sotto tutti i profili. Il pannello ti spiega i tre passi.': 'This is where you load the correction for your headphone model, taken from AutoEQ: it straightens out their flaws, under every profile. The panel walks you through the three steps.',
   // diagnostica
   'Esporta diagnostica…': 'Export diagnostics…',
   'Salva un file di testo con versione, impostazioni e registro di MinimalEQ: mandalo a chi ti aiuta quando qualcosa non va': 'Saves a text file with MinimalEQ\'s version, settings and log: send it to whoever is helping you when something goes wrong',

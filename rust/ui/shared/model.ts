@@ -48,6 +48,8 @@ export interface Settings {
   Chosen: Record<string, string>;
   // nomi dati a mano alle app che il catalogo non conosce (titolo della famiglia, chip, overlay)
   AppNames: Record<string, string>;
+  // correzione delle cuffie importata da AutoEQ: vale sotto tutti i profili
+  Headphones: { Name: string; On: boolean; Bands: Band[] } | null;
 }
 
 /** tasti rapidi nel formato di Tauri ("F9", "Ctrl+Shift+A"); vuoto = nessun tasto */
@@ -261,6 +263,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     Keys: sanitizeKeys(r.Keys),
     Chosen: {},
     AppNames: {},
+    Headphones: null,
   };
   const list = Array.isArray(r.Profiles) ? r.Profiles.slice(0, LIMITS.maxProfiles) : [];
   for (const item of list) {
@@ -303,6 +306,11 @@ export function sanitizeSettings(raw: unknown): Settings {
       const p = family(s, exe).find(x => x.Name.toLowerCase() === v.toLowerCase());
       if (p) s.Chosen[exe] = p.Name;
     }
+  }
+  if (r.Headphones && typeof r.Headphones === 'object') {
+    const h = r.Headphones as Record<string, unknown>;
+    const bands = Array.isArray(h.Bands) ? h.Bands.map(cleanBand).filter((b): b is Band => b !== null) : [];
+    if (typeof h.Name === 'string' && h.Name.trim() && bands.length) s.Headphones = { Name: h.Name.trim().slice(0, 64), On: h.On !== false, Bands: bands };
   }
   if (r.AppNames && typeof r.AppNames === 'object') {
     for (const [k, v] of Object.entries(r.AppNames as Record<string, unknown>)) {

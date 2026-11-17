@@ -568,7 +568,13 @@ impl Control {
             })
             .collect();
         self.last_outs = outs.clone();
-        self.cable_id = outs.iter().find(|id| self.name(id).to_lowercase().starts_with("cable input")).cloned();
+        // l'ingresso stereo di VB-CABLE, anche col nome provvisorio che ha appena installato
+        // («Speakers (VB-Audio Virtual Cable)»): così il motore parte subito, non al riavvio
+        self.cable_id = outs
+            .iter()
+            .filter_map(|id| meq_core::model::cable_input_rank(&self.name(id)).map(|r| (r, id)))
+            .min_by_key(|(r, _)| *r)
+            .map(|(_, id)| id.clone());
         let Some(cable) = self.cable_id.clone() else {
             self.stop_all();
             // Niente cavo: può essere davvero assente, oppure questa presa sull'audio di Windows

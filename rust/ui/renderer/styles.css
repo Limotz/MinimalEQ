@@ -694,3 +694,21 @@ body.dragging .hint { opacity: .3; }
 /* durante la guida l'analisi si sposta a destra: a sinistra sta la scheda che la spiega */
 #analysis.tour-aside { place-items: center end; }
 #analysis.tour-aside .an-card { width: min(560px, 100%); }
+
+/* cuffie: pulsante accanto all'analisi (colorato con la correzione accesa) e pannellino */
+.icon-btn.hp.on { color: var(--wave); }
+.hp-panel { width: 320px; padding-bottom: 10px; }
+.hp-current { display: flex; align-items: center; gap: 10px; padding: 6px 12px; }
+.hp-current .hp-name { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hp-x { flex: none; width: 22px; height: 22px; border: 0; border-radius: 50%; background: var(--hover); color: var(--text); font-size: 11px; cursor: pointer; visibility: hidden; }
+.hp-current:hover .hp-x, .hp-x:focus-visible { visibility: visible; }
+.hp-x:hover { background: var(--danger); color: #fff; }
+.hp-sep { height: 1px; background: var(--line); margin: 6px 12px 2px; }
+.hp-step { display: flex; gap: 10px; padding: 7px 12px; align-items: flex-start; }
+.hp-num { flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; color: var(--wave); background: color-mix(in srgb, var(--wave) 16%, transparent); }
+.hp-text { font-size: 12.5px; line-height: 1.45; color: var(--text); }
+.hp-link { border: 0; padding: 0; background: none; font: inherit; font-weight: 600; color: var(--wave); cursor: pointer; }
+.hp-link:hover { color: color-mix(in srgb, var(--wave) 75%, #fff); }
+.hp-drop { flex: 1; height: 76px; padding: 0 10px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; border: 1.5px dashed var(--line); border-radius: 10px; background: transparent; color: var(--sub); font-size: 13px; cursor: pointer; transition: border-color .12s, color .12s, background-color .12s; }
+.hp-drop svg { width: 24px; height: 24px; fill: none; stroke: var(--wave); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.hp-drop:hover, .hp-drop.over { border-color: var(--wave); color: var(--text); background: color-mix(in srgb, var(--wave) 8%, transparent); }

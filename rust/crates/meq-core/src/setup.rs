@@ -145,11 +145,13 @@ impl SetupManager {
     /// l'uscita stereo di VB-CABLE ("CABLE Input"), da usare come parcheggio per l'EQ per app
     pub fn cable_id(&self) -> Option<String> {
         let s = self.sys.as_ref()?;
-        let outs: Vec<&crate::platform::SysOutput> = s.outputs.iter().filter(|o| o.cable).collect();
-        outs.iter()
-            .find(|o| o.name.to_lowercase().starts_with("cable input"))
-            .or(outs.first())
-            .map(|o| o.id.clone())
+        // l'ingresso stereo, anche col nome provvisorio di appena installato; mai quello a 16 canali
+        s.outputs
+            .iter()
+            .filter(|o| o.cable)
+            .filter_map(|o| crate::model::cable_input_rank(&o.name).map(|r| (r, o)))
+            .min_by_key(|(r, _)| *r)
+            .map(|(_, o)| o.id.clone())
     }
 
     /// l'interfaccia chiede di mostrare la configurazione (es. manca VB-CABLE)

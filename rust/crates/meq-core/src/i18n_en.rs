@@ -104,4 +104,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Confronto: stai sentendo l'audio originale", "Comparing: you're hearing the original audio"),
     ("Esporta diagnostica", "Export diagnostics"),
     ("File di testo", "Text file"),
+    ("Importa la correzione delle cuffie", "Import the headphone correction"),
+    ("Correzione AutoEQ (ParametricEQ)", "AutoEQ correction (ParametricEQ)"),
+    ("File non valido", "Invalid file"),
+    ("Questo file non è una correzione di AutoEQ. Su autoeq.app scegli le tue cuffie, come formato «Equalizer APO ParametricEQ», e scarica il file .txt.", "This file isn't an AutoEQ correction. On autoeq.app choose your headphones, pick \"Equalizer APO ParametricEQ\" as the format, and download the .txt file."),
 ];
