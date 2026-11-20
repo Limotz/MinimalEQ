@@ -107,5 +107,14 @@ pub const EN: &[(&str, &str)] = &[
     ("Importa la correzione delle cuffie", "Import the headphone correction"),
     ("Correzione AutoEQ (ParametricEQ)", "AutoEQ correction (ParametricEQ)"),
     ("File non valido", "Invalid file"),
+    ("parte da «{preset}»", "starts from \"{preset}\""),
+    // i profili pronti («Profili default»)
+    ("Bassi pieni", "Full bass"),
+    ("Voce chiara", "Clear voice"),
+    ("Passi in risalto", "Footsteps"),
+    ("Cinema", "Cinema"),
+    ("Musica a V", "V-shaped music"),
+    ("Notturno", "Night"),
+    ("Acuti morbidi", "Soft treble"),
     ("Questo file non è una correzione di AutoEQ. Su autoeq.app scegli le tue cuffie, come formato «Equalizer APO ParametricEQ», e scarica il file .txt.", "This file isn't an AutoEQ correction. On autoeq.app choose your headphones, pick \"Equalizer APO ParametricEQ\" as the format, and download the .txt file."),
 ];

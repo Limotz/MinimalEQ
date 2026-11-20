@@ -92,6 +92,12 @@ for (const f of walk(path.join(rust, 'crates'), ['.rs']).concat(walk(path.join(r
 }
 // riconoscimento dell'analisi e messaggi del motore audio (passano da t() o tr() già fatti)
 for (const s of ['musica', 'voce', 'voce o podcast', 'film o serie', "gioco d'azione", 'gioco', 'audio', 'Predefinito']) nativeKeys.add(s);
+// i nomi dei profili pronti (model.rs, preset_profiles): passano da t() come variabile
+{
+  const src = readFileSync(path.join(rust, 'crates', 'meq-core', 'src', 'model.rs'), 'utf8');
+  const block = src.slice(src.indexOf('pub fn preset_profiles'), src.indexOf('pub fn clone_profile'));
+  for (const m of block.matchAll(/\("([^"]+)", \[/g)) nativeKeys.add(m[1]);
+}
 const engineFiles = ['crates/meq-platform/src/windows/excl/control.rs', 'crates/meq-platform/src/windows/excl/render.rs'];
 for (const f of engineFiles) {
   const src = readFileSync(path.join(rust, f), 'utf8');

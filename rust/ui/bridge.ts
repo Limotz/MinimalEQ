@@ -64,6 +64,7 @@ const api: MeqApi = {
   setEqualLoudness: on_ => call('set_equal_loudness', { on: on_ }),
   setLoudness: (on_, level) => call('set_loudness', { on: on_, level }),
   setTips: on_ => call('set_tips', { on: on_ }),
+  setBaseProfile: name => call('set_base_profile', { name }),
   setAppName: (exe, name) => call('set_app_name', { exe, name }),
   setOverlay: on_ => call('set_overlay', { on: on_ }),
   setKeys: (panel, start, create, cancel, cycle, compare) => call('set_keys', { panel, start, create, cancel, cycle, compare }),

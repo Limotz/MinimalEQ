@@ -712,3 +712,13 @@ body.dragging .hint { opacity: .3; }
 .hp-drop { flex: 1; height: 76px; padding: 0 10px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; border: 1.5px dashed var(--line); border-radius: 10px; background: transparent; color: var(--sub); font-size: 13px; cursor: pointer; transition: border-color .12s, color .12s, background-color .12s; }
 .hp-drop svg { width: 24px; height: 24px; fill: none; stroke: var(--wave); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .hp-drop:hover, .hp-drop.over { border-color: var(--wave); color: var(--text); background: color-mix(in srgb, var(--wave) 8%, transparent); }
+
+/* profilo default selezionato: riquadro col lucchetto e curva bloccata, un po' più tenue */
+.preset-lock { display: flex; align-items: center; gap: 12px; margin: 0 0 10px; padding: 9px 12px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--wave) 40%, transparent); background: color-mix(in srgb, var(--wave) 8%, transparent); }
+.preset-lock[hidden] { display: none; }
+.preset-lock svg { flex: none; width: 18px; height: 18px; fill: none; stroke: var(--wave); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.preset-lock-text { flex: 1; display: flex; flex-direction: column; font-size: 12.5px; line-height: 1.4; }
+.preset-lock-text strong { font-weight: 600; }
+.preset-lock-text span { color: var(--sub); font-size: 12px; }
+.preset-lock .btn { flex: none; }
+.graph-card.locked canvas { opacity: .7; cursor: default; }

@@ -24,6 +24,7 @@ export interface Profile {
   Bands: Band[];
   Apps: string[];
   Off?: boolean;   // profilo spento (interruttore ON/OFF): le sue app sentono l'audio originale
+  Preset?: boolean; // uno dei profili pronti creati al primo avvio («Profili default» nel menu)
 }
 
 export interface Settings {
@@ -50,6 +51,8 @@ export interface Settings {
   AppNames: Record<string, string>;
   // correzione delle cuffie importata da AutoEQ: vale sotto tutti i profili
   Headphones: { Name: string; On: boolean; Bands: Band[] } | null;
+  // il profilo che suona per tutto il PC al posto del predefinito (null = il predefinito)
+  BaseProfile: string | null;
 }
 
 /** tasti rapidi nel formato di Tauri ("F9", "Ctrl+Shift+A"); vuoto = nessun tasto */
@@ -264,6 +267,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     Chosen: {},
     AppNames: {},
     Headphones: null,
+    BaseProfile: null,
   };
   const list = Array.isArray(r.Profiles) ? r.Profiles.slice(0, LIMITS.maxProfiles) : [];
   for (const item of list) {
@@ -286,6 +290,7 @@ export function sanitizeSettings(raw: unknown): Settings {
       Bands: cleanBands(p.Bands) ?? flatProfile(name).Bands,
       Apps: apps,
       ...(p.Off === true ? { Off: true } : {}),
+      ...(p.Preset === true ? { Preset: true } : {}),
     });
   }
   if (s.Profiles.length === 0) s.Profiles.push(flatProfile(DEFAULT_PROFILE_NAME));
@@ -307,6 +312,8 @@ export function sanitizeSettings(raw: unknown): Settings {
       if (p) s.Chosen[exe] = p.Name;
     }
   }
+  const base = findProfile(s, typeof r.BaseProfile === 'string' ? r.BaseProfile : null);
+  s.BaseProfile = base && base.Name !== s.DefaultProfile ? base.Name : null;
   if (r.Headphones && typeof r.Headphones === 'object') {
     const h = r.Headphones as Record<string, unknown>;
     const bands = Array.isArray(h.Bands) ? h.Bands.map(cleanBand).filter((b): b is Band => b !== null) : [];

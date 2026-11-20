@@ -65,7 +65,7 @@ const STEPS: Step[] = [
   {
     target: () => document.querySelector<HTMLElement>('.graph-card'),
     title: 'La curva',
-    text: () => t('Trascina i punti per alzare o abbassare bassi, medi e acuti. Sotto il grafico trovi tutti i gesti.'),
+    text: () => t('Nei tuoi profili trascina i punti per alzare o abbassare bassi, medi e acuti; quelli default si duplicano con «Duplica e modifica». Sotto il grafico trovi tutti i gesti.'),
   },
   {
     target: () => document.querySelector<HTMLElement>('.apps-row'),

@@ -380,19 +380,19 @@ unsafe fn mix_loop(
     let mut plan = Arc::clone(&sh.plan.lock());
     let mut apps = Arc::clone(&sh.apps.lock());
 
-    // Anticipo su TUTTO (= ritardo aggiunto): TUTTO arriva a pacchetti da 10 ms con pochi ms di
-    // variazione, ma ogni tanto Windows lo consegna più tardi (con 15 ms gli scatti erano di
-    // continuo): si parte da 40 ms, o da quanto era servito prima del riavvio dell'uscita. Se arriva
-    // tardi (scatto) si allarga di 10 ms, fino a 60; dopo 10 minuti senza scatti si stringe di 1 ms,
-    // non sotto 35.
-    // entrando in una stanza Discord Windows salta un giro da 10 ms ogni ~2 s: con 25 ms di scorta
-    // i primi salti, prima che il correttore di velocità impari la nuova velocità, la finivano
-    // (scatto = taglio). 40 ms all'avvio, mai sotto 35
-    let lead_min = rate * 35 / 1000;
+    // Anticipo su TUTTO (= ritardo aggiunto, la parte più grande della latenza): TUTTO arriva a
+    // pacchetti da 10 ms con pochi ms di variazione, ma ogni tanto Windows lo consegna più tardi.
+    // Prima si partiva da 40 ms e non si scendeva sotto 35: sui PC dove non arriva mai tardi (il
+    // registro senza un solo scatto) era ritardo regalato, che nei giochi si sente. Ora si parte
+    // da 25 ms (o da quanto era servito prima del riavvio dell'uscita), si scende fino a 20, e lo
+    // si stringe di 1 ms ogni 2 minuti senza scatti. Se arriva tardi (scatto) si allarga di 10 ms,
+    // fino a 60: i PC «ballerini» e le chiamate Discord (Windows salta un giro da 10 ms ogni ~2 s
+    // entrando in una stanza) pagano un taglio e poi restano protetti
+    let lead_min = rate * 20 / 1000;
     let lead_max = rate * 60 / 1000;
     let max_ahead = rate * 100 / 1000;
     let last = sh.last_lead.load(Ordering::Relaxed);
-    let mut lead = (if last > 0 { last } else { rate * 40 / 1000 }).clamp(lead_min, lead_max);
+    let mut lead = (if last > 0 { last } else { rate * 25 / 1000 }).clamp(lead_min, lead_max);
     let mut calm_since = Instant::now();
     let mut src: i64 = -1;
     let mut avg = lead as f64;
@@ -490,15 +490,20 @@ unsafe fn mix_loop(
                 silent = true;
             } else {
                 avg += (ahead - avg) * 0.02;
-                if lead > lead_min && calm_since.elapsed().as_secs() > 600 {
+                if lead > lead_min && calm_since.elapsed().as_secs() > 120 {
                     lead -= rate / 1000;
                     sh.last_lead.store(lead, Ordering::Relaxed);
                     calm_since = Instant::now();
+                    // nel registro ogni 5 ms (e al minimo): si vede fin dove scende su quel PC
+                    let ms = lead * 1000 / rate;
+                    if ms % 5 == 0 || lead <= lead_min {
+                        log::add(format!("nessuno scatto: anticipo ora {ms} ms"));
+                    }
                 }
                 // correttore PI: 1 ms di troppo (48 campioni) = +0,05% subito, e la parte integrale
                 // impara la differenza costante tra gli orologi (fino a ±1,2%) in pochi secondi.
                 // Smorzamento ~0,5: dopo un cambio di velocità lo scarto massimo resta sui 10 ms,
-                // sotto l'anticipo (25 ms e più)
+                // sotto l'anticipo (20 ms e più)
                 let err = (avg - lead as f64) * 48000.0 / rate as f64;
                 drift = (drift + err * 5e-8).clamp(-0.012, 0.012);
                 if (drift - drift_logged).abs() >= 0.002 {

@@ -192,6 +192,8 @@ export interface MeqApi {
   setEqualLoudness(on: boolean): Promise<void>;
   setLoudness(on: boolean, level: number): Promise<void>;
   setTips(on: boolean): Promise<void>;
+  // il profilo che suona per tutto il PC al posto del predefinito (il predefinito = torna normale)
+  setBaseProfile(name: string): Promise<void>;
   setAppName(exe: string, name: string): Promise<void>;
   setOverlay(on: boolean): Promise<void>;
   /** i tre tasti rapidi; rifiuta con il motivo se uno non si può usare */

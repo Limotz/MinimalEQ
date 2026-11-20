@@ -182,7 +182,8 @@ pub async fn export_profile(app: AppHandle, shared: State<'_, Shared>, name: Str
         let (text, title) = {
             let c = core.lock();
             let Some(p) = find_profile(&c.engine.s, Some(&n)) else { return };
-            if p.name == c.engine.s.default_profile {
+            // il predefinito e i profili pronti non si esportano: li ha già chiunque
+            if p.name == c.engine.s.default_profile || p.preset {
                 return;
             }
             (profile_file(p), p.name.clone())
@@ -516,6 +517,14 @@ pub fn set_app_name(app: AppHandle, shared: State<'_, Shared>, exe: String, name
 pub fn set_compare(app: AppHandle, shared: State<'_, Shared>, on: bool) {
     shared.lock().engine.set_compare(on);
     emit::state(&app, &shared);
+}
+
+/// il profilo che suona per tutto il PC al posto del predefinito («usa» nel menu dei profili)
+#[tauri::command]
+pub fn set_base_profile(app: AppHandle, shared: State<'_, Shared>, name: String) -> R<()> {
+    shared.lock().engine.set_base_profile(str_ok(&name)?);
+    emit::state(&app, &shared);
+    Ok(())
 }
 
 #[tauri::command]

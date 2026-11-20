@@ -64,6 +64,12 @@
     <p id="status" class="status" data-state="ok"></p>
     <!-- motore nuovo: app impostate direttamente sull'uscita vera, o motore nuovo non disponibile -->
     <p id="engineNote" class="engine-note" hidden></p>
+    <!-- profilo default selezionato: la curva è bloccata, si duplica per cambiarla -->
+    <div id="presetLock" class="preset-lock" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+      <div class="preset-lock-text"><strong>Profilo default: si usa così com'è.</strong><span>Per cambiarlo, duplicalo e modifica la copia.</span></div>
+      <button id="presetCopy" class="btn primary" type="button">Duplica e modifica</button>
+    </div>
 
     <div class="graph-card">
       <canvas id="graph" tabindex="0" aria-label="Curva dell'equalizzatore"></canvas>

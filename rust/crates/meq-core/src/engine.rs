@@ -116,6 +116,41 @@ impl Engine {
     }
 
     /// L'applicazione la chiama appena il motore è pronto a ricevere le istantanee delle app.
+    /// I profili pronti («Profili default»), una volta sola nella vita dell'installazione: chi
+    /// ne elimina uno non se lo ritrova. Un nome già usato dall'utente non si tocca
+    pub fn add_presets(&mut self) {
+        // profili pronti di una versione passata, mai toccati: passano a quella nuova
+        let fresh = crate::model::preset_profiles();
+        let mut upgraded = false;
+        for p in self.s.profiles.iter_mut().filter(|p| p.preset) {
+            let untouched = crate::model::preset_old_versions(&p.name).contains(&p.bands);
+            if let Some(n) = fresh.iter().find(|n| n.name == p.name).filter(|_| untouched) {
+                p.bands = n.bands.clone();
+                upgraded = true;
+            }
+        }
+        if upgraded {
+            self.push_engine();
+            self.evaluate(true);
+            self.save(false);
+            self.mark_changed();
+        }
+        if self.s.presets_added {
+            return;
+        }
+        for p in crate::model::preset_profiles() {
+            if self.s.profiles.len() >= limits::MAX_PROFILES {
+                break;
+            }
+            if find_index(&self.s, Some(&p.name)).is_none() {
+                self.s.profiles.push(p);
+            }
+        }
+        self.s.presets_added = true;
+        self.save(false);
+        self.mark_changed();
+    }
+
     pub fn start(&mut self) {
         self.watch_apps();
         self.evaluate(true);
@@ -642,7 +677,11 @@ impl Engine {
         // con l'EQ per app il profilo di base copre tutte le app che non ne hanno uno proprio:
         // non c'è niente da "cambiare in automatico", ogni app ha già il suo canale
         if self.per_app_on() {
-            return self.s.default_profile.clone();
+            // il profilo scelto con «usa» al posto del predefinito, se c'è ancora
+            return match find_index(&self.s, self.s.base_profile.as_deref()) {
+                Some(i) => self.s.profiles[i].name.clone(),
+                None => self.s.default_profile.clone(),
+            };
         }
         if !self.s.auto_switch {
             return match find_index(&self.s, self.s.manual_profile.as_deref()) {
@@ -845,7 +884,8 @@ impl Engine {
     pub fn rename(&mut self, from: &str, to: &str) -> RenameOutcome {
         let Some(i) = find_index(&self.s, Some(from)) else { return RenameOutcome::Same };
         let old = self.s.profiles[i].name.clone();
-        if to == old {
+        // i profili pronti restano come sono: sono lo spunto per i propri (si copiano)
+        if to == old || self.s.profiles[i].preset {
             return RenameOutcome::Same;
         }
         if let Some(j) = find_index(&self.s, Some(to)) {
@@ -867,6 +907,7 @@ impl Engine {
             self.s.default_profile = to.to_string();
         }
         swap(&mut self.s.manual_profile);
+        swap(&mut self.s.base_profile);
         swap(&mut self.last_auto_target);
         swap(&mut self.picked_profile);
         swap(&mut self.picked_base);
@@ -889,9 +930,13 @@ impl Engine {
     }
 
     /// Il profilo predefinito non si elimina: vale per tutto l'audio senza un profilo dedicato.
+    /// Nemmeno i profili pronti: restano sempre, come spunto (si copiano e si modifica la copia)
     pub fn can_remove(&self, name: &str) -> bool {
         match find_index(&self.s, Some(name)) {
-            Some(i) => self.s.profiles[i].name != self.s.default_profile && self.s.profiles.len() > 1,
+            Some(i) => {
+                let p = &self.s.profiles[i];
+                p.name != self.s.default_profile && !p.preset && self.s.profiles.len() > 1
+            }
             None => false,
         }
     }
@@ -908,6 +953,10 @@ impl Engine {
         self.s.chosen.retain(|_, v| *v != real);
         if find_index(&self.s, self.s.manual_profile.as_deref()).is_none() {
             self.s.manual_profile = Some(self.s.default_profile.clone());
+        }
+        // era quello che suonava per tutto il PC: torna il predefinito
+        if self.s.base_profile.as_deref() == Some(real.as_str()) {
+            self.s.base_profile = None;
         }
         self.last_auto_target = None;
         if was_selected {
@@ -948,6 +997,10 @@ impl Engine {
 
     pub fn edit(&mut self, name: &str, patch: EditPatch, final_edit: bool) {
         let Some(i) = find_index(&self.s, Some(name)) else { return };
+        // il predefinito e i profili pronti si usano così come sono: per cambiarli si duplicano
+        if self.s.profiles[i].preset || self.s.profiles[i].name == self.s.default_profile {
+            return;
+        }
         let pname = self.s.profiles[i].name.clone();
         let was_dirty = self.saved.contains_key(&pname);
         if !was_dirty {
@@ -1137,6 +1190,20 @@ impl Engine {
         self.s.profiles[i].off = !on;
         self.apply_now();
         self.save(true);
+        self.mark_changed();
+    }
+
+    /// Il profilo che suona per tutto il PC (le app senza un profilo loro): «usa» nel menu dei
+    /// profili. Il predefinito (o un nome che non c'è) torna alla normalità
+    pub fn set_base_profile(&mut self, name: &str) {
+        let Some(i) = find_index(&self.s, Some(name)) else { return };
+        let real = self.s.profiles[i].name.clone();
+        // la finestra passa al profilo che ora suona: si vede e si modifica quello che si sente
+        self.selected = real.clone();
+        self.s.base_profile = (real != self.s.default_profile).then_some(real);
+        self.push_engine();
+        self.evaluate(true);
+        self.save(false);
         self.mark_changed();
     }
 
@@ -1393,41 +1460,41 @@ mod tests {
 
     #[test]
     fn salva_e_annulla_le_modifiche_in_prova() {
-        let mut e = engine_with(serde_json::json!({ "Profiles": [{ "Name": "Predefinito" }] }));
+        let mut e = engine_with(serde_json::json!({ "Profiles": [{ "Name": "Predefinito" }, { "Name": "Mio" }] }));
         e.start();
-        let mut bands = e.selected_profile().bands.clone();
+        let mut bands = e.s.profiles[1].bands.clone();
         bands[0].gain = 5.0;
-        e.edit("Predefinito", EditPatch { bands: Some(bands), ..Default::default() }, true);
-        assert_eq!(e.dirty(), vec!["Predefinito".to_string()]);
+        e.edit("Mio", EditPatch { bands: Some(bands), ..Default::default() }, true);
+        assert_eq!(e.dirty(), vec!["Mio".to_string()]);
         // su disco va ancora la versione salvata (piatta)
-        assert_eq!(e.persistable().profiles[0].bands[0].gain, 0.0);
-        e.revert_profile("Predefinito");
+        assert_eq!(e.persistable().profiles[1].bands[0].gain, 0.0);
+        e.revert_profile("Mio");
         assert!(e.dirty().is_empty());
-        assert_eq!(e.s.profiles[0].bands[0].gain, 0.0);
+        assert_eq!(e.s.profiles[1].bands[0].gain, 0.0);
     }
 
     #[test]
     fn salvare_fissa_le_modifiche() {
-        let mut e = engine_with(serde_json::json!({ "Profiles": [{ "Name": "Predefinito" }] }));
+        let mut e = engine_with(serde_json::json!({ "Profiles": [{ "Name": "Predefinito" }, { "Name": "Mio" }] }));
         e.start();
-        let mut bands = e.selected_profile().bands.clone();
+        let mut bands = e.s.profiles[1].bands.clone();
         bands[3].gain = -2.5;
-        e.edit("Predefinito", EditPatch { bands: Some(bands), ..Default::default() }, true);
-        e.save_profile("Predefinito");
+        e.edit("Mio", EditPatch { bands: Some(bands), ..Default::default() }, true);
+        e.save_profile("Mio");
         assert!(e.dirty().is_empty());
-        assert_eq!(e.persistable().profiles[0].bands[3].gain, -2.5);
+        assert_eq!(e.persistable().profiles[1].bands[3].gain, -2.5);
     }
 
     #[test]
     fn tornare_al_valore_salvato_non_lascia_modifiche_in_sospeso() {
-        let mut e = engine_with(serde_json::json!({ "Profiles": [{ "Name": "Predefinito" }] }));
+        let mut e = engine_with(serde_json::json!({ "Profiles": [{ "Name": "Predefinito" }, { "Name": "Mio" }] }));
         e.start();
-        let orig = e.selected_profile().bands.clone();
+        let orig = e.s.profiles[1].bands.clone();
         let mut bands = orig.clone();
         bands[0].gain = 3.0;
-        e.edit("Predefinito", EditPatch { bands: Some(bands), ..Default::default() }, false);
+        e.edit("Mio", EditPatch { bands: Some(bands), ..Default::default() }, false);
         assert_eq!(e.dirty().len(), 1);
-        e.edit("Predefinito", EditPatch { bands: Some(orig), ..Default::default() }, true);
+        e.edit("Mio", EditPatch { bands: Some(orig), ..Default::default() }, true);
         assert!(e.dirty().is_empty());
     }
 
@@ -1697,6 +1764,103 @@ mod tests {
             assert!(e.engine_config().base.is_none());
         }
         assert!(e.s.headphones.is_some());
+    }
+
+    /// un profilo senza app si usa per tutto il PC al posto del predefinito; le app con un
+    /// profilo loro restano col loro; eliminandolo torna il predefinito
+    #[test]
+    fn un_profilo_senza_app_si_usa_per_tutto() {
+        let per_app = Arc::new(FakePerApp(Mutex::new(None)));
+        let raw = serde_json::json!({ "Profiles": [
+            { "Name": "Predefinito" },
+            { "Name": "Serata film", "Bands": [{ "Freq": 60.0, "Gain": 4.0, "Q": 1.0 }] },
+            { "Name": "Spotify", "Apps": ["spotify.exe"] },
+        ]});
+        let mut e = Engine::new(sanitize_settings(Some(&raw)), platform(Some(per_app)), None);
+        e.start();
+        assert_eq!(e.active, "Predefinito");
+        e.set_base_profile("Serata film");
+        assert_eq!(e.active, "Serata film");
+        assert_eq!(e.selected, "Serata film");
+        assert_eq!(e.s.base_profile.as_deref(), Some("Serata film"));
+        let cfg = e.engine_config();
+        assert!(cfg.base.map(|b| b.filters.iter().any(|f| f.freq == 60.0)).unwrap_or(false));
+        assert!(cfg.channels.iter().any(|c| c.name == "Spotify"));
+        e.rename("Serata film", "Cinema");
+        assert_eq!(e.s.base_profile.as_deref(), Some("Cinema"));
+        e.remove("Cinema");
+        assert_eq!(e.active, "Predefinito");
+        assert!(e.s.base_profile.is_none());
+        e.set_base_profile("Predefinito");
+        assert!(e.s.base_profile.is_none());
+    }
+
+    /// i profili pronti arrivano una volta sola, senza toccare un profilo con lo stesso nome
+    #[test]
+    fn i_profili_pronti_arrivano_una_volta_sola() {
+        let mut e = engine_with(serde_json::json!({ "Profiles": [{ "Name": "Predefinito" }, { "Name": "Cinema", "Apps": ["vlc.exe"] }] }));
+        e.start();
+        e.add_presets();
+        let n = e.s.profiles.len();
+        assert_eq!(n, 2 + 6);
+        assert!(e.s.presets_added);
+        // il «Cinema» dell'utente resta suo
+        let c = crate::model::find_profile(&e.s, Some("Cinema")).unwrap();
+        assert!(!c.preset && c.apps == vec!["vlc.exe".to_string()]);
+        // la loro curva non si modifica
+        let before = crate::model::find_profile(&e.s, Some("Notturno")).unwrap().bands.clone();
+        e.edit("Notturno", EditPatch { bands: Some(crate::model::flat_profile("x").bands), ..Default::default() }, true);
+        assert_eq!(crate::model::find_profile(&e.s, Some("Notturno")).unwrap().bands, before);
+        // e nemmeno quella del predefinito
+        let def = e.s.profiles[0].bands.clone();
+        e.edit("Predefinito", EditPatch { bands: Some(crate::model::preset_by_key("Bassi pieni").unwrap().bands), ..Default::default() }, true);
+        assert_eq!(e.s.profiles[0].bands, def);
+        // i profili pronti non si eliminano né si rinominano
+        e.remove("Bassi pieni");
+        assert_eq!(e.s.profiles.len(), n);
+        assert_eq!(e.rename("Bassi pieni", "Miei bassi"), RenameOutcome::Same);
+        assert!(crate::model::find_profile(&e.s, Some("Bassi pieni")).is_some());
+        e.add_presets();
+        assert_eq!(e.s.profiles.len(), n);
+        // la copia di un profilo pronto è un profilo tuo
+        e.duplicate("Notturno");
+        assert!(!crate::model::find_profile(&e.s, Some("Notturno copia")).unwrap().preset);
+    }
+
+    /// i profili pronti usano i filtri giusti (mensole, passa-alto), con picchi moderati; quelli
+    /// della prima prova, solo campane e mai toccati, passano ai filtri nuovi
+    #[test]
+    fn i_profili_pronti_hanno_i_filtri_giusti() {
+        use crate::model::{preset_first_draft, preset_profiles, FilterKind};
+        let all = preset_profiles();
+        let kind = |n: &str, k: FilterKind| all.iter().find(|p| p.name == n).unwrap().bands.iter().any(|b| b.kind == k);
+        assert!(kind("Bassi pieni", FilterKind::LowShelf));
+        assert!(kind("Notturno", FilterKind::HighPass));
+        assert!(kind("Acuti morbidi", FilterKind::HighShelf));
+        for p in &all {
+            assert_eq!(p.bands.len(), 10, "{}", p.name);
+            assert!(crate::dsp::max_response(&p.bands) <= 6.0, "{} troppo spinto", p.name);
+        }
+        // la prima prova: «Cinema» solo campane, non toccato → coi filtri nuovi
+        let old = preset_first_draft("Cinema").unwrap();
+        let bands: Vec<serde_json::Value> = crate::model::DEFAULT_FREQS.iter().zip(old).map(|(f, g)| serde_json::json!({ "Freq": f, "Gain": g, "Q": 1.41 })).collect();
+        let mut e = engine_with(serde_json::json!({ "PresetsAdded": true, "Profiles": [{ "Name": "Predefinito" }, { "Name": "Cinema", "Preset": true, "Bands": bands }] }));
+        e.add_presets();
+        let c = crate::model::find_profile(&e.s, Some("Cinema")).unwrap();
+        assert!(c.bands.iter().any(|b| b.kind == FilterKind::LowShelf));
+        // «Passi in risalto» della versione che tagliava tutti i bassi → quella provata in gioco
+        let old = crate::model::preset_old_versions("Passi in risalto").pop().unwrap();
+        let mut e = engine_with(serde_json::json!({ "PresetsAdded": true, "Profiles": [{ "Name": "Predefinito" }, { "Name": "Passi in risalto", "Preset": true }] }));
+        e.s.profiles[1].bands = old;
+        e.add_presets();
+        let p = crate::model::find_profile(&e.s, Some("Passi in risalto")).unwrap();
+        assert!(p.bands.iter().any(|b| b.freq == 125.0 && b.gain == 3.0), "{:?}", p.bands);
+        // modificato a mano: resta com'è
+        let mut e2 = engine_with(serde_json::json!({ "PresetsAdded": true, "Profiles": [{ "Name": "Predefinito" }, { "Name": "Passi in risalto", "Preset": true }] }));
+        e2.s.profiles[1].bands[4].gain = 1.0;
+        let mine = e2.s.profiles[1].bands.clone();
+        e2.add_presets();
+        assert_eq!(e2.s.profiles[1].bands, mine);
     }
 
     #[test]

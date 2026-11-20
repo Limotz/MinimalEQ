@@ -71,6 +71,9 @@ pub struct Profile {
     /// profilo spento (interruttore ON/OFF): le sue app sentono l'audio originale
     #[serde(default, skip_serializing_if = "is_false")]
     pub off: bool,
+    /// uno dei profili pronti che MinimalEQ crea al primo avvio («Profili default» nel menu)
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub preset: bool,
 }
 
 fn is_false(v: &bool) -> bool {
@@ -126,6 +129,13 @@ pub struct Settings {
     /// correzione delle cuffie importata da AutoEQ: vale sotto tutti i profili
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub headphones: Option<Headphones>,
+    /// il profilo che suona per tutto il PC (le app senza un profilo loro) al posto del
+    /// predefinito, scelto con «usa». None = il predefinito
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_profile: Option<String>,
+    /// i profili pronti sono già stati aggiunti: se l'utente ne elimina uno non torna più
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub presets_added: bool,
 }
 
 /// La correzione di un modello di cuffie (file «ParametricEQ» di AutoEQ, formato Equalizer APO).
@@ -471,7 +481,90 @@ pub fn flat_profile(name: &str) -> Profile {
             .collect(),
         apps: Vec::new(),
         off: false,
+        preset: false,
     }
+}
+
+/// I profili pronti da provare, creati una volta al primo avvio. Come quelli dell'analisi usano
+/// i filtri giusti per ogni zona: mensole per bassi e acuti (una pendenza dolce invece di tre
+/// campane), passa-alto per togliere il rimbombo, campane solo dove serve un punto preciso.
+/// Partono dalle 10 bande di sempre: le bande non toccate restano campane a 0 dB
+pub fn preset_profiles() -> Vec<Profile> {
+    use crate::i18n::t;
+    use FilterKind::{HighPass, HighShelf, LowShelf, Peak};
+    // (banda da 0 a 9, tipo, frequenza, guadagno, Q)
+    type Edit = (usize, FilterKind, f64, f64, f64);
+    let presets: [(&str, &[Edit]); 7] = [
+        ("Bassi pieni", &[(1, LowShelf, 110.0, 5.0, 0.71), (3, Peak, 250.0, 0.5, 1.0)]),
+        ("Voce chiara", &[(0, HighPass, 80.0, 0.0, 0.71), (2, Peak, 150.0, -1.5, 0.9), (6, Peak, 2500.0, 3.0, 1.0), (7, Peak, 4500.0, 1.5, 1.2), (9, HighShelf, 12000.0, -1.0, 0.71)]),
+        // provato in Rainbow Six (18/11/2026): via il rimbombo sotto i 31 Hz, il corpo dei passi a
+        // 125 Hz, meno «fango» a 250, presenza a 2-4 kHz e spari meno pungenti a 8 kHz. Tagliare
+        // tutti i bassi (la prima versione) toglieva anche il tonfo dei passi: suono vuoto e lontano
+        ("Passi in risalto", &[(0, LowShelf, 31.0, -4.0, 1.41), (1, Peak, 62.0, -1.0, 1.41), (2, Peak, 125.0, 3.0, 1.98), (3, Peak, 250.0, -2.5, 1.41), (6, Peak, 2000.0, 1.5, 1.41), (7, Peak, 4000.0, 2.0, 1.41), (8, Peak, 8000.0, -1.5, 2.22)]),
+        ("Cinema", &[(1, LowShelf, 90.0, 4.0, 0.71), (4, Peak, 500.0, -0.5, 1.0), (8, HighShelf, 8000.0, 1.5, 0.71)]),
+        ("Musica a V", &[(1, LowShelf, 100.0, 3.0, 0.71), (5, Peak, 1000.0, -1.0, 0.7), (8, HighShelf, 8000.0, 2.5, 0.71)]),
+        ("Notturno", &[(0, HighPass, 60.0, 0.0, 0.71), (1, LowShelf, 150.0, -3.0, 0.71), (6, Peak, 2000.0, 1.5, 1.0), (9, HighShelf, 12000.0, -1.0, 0.71)]),
+        ("Acuti morbidi", &[(7, HighShelf, 5000.0, -3.0, 0.71)]),
+    ];
+    presets
+        .iter()
+        .map(|(name, edits)| {
+            let mut p = flat_profile(t(name));
+            for &(i, kind, freq, gain, q) in edits.iter() {
+                p.bands[i] = Band { freq, gain, q, kind };
+            }
+            p.preset = true;
+            p
+        })
+        .collect()
+}
+
+/// Un profilo pronto per nome italiano (quello nel codice, tradotto nel nome che si vede): da
+/// qui parte l'analisi intelligente per il Competitivo e il Cinematico
+pub fn preset_by_key(key: &'static str) -> Option<Profile> {
+    let name = crate::i18n::t(key);
+    preset_profiles().into_iter().find(|p| p.name == name)
+}
+
+/// Le versioni passate di un profilo pronto (mai pubblicate): chi ne ha una ancora così, non
+/// toccata, riceve quella nuova. La prima prova (solo campane), poi «Passi in risalto» che
+/// tagliava tutti i bassi
+pub fn preset_old_versions(name: &str) -> Vec<Vec<Band>> {
+    let mut out = Vec::new();
+    if let Some(g) = preset_first_draft(name) {
+        let mut p = flat_profile(name);
+        for (b, v) in p.bands.iter_mut().zip(g) {
+            b.gain = v;
+        }
+        out.push(p.bands);
+    }
+    if crate::i18n::t("Passi in risalto") == name {
+        let mut p = flat_profile(name);
+        for (i, kind, freq, gain, q) in [
+            (1, FilterKind::LowShelf, 140.0, -3.5, 0.71),
+            (6, FilterKind::Peak, 2000.0, 2.0, 1.0),
+            (7, FilterKind::Peak, 4000.0, 3.5, 1.2),
+            (8, FilterKind::Peak, 7500.0, 2.0, 1.4),
+        ] {
+            p.bands[i] = Band { freq, gain, q, kind };
+        }
+        out.push(p.bands);
+    }
+    out
+}
+
+/// La prima prova dei profili pronti (solo campane, mai pubblicata)
+pub fn preset_first_draft(name: &str) -> Option<[f64; 10]> {
+    let all: [(&str, [f64; 10]); 7] = [
+        ("Bassi pieni", [5.0, 4.5, 3.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+        ("Voce chiara", [-2.0, -1.0, 0.0, -1.0, 0.0, 1.5, 3.0, 2.0, 0.0, -1.0]),
+        ("Passi in risalto", [-4.0, -3.0, -1.5, -1.0, 0.0, 0.0, 2.0, 3.5, 2.0, 0.0]),
+        ("Cinema", [3.0, 3.5, 2.0, 0.0, -0.5, -0.5, 0.0, 0.5, 1.5, 1.0]),
+        ("Musica a V", [3.0, 2.5, 1.0, 0.0, -0.5, -0.5, 0.0, 1.0, 2.0, 2.0]),
+        ("Notturno", [-4.0, -3.0, -1.0, 0.0, 0.0, 1.0, 1.5, 1.0, 0.0, -1.0]),
+        ("Acuti morbidi", [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, -2.0, -3.0, -2.0]),
+    ];
+    all.iter().find(|(n, _)| crate::i18n::t(n) == name).map(|(_, g)| *g)
 }
 
 /// Le app non vengono copiate: un'app appartiene a un solo profilo.
@@ -483,6 +576,7 @@ pub fn clone_profile(p: &Profile, name: &str) -> Profile {
         bands: p.bands.clone(),
         apps: Vec::new(),
         off: false,
+        preset: false,
     }
 }
 
@@ -676,6 +770,7 @@ pub fn parse_profile_file(text: &str) -> Option<Profile> {
         bands,
         apps,
         off: false,
+        preset: false,
     })
 }
 
@@ -713,6 +808,8 @@ pub fn sanitize_settings(raw: Option<&Value>) -> Settings {
         chosen: Default::default(),
         app_names: Default::default(),
         headphones: None,
+        base_profile: None,
+        presets_added: r.get("PresetsAdded") == Some(&Value::Bool(true)),
     };
     let list: Vec<&Value> = match r.get("Profiles") {
         Some(Value::Array(a)) => a.iter().take(limits::MAX_PROFILES).collect(),
@@ -746,6 +843,7 @@ pub fn sanitize_settings(raw: Option<&Value>) -> Settings {
             bands,
             apps,
             off: p.get("Off") == Some(&Value::Bool(true)),
+            preset: p.get("Preset") == Some(&Value::Bool(true)),
         });
     }
     if s.profiles.is_empty() {
@@ -791,6 +889,11 @@ pub fn sanitize_settings(raw: Option<&Value>) -> Settings {
             s.headphones = Some(Headphones { name, on: h.get("On") != Some(&Value::Bool(false)), bands });
         }
     }
+    // il profilo scelto per tutto il PC: solo se esiste (e non è già il predefinito)
+    s.base_profile = as_str(r.get("BaseProfile"))
+        .and_then(|n| find_index(&s, Some(n)))
+        .map(|i| s.profiles[i].name.clone())
+        .filter(|n| *n != s.default_profile);
     if let Some(Value::Object(m)) = r.get("AppNames") {
         for (exe, v) in m.iter().take(limits::MAX_PROFILES * limits::MAX_APPS) {
             let (Some(exe), Some(name)) = (clean_app(exe), as_str(Some(v)).and_then(clean_name)) else { continue };

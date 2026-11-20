@@ -255,6 +255,8 @@ pub fn run() {
 
             {
                 let mut c = shared.lock();
+                // i profili pronti («Profili default»), la prima volta
+                c.engine.add_presets();
                 c.engine.start();
                 let autostart = c.platform.autostart.clone();
                 drop(c);
@@ -385,6 +387,7 @@ pub fn run() {
             commands::set_equal_loudness,
             commands::set_loudness,
             commands::set_tips,
+            commands::set_base_profile,
             commands::set_compare,
             commands::export_diagnostics,
             commands::import_headphones,

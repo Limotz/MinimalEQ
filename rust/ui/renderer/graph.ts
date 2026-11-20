@@ -54,6 +54,7 @@ export class EqGraph {
   }
 
   private onMenu(e: MouseEvent): void {
+    if (this.locked) { e.preventDefault(); return; }
     const { px, py } = this.local(e);
     const i = this.hit(px, py);
     if (i < 0) return;
@@ -448,7 +449,11 @@ export class EqGraph {
 
   private emit(final: boolean): void { this.ev.changed(this.bands.map(b => ({ ...b })), final); }
 
+  /** curva bloccata (profili default): si guarda, non si modifica */
+  locked = false;
+
   private onDown(e: PointerEvent): void {
+    if (this.locked) return;
     if (e.button !== 0) return;
     this.canvas.focus();
     // tocchi il grafico: la curva è subito quella vera, non una in viaggio
@@ -505,6 +510,7 @@ export class EqGraph {
   }
 
   private onWheel(e: WheelEvent): void {
+    if (this.locked) return;
     const i = this.drag >= 0 ? this.drag : this.hover;
     if (i < 0) return;
     e.preventDefault();
@@ -517,6 +523,7 @@ export class EqGraph {
   }
 
   private onDouble(e: MouseEvent): void {
+    if (this.locked) return;
     this.stopMorph();
     const { px, py } = this.local(e);
     const i = this.hit(px, py);
@@ -528,6 +535,7 @@ export class EqGraph {
 
   // tastiera: ←/→ scelgono la banda, ↑/↓ cambiano il guadagno (Ctrl = passi fini), Canc = azzera
   private onKey(e: KeyboardEvent): void {
+    if (this.locked) return;
     if (this.bands.length === 0) return;
     this.stopMorph();
     let i = this.hover < 0 ? 0 : this.hover;

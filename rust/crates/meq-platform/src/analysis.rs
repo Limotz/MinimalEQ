@@ -218,10 +218,26 @@ const STAB_LAG: usize = 12;
 const CHAR_HZ: (f64, f64) = (100.0, 8000.0);
 const SPEECH_HZ: (f64, f64) = (300.0, 3400.0);
 
-/// carattere aggiunto da ciascun obiettivo, sopra la correzione
+/// quanto l'analisi può spostare un profilo pronto, banda per banda
+const PRESET_CORRECTION_DB: f64 = 3.0;
+
+/// il profilo pronto da cui parte un obiettivo (None = si parte da piatto, con lo stile)
+fn preset_start(g: AnalysisGoal) -> Option<meq_core::model::Profile> {
+    match g {
+        AnalysisGoal::Competitive => meq_core::model::preset_by_key("Passi in risalto"),
+        AnalysisGoal::Cinematic => meq_core::model::preset_by_key("Cinema"),
+        _ => None,
+    }
+}
+
+/// carattere aggiunto da ciascun obiettivo, sopra la correzione (Competitivo e Cinematico ora
+/// partono dal profilo pronto: lo stile resta per Bilanciato e Playlist, e come riferimento)
 fn style(g: AnalysisGoal) -> [f64; 10] {
     match g {
-        AnalysisGoal::Competitive => [-4.0, -3.0, -1.5, -1.0, 0.0, 0.0, 2.0, 3.5, 2.0, 0.0],
+        // come «Passi in risalto» provato in gioco: giù solo il rimbombo, il corpo dei passi a 125 Hz,
+        // meno fango a 250, presenza a 2-4 kHz, spari meno pungenti a 8 kHz. Tagliare tutti i bassi
+        // (prima: -4/-3 dB sotto i 125 Hz) svuotava il suono e allontanava i passi
+        AnalysisGoal::Competitive => [-4.0, -1.0, 3.0, -2.5, 0.0, 0.0, 1.5, 2.0, -1.5, 0.0],
         AnalysisGoal::Cinematic => [3.0, 3.5, 2.0, 0.0, -0.5, -0.5, 0.0, 0.5, 1.5, 1.0],
         // musica di ogni genere: un filo di bassi e d'aria (la "V" leggera che piace quasi sempre),
         // niente medi toccati: voci e strumenti restano dove li ha messi il mix
@@ -575,6 +591,12 @@ impl BandAnalyzer {
         }
         smooth[0] = smooth[0].min(3.0); // niente rimbombo nei sub-bassi
         smooth[9] = smooth[9].min(3.0); // molti audio compressi non hanno nulla sopra i 16 kHz
+        // Competitivo e Cinematico partono dal profilo pronto («Passi in risalto», «Cinema»), filtri
+        // compresi: l'analisi ci aggiunge solo la correzione per quell'app, al massimo ±3 dB, così
+        // non può mai allontanarsi troppo da un suono provato e che funziona
+        if let Some(start) = preset_start(goal) {
+            return Some(self.proposal_from_preset(start, &smooth, goal, what));
+        }
         let st = style(goal);
         // playlist: tanti generi insieme, il profilo deve andare bene per tutti: correzioni piccole
         let lim = if goal == AnalysisGoal::Playlist { PLAYLIST_LIMIT_DB } else { 6.0 };
@@ -584,6 +606,36 @@ impl BandAnalyzer {
         }
         let (bands, filters) = choose_filters(&g, self.hum());
         Some(AnalysisProposal { gains: g.to_vec(), goal, recognized: what, bands, filters })
+    }
+
+    /// il profilo pronto più la correzione (±3 dB) sulle sue stesse bande: una campana o una
+    /// mensola prende la correzione della sua zona; un passa-alto resta com'è
+    fn proposal_from_preset(&self, start: meq_core::model::Profile, corr: &[f64; 10], goal: AnalysisGoal, what: Option<String>) -> AnalysisProposal {
+        let mut bands = start.bands.clone();
+        // 31 Hz sotto una mensola sui bassi (o 16 kHz sopra una sugli acuti) è già coperto da lei:
+        // correggerlo di nuovo sommerebbe due spinte nello stesso punto (+8 dB di sub-bassi)
+        let covered = |i: usize, bands: &[Band]| {
+            (i == 0 && bands.get(1).is_some_and(|b| b.kind == FilterKind::LowShelf))
+                || (i == 9 && bands.get(8).is_some_and(|b| b.kind == FilterKind::HighShelf))
+        };
+        let skip: Vec<bool> = (0..10).map(|i| covered(i, &bands)).collect();
+        let mut g = [0.0; 10];
+        for (i, b) in bands.iter_mut().enumerate().take(10) {
+            let c = if skip[i] { 0.0 } else { (corr[i].clamp(-PRESET_CORRECTION_DB, PRESET_CORRECTION_DB) * 2.0).round() / 2.0 };
+            if b.kind.has_gain() {
+                b.gain = ((b.gain + c).clamp(-12.0, 12.0) * 10.0).round() / 10.0;
+            }
+            g[i] = b.gain;
+        }
+        let mut filters = vec![meq_core::i18n::tf("parte da «{preset}»", &[("preset", &start.name)])];
+        if let Some((f, harmonic)) = self.hum() {
+            bands.push(Band { freq: f, gain: 0.0, q: 8.0, kind: FilterKind::Notch });
+            if harmonic {
+                bands.push(Band { freq: 2.0 * f, gain: 0.0, q: 8.0, kind: FilterKind::Notch });
+            }
+            filters.push(meq_core::i18n::tf("ronzio a {f} Hz eliminato", &[("f", &f)]));
+        }
+        AnalysisProposal { gains: g.to_vec(), goal, recognized: what, bands, filters }
     }
 
     /// stato dal vivo per l'interfaccia
@@ -758,6 +810,23 @@ mod tests {
         assert_eq!(p.gains.len(), 10);
         assert!(p.gains[8] < 0.0 && p.gains[1] > 0.0, "guadagni {:?}", p.gains);
         assert!(p.gains.iter().all(|g| (-6.0..=6.0).contains(g) && (g * 2.0).fract() == 0.0));
+    }
+
+    /// Competitivo e Cinematico partono dal profilo pronto, filtri compresi, e se ne allontanano
+    /// al massimo di 3 dB per banda (anche con un audio "strano" come il rumore bianco)
+    #[test]
+    fn competitivo_e_cinematico_partono_dal_profilo_pronto() {
+        let mut a = BandAnalyzer::new();
+        a.add(&noise(RATE as usize * 4, 3, 0.5));
+        for (goal, key) in [(AnalysisGoal::Competitive, "Passi in risalto"), (AnalysisGoal::Cinematic, "Cinema")] {
+            let start = meq_core::model::preset_by_key(key).unwrap();
+            let p = a.compute(goal, "x.exe").unwrap();
+            assert!(p.filters[0].contains(&start.name), "{:?}", p.filters);
+            for (b, s) in p.bands.iter().zip(&start.bands) {
+                assert_eq!((b.freq, b.q, b.kind), (s.freq, s.q, s.kind), "{key}");
+                assert!((b.gain - s.gain).abs() <= 3.0 + 1e-9, "{key}: {} invece di {}", b.gain, s.gain);
+            }
+        }
     }
 
     // ---------- filtri nelle proposte ----------

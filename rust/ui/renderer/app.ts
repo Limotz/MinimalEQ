@@ -113,8 +113,11 @@ function render(s: AppState): void {
   if (document.activeElement !== nameBox || prevSelected !== s.selected) nameBox.value = shownName(sel.Name);
   // il profilo predefinito non si rinomina
   const isDef = sel.Name === s.settings.DefaultProfile;
-  nameBox.readOnly = isDef;
-  nameBox.title = isDef ? t('Il profilo di base non si rinomina') : t('Clicca per rinominare il profilo');
+  // il predefinito e i profili pronti non si rinominano (si duplicano)
+  nameBox.readOnly = isDef || !!sel.Preset;
+  nameBox.title = isDef ? t('Il profilo di base non si rinomina')
+    : sel.Preset ? t('I profili default non si rinominano: duplicalo per crearne uno tuo')
+    : t('Clicca per rinominare il profilo');
   $('profileName').textContent = shownName(sel.Name);
   $('profileDot').classList.toggle('on', isOn(sel.Name));
   $<HTMLInputElement>('tAuto').checked = s.settings.AutoSwitch;
@@ -136,6 +139,12 @@ function render(s: AppState): void {
   $<HTMLButtonElement>('saveBtn').disabled = !dirty;
   $<HTMLButtonElement>('revertBtn').disabled = !dirty;
   updateReset();
+  // profilo default: curva bloccata e il riquadro per duplicarlo
+  const locked = !!sel.Preset || sel.Name === s.settings.DefaultProfile;
+  graph.locked = locked;
+  $('graph').parentElement!.classList.toggle('locked', locked);
+  $('presetLock').hidden = !locked;
+  $<HTMLInputElement>('tAutoPre').disabled = locked;
   $('smartBtn').hidden = !s.analysis; // solo Pro
   updateSpecIdle();
   const specBtn = $<HTMLButtonElement>('specBtn');
@@ -193,7 +202,8 @@ function updatePreamp(force = false): void {
   const pre = profilePreamp(sel, st.settings);
   $('preLabel').textContent = `Preamp   ${fmtGain(pre)} dB`;
   const box = $<HTMLInputElement>('preNum');
-  const auto = sel.AutoPreamp;
+  // automatico, oppure profilo default (si usa così com'è): il numero non si tocca
+  const auto = sel.AutoPreamp || !!sel.Preset || sel.Name === st.settings.DefaultProfile;
   box.disabled = auto;
   $<HTMLButtonElement>('preUp').disabled = auto;
   $<HTMLButtonElement>('preDown').disabled = auto;
@@ -205,7 +215,7 @@ const fmtNum = (v: number) => v.toLocaleString('it-IT', { minimumFractionDigits:
 
 // Reset spento quando le bande sono già tutte a 0 (come annulla e salva quando non servono)
 function updateReset(): void {
-  $<HTMLButtonElement>('resetBtn').disabled = sel.Bands.every(b => b.Gain === 0 && b.Q === DEFAULT_Q);
+  $<HTMLButtonElement>('resetBtn').disabled = !!sel.Preset || sel.Name === st.settings.DefaultProfile || sel.Bands.every(b => b.Gain === 0 && b.Q === DEFAULT_Q);
 }
 
 // Spettro di un profilo con app collegate: si muove solo mentre una di quelle app suona.
@@ -474,7 +484,8 @@ function closeProfilePanel(): void {
 
 function buildProfilePanel(renameAfter?: string): void {
   const panel = $('profilePanel');
-  panel.replaceChildren(el('span', 'caps', t('PROFILI')));
+  // due parti: i profili default (il predefinito e quelli pronti) e, sotto, i profili utente
+  panel.replaceChildren(el('span', 'caps', t('PROFILI DEFAULT')));
   renaming = null;
   // Il predefinito (l'audio di base) sta sempre in cima e non si elimina
   const def = st.settings.DefaultProfile;
@@ -482,8 +493,11 @@ function buildProfilePanel(renameAfter?: string): void {
   // sotto il nome dell'app; accanto a ciascuno, "in uso" o il pulsante per usarlo
   const others = st.settings.Profiles.filter(p => p.Name !== def);
   const placed = new Set<string>();
-  const entries: Array<{ p: Profile; fam?: string; head?: string }> = [];
-  for (const p of st.settings.Profiles.filter(x => x.Name === def)) entries.push({ p });
+  const entries: Array<{ p: Profile; fam?: string; head?: string; group?: boolean }> = [];
+  // «Profili default»: il predefinito per primo, poi i profili pronti (finché restano senza app)
+  const presets = others.filter(p => p.Preset && p.Apps.length === 0);
+  for (const p of st.settings.Profiles.filter(x => x.Name === def)) entries.push({ p, group: true });
+  for (const p of presets) { placed.add(p.Name); entries.push({ p, group: true }); }
   for (const p of others) {
     if (placed.has(p.Name)) continue;
     const exe = p.Apps.find(a => others.filter(x => x.Apps.includes(a)).length > 1);
@@ -491,7 +505,12 @@ function buildProfilePanel(renameAfter?: string): void {
     const members = others.filter(x => x.Apps.includes(exe) && !placed.has(x.Name));
     members.forEach((m, i) => { placed.add(m.Name); entries.push({ p: m, fam: exe, head: i === 0 ? appInfo.look(exe).name : undefined }); });
   }
-  for (const { p, fam, head } of entries) {
+  let userShown = false;
+  for (const { p, fam, head, group } of entries) {
+    if (!group && !userShown) {
+      userShown = true;
+      panel.append(el('div', 'sep'), el('span', 'caps', t('PROFILI UTENTE')));
+    }
     if (head && fam) panel.appendChild(famHead(fam, head));
     const row = el('div', 'row' + (p.Name === sel.Name ? ' sel' : '') + (fam ? ' fam' : ''));
     row.setAttribute('role', 'menuitem');
@@ -507,10 +526,12 @@ function buildProfilePanel(renameAfter?: string): void {
       b.addEventListener('click', ev => { ev.stopPropagation(); fn(); });
       icons.appendChild(b);
     };
-    if (p.Name !== def) mk(ICONS.pen, t('Rinomina'), () => startPanelRename(row, p.Name));
+    // il predefinito e i profili pronti restano come sono: si usano e si duplicano
+    const fixed = p.Name === def || !!p.Preset;
+    if (!fixed) mk(ICONS.pen, t('Rinomina'), () => startPanelRename(row, p.Name));
     mk(ICONS.copy, t('Duplica'), () => void meq.duplicate(p.Name));
-    if (p.Name !== def) mk(ICONS.share, t('Esporta in un file .meq da condividere'), () => void meq.exportProfile(p.Name));
-    if (p.Name !== def) mk(ICONS.x, t('Elimina'), () => void meq.remove(p.Name));
+    if (!fixed) mk(ICONS.share, t('Esporta in un file .meq da condividere'), () => void meq.exportProfile(p.Name));
+    if (!fixed) mk(ICONS.x, t('Elimina'), () => void meq.remove(p.Name));
     row.append(dot, label, tag);
     if (fam) {
       const using = appProfile(st.settings, fam)?.Name === p.Name;
@@ -522,6 +543,21 @@ function buildProfilePanel(renameAfter?: string): void {
         const u = el('button', 'fam-use', t('usa'));
         u.title = t('{app} suonerà con questo profilo (anche dal gioco: tasto «Passa al profilo successivo»)', { app: appInfo.look(fam).name });
         u.addEventListener('click', ev => { ev.stopPropagation(); void meq.chooseForApp(fam, p.Name); });
+        row.appendChild(u);
+      }
+    } else if (p.Name === def || p.Apps.length === 0) {
+      // il predefinito e i profili senza app: uno di loro suona per tutto il PC (le app senza un
+      // profilo loro); «usa» sceglie quale
+      const base = st.settings.BaseProfile ?? def;
+      if (p.Name === base) {
+        const u = el('span', 'fam-use on', t('in uso'));
+        u.title = t('Tutto il PC suona con questo profilo, tranne le app che ne hanno uno loro');
+        row.appendChild(u);
+      } else {
+        const u = el('button', 'fam-use', t('usa'));
+        u.title = t('Fai suonare tutto il PC con questo profilo, tranne le app che ne hanno uno loro');
+        // come scegliere il profilo: il menu si chiude e la finestra mostra quello che ora suona
+        u.addEventListener('click', ev => { ev.stopPropagation(); void meq.setBaseProfile(p.Name); closeProfilePanel(); });
         row.appendChild(u);
       }
     }
@@ -1121,6 +1157,8 @@ function wire(): void {
   $('smartBtn').addEventListener('click', () => openAnalysis());
   $('hpBtn').addEventListener('click', () => ($('hpPanel').hidden ? openHpPanel() : closeHpPanel()));
 
+  // profilo default: la copia (tra i profili utente) si apre subito, pronta da modificare
+  $('presetCopy').addEventListener('click', () => void meq.duplicate(sel.Name));
   $('resetBtn').addEventListener('click', () => {
     const bands: Band[] = sel.Bands.map(b => ({ ...b, Gain: 0, Q: DEFAULT_Q }));
     sel.Bands = bands;
