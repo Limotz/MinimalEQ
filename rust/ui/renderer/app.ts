@@ -49,12 +49,14 @@ const tour = new Tour(() => st, {
   open: what => {
     // la finestra dell'analisi si sposta a destra: a sinistra c'è posto per la scheda della guida
     if (what === 'analysis') { $('analysis').classList.add('tour-aside'); openAnalysis(); return; }
+    if (what === 'headphones') { openHpPanel(); return; }
     if (tourPrevSection === undefined) tourPrevSection = openSection;
     setOpenSection('games');
     openSettingsPanel();
   },
   close: what => {
     if (what === 'analysis') { if (analysis.open) analysis.close(); $('analysis').classList.remove('tour-aside'); return; }
+    if (what === 'headphones') { closeHpPanel(); return; }
     closeSettingsPanel();
     if (tourPrevSection !== undefined) { setOpenSection(tourPrevSection); tourPrevSection = undefined; }
   },
@@ -163,7 +165,7 @@ function render(s: AppState): void {
   if (!$('settingsPanel').hidden) buildSettingsPanel();
   if (!$('hpPanel').hidden) buildHpPanel();
   // il pulsante delle cuffie si colora quando la correzione è accesa
-  $('hpBtn').classList.toggle('on', !!s.settings.Headphones?.On);
+  $('hpBtn').classList.toggle('on', !!s.settings.Headphones?.On || s.settings.Crossfeed);
   analysis.onState();
   picker.onState();
   maybeStartTour();
@@ -180,7 +182,7 @@ function maybeStartTour(): void {
 
 // cosa sta facendo il loudness, in parole (fumetto dell'interruttore)
 function loudnessTitle(s: AppState): string {
-  const what = t('Loudness: a volume basso l\'orecchio sente meno bassi e acuti, e MinimalEQ li restituisce (curve ISO 226). Vale per tutte le app. Quanto piano ascolti di solito si regola nelle impostazioni.');
+  const what = t('Loudness: a volume basso l\'orecchio sente meno i bassi, e MinimalEQ li restituisce (curve ISO 226). Vale per tutte le app. Quanto piano ascolti di solito si regola nelle impostazioni.');
   if (!s.settings.Loudness) return what;
   const win = s.volumeDb === null ? '' : t(' · volume di Windows {db} dB', { db: Math.round(s.volumeDb) });
   return `${what}\n\n${t('Ora compensa come se ascoltassi {db} dB più piano del massimo', { db: Math.round(s.loudnessAtten) })}${win}.`;
@@ -231,24 +233,70 @@ function updateSpecIdle(): void {
   $('specIdle').hidden = !idle;
 }
 
+// app per cui si è appena premuto «Riporta su Predefinito»: il pulsante resta spento finché il
+// motore non dice com'è andata (tornate su MinimalEQ, o con un menu dell'uscita tutto loro)
+const unpinning = new Set<string>();
+let engineNoteKey = '';
+
 // Cosa deve sapere chi usa il motore: app che non si sentirebbero, motore non disponibile
 function renderEngineNote(): void {
   const box = $('engineNote');
   const pa = st.perApp;
   let msg = '';
+  let fix: string[] = [];
   if (pa.supported) {
     if (pa.fallback) {
       msg = `${pa.fallback} ${t('Su questa uscita MinimalEQ non può equalizzare: scegline un\'altra dal menu del volume di Windows, oppure riattiva la modalità esclusiva nelle sue proprietà audio avanzate.')}`;
     } else if (pa.mode === 'exclusive' && pa.pinned.length) {
-      const names = pa.pinned.map(a => appInfo.look(a).name);
-      const list = names.length === 1 ? names[0] : names.slice(0, -1).join(', ') + ' ' + t('e') + ' ' + names[names.length - 1];
+      const own = pa.pinnedOwn ?? [];
+      for (const a of [...unpinning]) if (!pa.pinned.includes(a) || own.includes(a)) unpinning.delete(a);
+      // quelle che si possono riportare su Predefinito col pulsante, e quelle che scelgono da sole
+      fix = pa.pinned.filter(a => !own.includes(a));
+      const mine = pa.pinned.filter(a => own.includes(a));
+      const listOf = (apps: string[]) => {
+        const names = apps.map(a => appInfo.look(a).name);
+        return names.length === 1 ? names[0] : names.slice(0, -1).join(', ') + ' ' + t('e') + ' ' + names[names.length - 1];
+      };
       const out = pa.outputShort || t('l\'uscita');
-      msg = names.length === 1
-        ? t('{list} suona direttamente su {out} e così non si sente: nelle sue impostazioni audio scegli come uscita «Predefinito».', { list: list ?? '', out })
-        : t('{list} suonano direttamente su {out} e così non si sentono: nelle loro impostazioni audio scegli come uscita «Predefinito».', { list: list ?? '', out });
+      const parts: string[] = [];
+      if (fix.length) {
+        parts.push(fix.length === 1
+          ? t('{list} suona direttamente su {out} e così non si sente.', { list: listOf(fix) ?? '', out })
+          : t('{list} suonano direttamente su {out} e così non si sentono.', { list: listOf(fix) ?? '', out }));
+      }
+      if (mine.length) {
+        // Windows ora la manda su Predefinito, ma molte app cambiano uscita solo quando si
+        // riaprono; altre (Discord, OBS, giochi) la scelgono da un loro menu
+        parts.push(mine.length === 1
+          ? t('{list} suona ancora su {out}: chiudila e riaprila. Se ha un suo menu per l\'uscita audio (come Discord o OBS), lì scegli «Predefinito».', { list: listOf(mine) ?? '', out })
+          : t('{list} suonano ancora su {out}: chiudile e riaprile. Se hanno un loro menu per l\'uscita audio (come Discord o OBS), lì scegli «Predefinito».', { list: listOf(mine) ?? '', out }));
+      }
+      msg = parts.join(' ');
     }
   }
-  box.textContent = msg;
+  const busy = fix.length > 0 && fix.every(a => unpinning.has(a));
+  // si ricostruisce solo se cambia qualcosa: lo stato arriva più volte al secondo
+  const key = `${msg}|${fix.join(',')}|${busy}`;
+  if (key === engineNoteKey) return;
+  engineNoteKey = key;
+  box.replaceChildren();
+  box.classList.toggle('with-btn', fix.length > 0);
+  if (msg) {
+    box.appendChild(el('span', '', msg));
+    if (fix.length) {
+      const b = el('button', 'btn note-btn', t('Riporta su Predefinito'));
+      b.type = 'button';
+      b.disabled = busy;
+      b.addEventListener('click', () => {
+        for (const a of fix) {
+          unpinning.add(a);
+          void meq.unpinApp(a).catch(() => unpinning.delete(a));
+        }
+        renderEngineNote();
+      });
+      box.appendChild(b);
+    }
+  }
   box.hidden = !msg;
 }
 
@@ -893,6 +941,72 @@ function closeHpPanel(): void {
   $('hpBtn').setAttribute('aria-expanded', 'false');
 }
 
+// Bassi e acuti personali sopra la correzione: la curva di AutoEQ va bene per la media, ma
+// quanti bassi e acuti piacciono cambia un po' da persona a persona (studi Harman). Così la si
+// aggiusta al proprio gusto invece di spegnerla del tutto
+function buildHpTone(bass: number, treble: number, on: boolean): HTMLElement {
+  const box = el('div', on ? 'hp-tone' : 'hp-tone off');
+  box.id = 'hpTone';
+  const label = (v: number) => v === 0 ? t('come la misura') : `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(1)} dB`;
+  const reset = el('button', 'hp-tone-reset', t('Torna alla misura'));
+  reset.type = 'button';
+  const values = { bass, treble };
+  const sync = () => { reset.hidden = values.bass === 0 && values.treble === 0; };
+  const slider = (name: string, key: 'bass' | 'treble', title: string) => {
+    const head = el('div', 'loud-level-head');
+    const val = el('span', 'loud-level-val', label(values[key]));
+    head.append(el('span', '', name), val);
+    const range = el('input');
+    range.type = 'range';
+    range.min = '-3'; range.max = '3'; range.step = '0.5';
+    range.value = String(values[key]);
+    range.title = title;
+    range.setAttribute('aria-label', name);
+    range.addEventListener('input', () => { values[key] = Number(range.value); val.textContent = label(values[key]); sync(); });
+    range.addEventListener('change', () => void meq.setHeadphonesTone(values.bass, values.treble));
+    const ends = el('div', 'loud-level-ends');
+    ends.append(el('span', '', t('meno')), el('span', '', t('più')));
+    box.append(head, range, ends);
+  };
+  slider(t('Bassi'), 'bass', t('Bassi in più o in meno rispetto alla correzione delle cuffie (sotto i 105 Hz)'));
+  slider(t('Acuti'), 'treble', t('Acuti in più o in meno rispetto alla correzione delle cuffie (sopra i 10 kHz)'));
+  reset.addEventListener('click', () => void meq.setHeadphonesTone(0, 0));
+  sync();
+  box.appendChild(reset);
+  return box;
+}
+
+// Crossfeed e «Solo su …»: ci vuole il motore di MinimalEQ (l'audio passa da lì)
+function buildHpOptions(panel: HTMLElement): void {
+  const pa = st.perApp;
+  if (!pa.supported) return;
+  const s = st.settings;
+  const opt = (label: string, on: boolean, title: string, change: (on: boolean) => void, disabled = false) => {
+    const row = el('label', 'hp-opt toggle');
+    row.title = title;
+    const input = el('input');
+    input.type = 'checkbox';
+    input.checked = on;
+    input.disabled = disabled;
+    input.addEventListener('change', () => change(input.checked));
+    row.append(input, el('span', 'track'), el('span', 'hp-opt-label', label));
+    panel.appendChild(row);
+  };
+  opt(t('Crossfeed'), s.Crossfeed,
+    t('Un po\' dei bassi di ogni lato passa nell\'altro orecchio, come con le casse: meno fatica con i brani mixati molto larghi. Il suono al centro non cambia'),
+    on => void meq.setCrossfeed(on));
+  // l'uscita delle cuffie: quella scelta, o quella che suona adesso (se si sa)
+  const bound = s.HeadphonesOutput;
+  const now = pa.outputId && pa.output ? pa.output : '';
+  const name = bound ? shortOutput(bound.Name) : now ? shortOutput(now) : t('questa uscita');
+  opt(t('Solo su {out}', { out: name }), !!bound,
+    t('Correzione, bassi e acuti e crossfeed valgono solo su questa uscita: sulle casse o sul monitor si spengono da soli, e tornano quando ricolleghi le cuffie'),
+    on => void meq.setHeadphonesOnlyHere(on), !bound && !now);
+  if (bound && pa.outputId && pa.outputId !== bound.Id) {
+    panel.appendChild(el('p', 'panel-note', t('Ora suona {out}: cuffie in pausa', { out: shortOutput(pa.output) || t('un\'altra uscita') })));
+  }
+}
+
 function buildHpPanel(): void {
   const panel = $('hpPanel');
   panel.replaceChildren(el('span', 'caps', t('LE TUE CUFFIE')));
@@ -913,10 +1027,12 @@ function buildHpPanel(): void {
     x.setAttribute('aria-label', t('Togli la correzione'));
     x.addEventListener('click', () => void meq.removeHeadphones());
     row.append(sw, el('span', 'hp-name', h.Name), x);
-    panel.append(row, el('div', 'hp-sep'));
+    panel.append(row, buildHpTone(h.Bass ?? 0, h.Treble ?? 0, h.On));
   } else {
     panel.appendChild(el('p', 'panel-note', t('Correggi i difetti delle tue cuffie con le misure di AutoEQ. La correzione vale sotto tutti i profili.')));
   }
+  buildHpOptions(panel);
+  panel.appendChild(el('div', 'hp-sep'));
   const step = (n: string, body: HTMLElement) => {
     const row = el('div', 'hp-step');
     row.append(el('span', 'hp-num', n), body);

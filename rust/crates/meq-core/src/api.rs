@@ -225,6 +225,8 @@ pub struct PerAppState {
     pub fallback: Option<String>,
     /// app impostate direttamente sull'uscita vera: in esclusiva restano mute
     pub pinned: Vec<String>,
+    /// quelle che restano lì anche dopo «Riporta su Predefinito»: da riaprire, o con un loro menu dell'uscita
+    pub pinned_own: Vec<String>,
     /// il motore nuovo è l'unico (versione Rust su Windows): niente interruttore, niente ripiego
     pub engine_fixed: bool,
 }

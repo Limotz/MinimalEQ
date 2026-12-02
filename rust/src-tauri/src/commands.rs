@@ -302,7 +302,7 @@ pub async fn import_headphones(app: AppHandle, shared: State<'_, Shared>) -> R<(
         let name = meq_core::model::headphones_name(&path.to_string_lossy());
         {
             let mut c = core.lock();
-            c.engine.set_headphones(Some(meq_core::model::Headphones { name, on: true, bands }));
+            c.engine.set_headphones(Some(meq_core::model::Headphones::new(name, bands)));
             c.touch();
         }
         emit::state(&app, &core);
@@ -328,7 +328,7 @@ pub async fn drop_headphones(app: AppHandle, shared: State<'_, Shared>, file: St
         let name = meq_core::model::headphones_name(&file);
         {
             let mut c = core.lock();
-            c.engine.set_headphones(Some(meq_core::model::Headphones { name, on: true, bands }));
+            c.engine.set_headphones(Some(meq_core::model::Headphones::new(name, bands)));
             c.touch();
         }
         emit::state(&app, &core);
@@ -343,8 +343,26 @@ pub fn set_headphones_on(app: AppHandle, shared: State<'_, Shared>, on: bool) {
 }
 
 #[tauri::command]
+pub fn set_headphones_tone(app: AppHandle, shared: State<'_, Shared>, bass: f64, treble: f64) {
+    shared.lock().engine.set_headphones_tone(bass, treble);
+    emit::state(&app, &shared);
+}
+
+#[tauri::command]
 pub fn remove_headphones(app: AppHandle, shared: State<'_, Shared>) {
     shared.lock().engine.set_headphones(None);
+    emit::state(&app, &shared);
+}
+
+#[tauri::command]
+pub fn set_crossfeed(app: AppHandle, shared: State<'_, Shared>, on: bool) {
+    shared.lock().engine.set_crossfeed(on);
+    emit::state(&app, &shared);
+}
+
+#[tauri::command]
+pub fn set_headphones_only_here(app: AppHandle, shared: State<'_, Shared>, on: bool) {
+    shared.lock().engine.set_headphones_only_here(on);
     emit::state(&app, &shared);
 }
 
@@ -645,6 +663,19 @@ pub fn set_look(app: AppHandle, shared: State<'_, Shared>, theme: String, wave: 
     // icona della finestra, sfondo sotto la pagina e icona nell'area di notifica
     crate::apply_look(&app, shared.inner());
     emit::state(&app, &shared);
+    Ok(())
+}
+
+/// «Riporta su Predefinito»: un'app che suona direttamente sull'uscita vera (e in esclusiva non si
+/// sente) torna sull'uscita predefinita, cioè su MinimalEQ. Solo app segnalate dal motore.
+#[tauri::command]
+pub fn unpin_app(shared: State<'_, Shared>, app: String) -> R<()> {
+    let exe = str_ok(&app)?.to_lowercase();
+    let c = shared.lock();
+    if !c.engine.per_app().pinned.contains(&exe) {
+        return Err("app non fissata sull'uscita".into());
+    }
+    c.engine.unpin_app(&exe);
     Ok(())
 }
 

@@ -158,6 +158,11 @@ button { cursor: pointer; }
 /* sotto il grafico (l'avviso sopra ha margini pensati per stare sotto la riga di stato) */
 .engine-note.eq-warn { margin: 10px 0 0; }
 
+/* con il pulsante «Riporta su Predefinito»: testo a sinistra, pulsante a destra (sotto se stretto) */
+.engine-note.with-btn { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.engine-note.with-btn > span { flex: 1 1 220px; min-width: 0; }
+.engine-note .note-btn { height: 26px; padding: 0 12px; font-size: 12px; font-weight: 600; border: 1px solid var(--line); }
+
 /* Stato dell'EQ: una riga breve con un pallino che ne dice lo stato a colpo d'occhio.
    Niente elenchi di app né nomi di uscite: quelli stanno nelle icone sotto il grafico e nel
    pannello delle impostazioni. */
@@ -703,6 +708,17 @@ body.dragging .hint { opacity: .3; }
 .hp-x { flex: none; width: 22px; height: 22px; border: 0; border-radius: 50%; background: var(--hover); color: var(--text); font-size: 11px; cursor: pointer; visibility: hidden; }
 .hp-current:hover .hp-x, .hp-x:focus-visible { visibility: visible; }
 .hp-x:hover { background: var(--danger); color: #fff; }
+.hp-tone { padding: 4px 12px 2px; display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
+.hp-tone input[type=range] { width: 100%; accent-color: var(--wave); margin: 2px 0; }
+.hp-tone .loud-level-ends { margin-bottom: 4px; }
+.hp-tone.off { opacity: .5; }
+.hp-tone-reset { align-self: flex-end; border: 0; padding: 0; background: none; font: inherit; font-size: 12px; font-weight: 600; color: var(--wave); cursor: pointer; }
+.hp-tone-reset:hover { color: color-mix(in srgb, var(--wave) 75%, #fff); }
+.hp-tone-reset[hidden] { display: none; }
+.hp-opt { display: flex; padding: 6px 12px; font-size: 13px; }
+.hp-opt-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.hp-opt:has(input:disabled) { opacity: .5; cursor: default; }
+.hp-panel > .panel-note + .hp-opt { margin-top: 2px; }
 .hp-sep { height: 1px; background: var(--line); margin: 6px 12px 2px; }
 .hp-step { display: flex; gap: 10px; padding: 7px 12px; align-items: flex-start; }
 .hp-num { flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; color: var(--wave); background: color-mix(in srgb, var(--wave) 16%, transparent); }

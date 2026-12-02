@@ -38,6 +38,8 @@ struct Wanted {
     changed: bool,
     shutdown: bool,
     reset: bool,
+    /// app da riportare su «Predefinito» (pulsante nell'avviso delle app fissate sull'uscita)
+    unpin: Vec<String>,
 }
 
 pub struct NativeEngine {
@@ -61,6 +63,18 @@ fn state_file() -> PathBuf {
     data_dir().join("real-output.txt")
 }
 
+/// La scorta e il minimo imparati (ms, "scorta minimo"): sopravvivono al riavvio dell'app e del
+/// PC. Prima a ogni avvio si ripartiva da 18 ms e il minimo si reimparava con uno scatto
+fn lead_file() -> PathBuf {
+    data_dir().join("anticipo.txt")
+}
+
+fn load_lead() -> (i64, i64) {
+    let s = std::fs::read_to_string(lead_file()).unwrap_or_default();
+    let mut v = s.split_whitespace().map(|x| x.parse::<i64>().unwrap_or(0).clamp(0, 60));
+    (v.next().unwrap_or(0), v.next().unwrap_or(0))
+}
+
 fn is_cable(name: &str) -> bool {
     name.to_lowercase().contains("vb-audio virtual cable") || name.to_lowercase().starts_with("cable ")
 }
@@ -69,7 +83,7 @@ impl NativeEngine {
     pub fn new(exe: PathBuf) -> Arc<Self> {
         log::init(data_dir().join("engine.log"));
         Arc::new(Self {
-            want: Mutex::new(Wanted { cfg: Cfg::default(), changed: false, shutdown: false, reset: false }),
+            want: Mutex::new(Wanted { cfg: Cfg::default(), changed: false, shutdown: false, reset: false, unpin: Vec::new() }),
             wake: Condvar::new(),
             cb: Mutex::new(None),
             failed: Mutex::new(None),
@@ -108,6 +122,16 @@ impl NativeEngine {
     pub fn reset(&self) {
         *self.failed.lock() = None;
         self.want.lock().reset = true;
+        self.wake.notify_all();
+    }
+
+    /// riporta un'app su «Predefinito» al prossimo giro del controllo (che sa i suoi processi)
+    pub fn unpin(&self, exe: &str) {
+        let mut w = self.want.lock();
+        if !w.unpin.iter().any(|e| e == exe) {
+            w.unpin.push(exe.to_lowercase());
+        }
+        drop(w);
         self.wake.notify_all();
     }
 
@@ -151,16 +175,23 @@ impl NativeEngine {
                 // dopo un buco di TUTTO le app si ricontrollano ogni 100 ms (sono senza correzione
                 // finché non tornano confermate); il giro completo resta una volta al secondo
                 let quick = ctl.align_pending();
-                let (cfg, shutdown, reset, changed) = {
+                let (cfg, shutdown, reset, changed, unpin) = {
                     let mut w = me.want.lock();
-                    if !w.changed && !w.shutdown {
+                    if !w.changed && !w.shutdown && w.unpin.is_empty() {
                         let full = Duration::from_millis(1000).saturating_sub(last_tick.elapsed());
                         let wait = if quick { full.min(Duration::from_millis(100)) } else { full };
                         me.wake.wait_for(&mut w, wait);
                     }
-                    (w.cfg.clone(), w.shutdown, std::mem::take(&mut w.reset), std::mem::take(&mut w.changed))
+                    (
+                        w.cfg.clone(),
+                        w.shutdown,
+                        std::mem::take(&mut w.reset),
+                        std::mem::take(&mut w.changed),
+                        std::mem::take(&mut w.unpin),
+                    )
                 };
-                if !changed && !reset && !shutdown && last_tick.elapsed() < Duration::from_millis(950) {
+                ctl.unpin_req.extend(unpin);
+                if !changed && !reset && !shutdown && ctl.unpin_req.is_empty() && last_tick.elapsed() < Duration::from_millis(950) {
                     ctl.align_quick();
                     continue;
                 }
@@ -290,8 +321,18 @@ struct Control {
     vol_from_dac: bool,
     /// anticipo raggiunto dall'uscita (ms): si riparte da lì quando si riapre
     lead_ms: i64,
+    /// il pavimento dell'anticipo (ms), tenuto quando l'uscita si riapre
+    floor_ms: i64,
+    /// ultima scorta e minimo scritti in `anticipo.txt`
+    saved_lead: (i64, i64),
     restart_wait: u32,
     pinned: Vec<String>,
+    /// app da riportare su «Predefinito» al prossimo giro
+    pub unpin_req: Vec<String>,
+    /// app riportate su «Predefinito» e quando: se dopo qualche secondo suonano ancora sull'uscita
+    /// vera, vanno riaperte (molte cambiano uscita solo allora) o la scelgono da un loro menu
+    unpin_at: HashMap<String, Instant>,
+    pinned_own: Vec<String>,
     pin_ticks: HashMap<String, u32>,
     skipped: Vec<(String, SkipReason)>,
     mic_until: HashMap<String, Instant>,
@@ -309,6 +350,10 @@ struct Control {
 
 impl Control {
     fn new(exe: PathBuf) -> Self {
+        let saved = load_lead();
+        if saved.1 > 0 {
+            log::add(format!("anticipo ripreso: {} ms (non scendo sotto {} ms)", saved.0.max(saved.1), saved.1));
+        }
         Self {
             exe,
             own_pid: std::process::id(),
@@ -325,9 +370,14 @@ impl Control {
             render: None,
             apps: HashMap::new(),
             vol_from_dac: false,
-            lead_ms: 0,
+            lead_ms: saved.0,
+            floor_ms: saved.1,
+            saved_lead: saved,
             restart_wait: 0,
             pinned: Vec::new(),
+            unpin_req: Vec::new(),
+            unpin_at: HashMap::new(),
+            pinned_own: Vec::new(),
             pin_ticks: HashMap::new(),
             skipped: Vec::new(),
             mic_until: HashMap::new(),
@@ -410,7 +460,8 @@ impl Control {
                 chan.insert(a.to_lowercase(), ch.name.clone());
             }
         }
-        Arc::new(Plan { base, corr, chan })
+        let crossfeed = self.cfg.base.as_ref().is_some_and(|b| b.crossfeed);
+        Arc::new(Plan { base, corr, chan, crossfeed })
     }
 
     fn set_cfg(&mut self, cfg: Cfg) {
@@ -475,9 +526,23 @@ impl Control {
         if self.lead_ms > 0 {
             sh.last_lead.store(self.lead_ms * f.rate as i64 / 1000, Ordering::Relaxed);
         }
+        if self.floor_ms > 0 {
+            sh.lead_floor.store(self.floor_ms * f.rate as i64 / 1000, Ordering::Relaxed);
+        }
         self.vol_from_dac = false;
         self.render = render::start(Arc::clone(&sh), master, id, self.cable_id.clone(), f);
         self.shared = Some(sh);
+    }
+
+    /// scrive scorta e minimo quando cambiano (al più ogni paio di minuti, di solito dopo uno
+    /// scatto): fuori dal filo dell'audio, che non deve mai aspettare il disco
+    fn save_lead(&mut self) {
+        let (Some(sh), Some(f)) = (&self.shared, &self.format) else { return };
+        let ms = |v: i64| v * 1000 / f.rate as i64;
+        let now = (ms(sh.last_lead.load(Ordering::Relaxed)), ms(sh.lead_floor.load(Ordering::Relaxed)));
+        if now.1 > 0 && now != self.saved_lead && std::fs::write(lead_file(), format!("{} {}", now.0, now.1)).is_ok() {
+            self.saved_lead = now;
+        }
     }
 
     fn stop_pipeline(&mut self) {
@@ -497,6 +562,10 @@ impl Control {
             let l = sh.last_lead.load(Ordering::Relaxed);
             if l > 0 {
                 self.lead_ms = l * 1000 / f.rate as i64;
+            }
+            let fl = sh.lead_floor.load(Ordering::Relaxed);
+            if fl > 0 {
+                self.floor_ms = fl * 1000 / f.rate as i64;
             }
         }
         self.shared = None;
@@ -528,6 +597,7 @@ impl Control {
     }
 
     fn tick(&mut self, cfg: &Cfg, failed: &Mutex<Option<String>>) -> EngineStatus {
+        self.save_lead();
         let mut error: Option<String> = None;
         if !cfg.on {
             self.stop_all();
@@ -726,6 +796,31 @@ impl Control {
         }
         self.pinned = self.pin_ticks.iter().filter(|(_, n)| **n >= 3).map(|(e, _)| e.clone()).collect();
         self.pinned.sort();
+        // pulsante «Riporta su Predefinito»: si toglie l'uscita scelta per l'app in Windows
+        for exe in std::mem::take(&mut self.unpin_req) {
+            let pids: HashSet<u32> = sessions
+                .iter()
+                .filter(|s| s.exe == exe && Some(&s.device) == self.out_id.as_ref())
+                .map(|s| s.pid)
+                .collect();
+            let ok = pids.iter().fold(!pids.is_empty(), |ok, &pid| wasapi::reset_app_output(pid) && ok);
+            log::add(format!("{exe}: riportata su Predefinito ({})", if ok { "fatto" } else { "Windows non ha accettato" }));
+            self.unpin_at.insert(exe, Instant::now());
+        }
+        for (exe, at) in self.unpin_at.iter() {
+            if !on_out.contains(exe) && at.elapsed().as_secs() < 60 {
+                log::add(format!("{exe}: ora passa da MinimalEQ"));
+            }
+        }
+        // tornata su CABLE: non serve più ricordarla
+        self.unpin_at.retain(|e, _| on_out.contains(e));
+        // ancora lì dopo 3 secondi: va riaperta, o sceglie l'uscita da un suo menu
+        self.pinned_own = self
+            .pinned
+            .iter()
+            .filter(|e| self.unpin_at.get(*e).is_some_and(|t| t.elapsed().as_secs() >= 3))
+            .cloned()
+            .collect();
 
         // una cattura per ogni processo di un'app con un profilo, anche se ora non cambia niente:
         // così, quando si riaccende, la cattura è già allineata
@@ -882,6 +977,7 @@ impl Control {
             volume_db: if running { sh.and_then(|s| s.volume_db()).map(|v| (v as f64 * 2.0).round() / 2.0) } else { None },
             fallback: failed.lock().clone(),
             pinned: self.pinned.clone(),
+            pinned_own: self.pinned_own.clone(),
         }
     }
 }

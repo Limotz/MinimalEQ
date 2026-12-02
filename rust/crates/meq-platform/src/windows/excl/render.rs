@@ -6,7 +6,7 @@
 //! attimo prima).
 
 use super::wasapi::{self, Com};
-use crate::excl::dsp::{EqState, FilterSet, Resampler};
+use crate::excl::dsp::{Crossfeed, EqState, FilterSet, Limiter, Resampler};
 use crate::excl::log;
 use crate::excl::ring::Track;
 use parking_lot::Mutex;
@@ -31,6 +31,8 @@ pub struct Plan {
     pub corr: HashMap<String, Arc<FilterSet>>,
     /// exe -> nome del suo canale (profilo), per lo spettro di un solo profilo
     pub chan: HashMap<String, String>,
+    /// crossfeed per le cuffie sul mix finale, dopo i filtri
+    pub crossfeed: bool,
 }
 
 /// stato condiviso tra il controllo e il thread d'uscita
@@ -47,6 +49,8 @@ pub struct Shared {
     pub underruns: AtomicU64,
     /// anticipo raggiunto (frame): si riparte da lì quando l'uscita si riapre
     pub last_lead: AtomicI64,
+    /// sotto questo l'anticipo non scende più (frame): l'ultimo che non era bastato + 5 ms
+    pub lead_floor: AtomicI64,
     /// alla prima sincronizzazione vince il volume dell'uscita vera (altrimenti quello di CABLE)
     pub vol_from_dac: AtomicBool,
     /// il volume di Windows in dB (bit di un f32), NaN = non ancora
@@ -66,6 +70,7 @@ impl Shared {
             hw_volume: AtomicBool::new(false),
             underruns: AtomicU64::new(0),
             last_lead: AtomicI64::new(0),
+            lead_floor: AtomicI64::new(0),
             vol_from_dac: AtomicBool::new(false),
             volume_db: AtomicU32::new(f32::NAN.to_bits()),
         })
@@ -374,6 +379,7 @@ unsafe fn mix_loop(
     let mut outb = vec![0f32; frames * 2];
     let mut rs = Resampler::new(frames);
     let mut base_eq = EqState::new();
+    let mut xfeed = Crossfeed::new(master.rate);
     // per app: stato del suo EQ e quanto è accesa la correzione (0..1, in dissolvenza)
     let mut corr: Vec<AppCorr> = Vec::with_capacity(32);
     let fade_step = 100.0 / rate as f32;
@@ -381,18 +387,27 @@ unsafe fn mix_loop(
     let mut apps = Arc::clone(&sh.apps.lock());
 
     // Anticipo su TUTTO (= ritardo aggiunto, la parte più grande della latenza): TUTTO arriva a
-    // pacchetti da 10 ms con pochi ms di variazione, ma ogni tanto Windows lo consegna più tardi.
-    // Prima si partiva da 40 ms e non si scendeva sotto 35: sui PC dove non arriva mai tardi (il
-    // registro senza un solo scatto) era ritardo regalato, che nei giochi si sente. Ora si parte
-    // da 25 ms (o da quanto era servito prima del riavvio dell'uscita), si scende fino a 20, e lo
-    // si stringe di 1 ms ogni 2 minuti senza scatti. Se arriva tardi (scatto) si allarga di 10 ms,
-    // fino a 60: i PC «ballerini» e le chiamate Discord (Windows salta un giro da 10 ms ogni ~2 s
-    // entrando in una stanza) pagano un taglio e poi restano protetti
-    let lead_min = rate * 20 / 1000;
+    // pacchetti (10 ms, o 5 se VB-CABLE accetta il periodo corto) con pochi ms di variazione, ma
+    // ogni tanto Windows lo consegna più tardi. Si parte da poco (25 ms coi pacchetti da 10, 18 con
+    // quelli da 5) e lo si stringe di 1 ms ogni 2 minuti senza scatti, fino al minimo (20 / 12).
+    // Uno scatto lo allarga di 10 ms (fino a 60) e alza il «pavimento»: da lì in poi non si scende
+    // più sotto l'anticipo che non era bastato + 5 ms. Prima si tornava giù ogni volta e lo scatto
+    // si ripeteva (~35 al giorno, quasi tutti a 20 ms); il pavimento si riabbassa di 1 ms solo
+    // dopo un'ora senza scatti, per riprovare piano
+    let small = |r: i64| {
+        let p = crate::windows::excl::capture::cable_period_frames() as i64;
+        p > 0 && p * 1000 <= r * 6
+    };
+    // pacchetti da 5 ms: mai sotto 18 ms (a 15 ms, il 27/11, è arrivato uno scatto dopo 6 minuti)
+    let lead_min_for = |r: i64| if small(r) { r * 18 / 1000 } else { r * 20 / 1000 };
     let lead_max = rate * 60 / 1000;
     let max_ahead = rate * 100 / 1000;
     let last = sh.last_lead.load(Ordering::Relaxed);
-    let mut lead = (if last > 0 { last } else { rate * 25 / 1000 }).clamp(lead_min, lead_max);
+    let start = if small(rate) { rate * 20 / 1000 } else { rate * 25 / 1000 };
+    let mut floor = sh.lead_floor.load(Ordering::Relaxed).max(lead_min_for(rate));
+    let mut lead = (if last > 0 { last } else { start }).clamp(floor, lead_max);
+    let mut floor_calm = Instant::now();
+    let began = Instant::now();
     let mut calm_since = Instant::now();
     let mut src: i64 = -1;
     let mut avg = lead as f64;
@@ -410,6 +425,16 @@ unsafe fn mix_loop(
     let block_ms = frames as f64 * 1000.0 / rate as f64;
     let (mut last_wake, mut worst_late, mut late_count) = (-1f64, 0f64, 0u32);
     let mut late_logged = Instant::now();
+    // limitatore sul mix finale; nel registro al massimo una riga ogni 10 s, solo se è intervenuto
+    let mut lim = Limiter::new(f.rate);
+    let mut lim_logged = Instant::now();
+    let mut spare_min = f64::MAX;
+    let mut spare_logged = Instant::now();
+    // margine minimo dell'ultimo minuto (per alzare subito l'anticipo) e dell'ultima ora (per
+    // decidere se il pavimento può riabbassarsi)
+    let mut spare_short = f64::MAX;
+    let mut spare_short_at = Instant::now();
+    let mut spare_hour_ms = f64::MAX;
 
     while !sh.stop.load(Ordering::Acquire) {
         if WaitForSingleObject(ev, 200).0 != 0 {
@@ -477,9 +502,24 @@ unsafe fn mix_loop(
             if ahead < frames as f64 || ahead > max_ahead as f64 {
                 if ahead < frames as f64 {
                     sh.underruns.fetch_add(1, Ordering::Relaxed);
+                    // non era bastato: da qui in poi non si scende più sotto questo + 5 ms. Non nel
+                    // primo minuto: all'avvio (PC appena acceso, app che si aprono) gli scatti
+                    // dicono poco del PC, e il minimo ora resta salvato per i giorni dopo
+                    if began.elapsed().as_secs() >= 60 {
+                        floor = floor.max((lead + rate * 5 / 1000).min(lead_max));
+                        sh.lead_floor.store(floor, Ordering::Relaxed);
+                    }
+                    floor_calm = Instant::now();
+                    spare_short = f64::MAX;
+                    spare_short_at = Instant::now();
+                    spare_hour_ms = f64::MAX;
                     lead = (lead + rate * 10 / 1000).min(lead_max);
                     sh.last_lead.store(lead, Ordering::Relaxed);
-                    log::add(format!("scatto: l'audio catturato è arrivato tardi, anticipo ora {} ms", lead * 1000 / rate));
+                    log::add(format!(
+                        "scatto: l'audio catturato è arrivato tardi, anticipo ora {} ms (non scendo sotto {} ms)",
+                        lead * 1000 / rate,
+                        floor * 1000 / rate
+                    ));
                 } else {
                     log::add(format!("riallineo l'uscita: troppo avanti ({} ms)", (ahead * 1000.0 / rate as f64).round()));
                 }
@@ -490,20 +530,83 @@ unsafe fn mix_loop(
                 silent = true;
             } else {
                 avg += (ahead - avg) * 0.02;
-                if lead > lead_min && calm_since.elapsed().as_secs() > 120 {
+                // margine: quanto audio avanzava nel momento più stretto (0 = scatto). Dice quanto
+                // anticipo serve davvero su questo PC, senza aspettare uno scatto per saperlo
+                spare_min = spare_min.min(ahead - frames as f64);
+                spare_short = spare_short.min(ahead - frames as f64);
+                // Margine stretto (sotto 4 ms in un minuto): l'anticipo sale subito, prima che arrivi
+                // lo scatto. L'1/12 coi pacchetti di VB-CABLE da 10 ms, a 21-22 ms di anticipo,
+                // avanzavano solo 0,7-2 ms: il motore non vedeva scatti ma si era al limite.
+                // Si riporta il margine a ~8 ms e il pavimento sale con lui (salvato per dopo).
+                // Il correttore di velocità ci arriva piano (~0,25% per qualche secondo): niente salti
+                if spare_short_at.elapsed().as_secs() >= 60 {
+                    let spare_ms = spare_short * 1000.0 / rate as f64;
+                    if spare_ms < 4.0 {
+                        let add = ((8.0 - spare_ms).ceil() as i64) * rate / 1000;
+                        lead = (lead + add).min(lead_max);
+                        floor = floor.max(lead);
+                        sh.lead_floor.store(floor, Ordering::Relaxed);
+                        sh.last_lead.store(lead, Ordering::Relaxed);
+                        floor_calm = Instant::now();
+                        calm_since = Instant::now();
+                        log::add(format!(
+                            "margine stretto: {spare_ms:.1} ms nell'ultimo minuto, anticipo ora {} ms (non scendo sotto)",
+                            lead * 1000 / rate
+                        ));
+                    }
+                    spare_hour_ms = spare_hour_ms.min(spare_ms);
+                    spare_short = f64::MAX;
+                    spare_short_at = Instant::now();
+                }
+                if spare_logged.elapsed().as_secs() >= 600 {
+                    let spare_ms = spare_min * 1000.0 / rate as f64;
+                    // Molto margine per 10 minuti di fila: il pavimento scende di 1 ms subito, senza
+                    // aspettare l'ora. Misurato l'1/12 sul DAC-X6: con 27 ms di anticipo ne
+                    // avanzavano 17, eppure dopo uno scatto il pavimento ci metteva ~10 ore a
+                    // tornare giù. Gli scatti veri arrivano da ritardi rari di ~10 ms: 12 ms di
+                    // margine minimo lasciano comunque la scorta per quelli
+                    let lead_min = lead_min_for(rate);
+                    let roomy = spare_ms >= 12.0 && floor > lead_min;
+                    if roomy {
+                        floor -= rate / 1000;
+                        sh.lead_floor.store(floor, Ordering::Relaxed);
+                        floor_calm = Instant::now();
+                    }
+                    log::add(format!(
+                        "margine: il minimo negli ultimi 10 minuti è stato {spare_ms:.1} ms (anticipo {} ms{})",
+                        lead * 1000 / rate,
+                        if roomy { format!(", minimo ora {} ms", floor * 1000 / rate) } else { String::new() }
+                    ));
+                    spare_min = f64::MAX;
+                    spare_logged = Instant::now();
+                }
+                // il pavimento si riabbassa piano: 1 ms dopo un'ora senza scatti, e solo se in
+                // quell'ora sono sempre avanzati almeno 8 ms (l'1/12 sceso a 21 ms con 2 ms di margine
+                // lo ha portato a 0,7)
+                let lead_min = lead_min_for(rate);
+                if floor_calm.elapsed().as_secs() > 3600 {
+                    if floor > lead_min && spare_hour_ms >= 8.0 {
+                        floor -= rate / 1000;
+                        sh.lead_floor.store(floor, Ordering::Relaxed);
+                    }
+                    floor_calm = Instant::now();
+                    spare_hour_ms = f64::MAX;
+                }
+                let low = floor.max(lead_min);
+                if lead > low && calm_since.elapsed().as_secs() > 120 {
                     lead -= rate / 1000;
                     sh.last_lead.store(lead, Ordering::Relaxed);
                     calm_since = Instant::now();
                     // nel registro ogni 5 ms (e al minimo): si vede fin dove scende su quel PC
                     let ms = lead * 1000 / rate;
-                    if ms % 5 == 0 || lead <= lead_min {
+                    if ms % 5 == 0 || lead <= low {
                         log::add(format!("nessuno scatto: anticipo ora {ms} ms"));
                     }
                 }
                 // correttore PI: 1 ms di troppo (48 campioni) = +0,05% subito, e la parte integrale
                 // impara la differenza costante tra gli orologi (fino a ±1,2%) in pochi secondi.
                 // Smorzamento ~0,5: dopo un cambio di velocità lo scarto massimo resta sui 10 ms,
-                // sotto l'anticipo (20 ms e più)
+                // sotto l'anticipo (12 ms e più)
                 let err = (avg - lead as f64) * 48000.0 / rate as f64;
                 drift = (drift + err * 5e-8).clamp(-0.012, 0.012);
                 if (drift - drift_logged).abs() >= 0.002 {
@@ -645,6 +748,7 @@ unsafe fn mix_loop(
                     fd.push_stereo(&chmix[..take * 2], take, master.rate);
                 }
                 base_eq.run(&plan.base, mix, take);
+                xfeed.run(&mut mix[..take * 2], plan.crossfeed);
                 rs.commit(take);
                 src += take as i64;
             }
@@ -670,12 +774,14 @@ unsafe fn mix_loop(
         if !last_l.is_finite() || !last_r.is_finite() {
             log::add("audio non valido in uscita (NaN): filtri azzerati".into());
             base_eq.reset();
+            xfeed.reset();
             for a in corr.iter_mut() {
                 a.w = 0.0;
                 a.level = 1.0;
                 a.eq.reset();
             }
             rs.reset();
+            lim.reset();
             src = -1;
             for v in outb.iter_mut() {
                 *v = 0.0;
@@ -690,8 +796,8 @@ unsafe fn mix_loop(
             Err(_) => continue,
         };
         for fr in 0..frames {
-            let l = outb[fr * 2] * gain;
-            let r = outb[fr * 2 + 1] * gain;
+            // dopo il volume: è quello che arriva davvero al DAC
+            let (l, r) = lim.run(outb[fr * 2] * gain, outb[fr * 2 + 1] * gain);
             for c in 0..chs {
                 let v = if chs == 1 {
                     (l + r) * 0.5
@@ -725,6 +831,16 @@ unsafe fn mix_loop(
             }
         }
         let _ = rc.ReleaseBuffer(frames as u32, 0);
+        if lim.hits > 0 && lim_logged.elapsed().as_secs() >= 10 {
+            log::add(format!(
+                "limitatore: abbassato il suono per {} ms, il picco era {:+.1} dB sopra il massimo",
+                lim.hits as u64 * 1000 / rate as u64,
+                20.0 * lim.peak.log10()
+            ));
+            lim.hits = 0;
+            lim.peak = 0.0;
+            lim_logged = Instant::now();
+        }
         if !silent {
             let lat = avg * 1000.0 / rate as f64 + block_ms + dev_lat as f64 / 10_000.0 + 10.0;
             sh.latency.store((lat as f32).to_bits(), Ordering::Relaxed);

@@ -179,6 +179,67 @@ pub fn set_default(id: &str, role: u32) {
     }
 }
 
+// Interfaccia non documentata (la usa EarTrumpet): l'uscita scelta per una singola app in
+// Impostazioni → Volume e dispositivi delle app. Due versioni con lo stesso elenco di metodi:
+// Windows 10 21H2 / Windows 11 e prima. Contano solo le posizioni nella tabella dei metodi:
+// quelli che non si usano hanno firme segnaposto e non vengono mai chiamati.
+macro_rules! audio_policy_config {
+    ($name:ident, $iid:literal) => {
+        #[interface($iid)]
+        unsafe trait $name: IUnknown {
+            // i tre metodi di IInspectable
+            fn GetIids(&self) -> HRESULT;
+            fn GetRuntimeClassName(&self) -> HRESULT;
+            fn GetTrustLevel(&self) -> HRESULT;
+            fn add_CtxVolumeChange(&self) -> HRESULT;
+            fn remove_CtxVolumeChanged(&self) -> HRESULT;
+            fn add_RingerVibrateStateChanged(&self) -> HRESULT;
+            fn remove_RingerVibrateStateChange(&self) -> HRESULT;
+            fn SetVolumeGroupGainForId(&self) -> HRESULT;
+            fn GetVolumeGroupGainForId(&self) -> HRESULT;
+            fn GetActiveVolumeGroupForEndpointId(&self) -> HRESULT;
+            fn GetVolumeGroupsForEndpoint(&self) -> HRESULT;
+            fn GetCurrentVolumeContext(&self) -> HRESULT;
+            fn SetVolumeGroupMuteForId(&self) -> HRESULT;
+            fn GetVolumeGroupMuteForId(&self) -> HRESULT;
+            fn SetRingerVibrateState(&self) -> HRESULT;
+            fn GetRingerVibrateState(&self) -> HRESULT;
+            fn SetPreferredChatApplication(&self) -> HRESULT;
+            fn ResetPreferredChatApplication(&self) -> HRESULT;
+            fn GetPreferredChatApplication(&self) -> HRESULT;
+            fn GetCurrentChatApplications(&self) -> HRESULT;
+            fn add_ChatContextChanged(&self) -> HRESULT;
+            fn remove_ChatContextChanged(&self) -> HRESULT;
+            /// `device` = HSTRING dell'uscita; nullo = di nuovo «Predefinito»
+            fn SetPersistedDefaultAudioEndpoint(&self, pid: u32, flow: EDataFlow, role: ERole, device: *mut core::ffi::c_void) -> HRESULT;
+        }
+    };
+}
+audio_policy_config!(IAudioPolicyConfigFactory, "ab3d4648-e242-459f-b02f-541c70306324");
+audio_policy_config!(IAudioPolicyConfigFactoryOld, "2a59116d-6c4f-45e0-a74f-707e3fef9258");
+
+/// Riporta un'app su «Predefinito» (cioè sul CABLE, dove passa per MinimalEQ): toglie l'uscita
+/// scelta per lei in Volume e dispositivi delle app. Non può nulla se l'app sceglie l'uscita da
+/// un suo menu (Discord, OBS, alcuni giochi). `false` = Windows non ha accettato
+pub fn reset_app_output(pid: u32) -> bool {
+    use windows::Win32::System::WinRT::RoGetActivationFactory;
+    unsafe {
+        let class = windows_core::HSTRING::from("Windows.Media.Internal.AudioPolicyConfig");
+        let Ok(f) = RoGetActivationFactory::<IUnknown>(&class) else { return false };
+        let set = |role: ERole| -> bool {
+            if let Ok(n) = f.cast::<IAudioPolicyConfigFactory>() {
+                n.SetPersistedDefaultAudioEndpoint(pid, eRender, role, std::ptr::null_mut()).is_ok()
+            } else if let Ok(o) = f.cast::<IAudioPolicyConfigFactoryOld>() {
+                o.SetPersistedDefaultAudioEndpoint(pid, eRender, role, std::ptr::null_mut()).is_ok()
+            } else {
+                false
+            }
+        };
+        // Multimedia e Console: le due voci che Windows imposta insieme quando la scegli a mano
+        set(eMultimedia) & set(eConsole)
+    }
+}
+
 /// nome dell'eseguibile in minuscolo ("spotify.exe")
 pub fn exe_of(pid: u32) -> Option<String> {
     unsafe {

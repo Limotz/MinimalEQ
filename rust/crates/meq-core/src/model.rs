@@ -76,6 +76,10 @@ pub struct Profile {
     pub preset: bool,
 }
 
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
+}
+
 fn is_false(v: &bool) -> bool {
     !*v
 }
@@ -102,7 +106,7 @@ pub struct Settings {
     /// volume uguale: i profili col preamp automatico suonano tutti forte uguale (`dsp::profile_preamp`)
     #[serde(default)]
     pub equal_loudness: bool,
-    /// loudness: più bassi e acuti quando si ascolta piano (`dsp::loudness_bands`)
+    /// loudness: più bassi quando si ascolta piano (`dsp::loudness_bands`)
     #[serde(default)]
     pub loudness: bool,
     /// "di solito ascolto": quanto più piano del volume pieno (dB, 0–40), per chi abbassa
@@ -129,6 +133,14 @@ pub struct Settings {
     /// correzione delle cuffie importata da AutoEQ: vale sotto tutti i profili
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub headphones: Option<Headphones>,
+    /// crossfeed per le cuffie: un po' dei bassi di ogni lato passa nell'altro orecchio, come
+    /// con le casse (`excl::dsp::Crossfeed`). Spento di serie
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub crossfeed: bool,
+    /// l'uscita delle cuffie: correzione, bassi e acuti e crossfeed valgono solo lì, e sulle
+    /// casse si spengono da soli. None = su tutte le uscite
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headphones_output: Option<OutputRef>,
     /// il profilo che suona per tutto il PC (le app senza un profilo loro) al posto del
     /// predefinito, scelto con «usa». None = il predefinito
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -146,6 +158,47 @@ pub struct Headphones {
     pub name: String,
     pub on: bool,
     pub bands: Vec<Band>,
+    /// gusto personale sopra la misura (dB, da −3 a +3): quanti bassi e acuti in più o in meno.
+    /// La curva Harman di AutoEQ va bene per la media; chi ascolta spesso con attenzione vuole un po'
+    /// meno bassi e acuti, chi è più giovane un po' di più (Olive, Welti, Khonsaripour, 2017)
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub bass: f64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub treble: f64,
+}
+
+/// Un'uscita audio ricordata: l'id per riconoscerla, il nome per mostrarla anche quando è staccata
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "PascalCase")]
+pub struct OutputRef {
+    pub id: String,
+    pub name: String,
+}
+
+/// quanto possono spostare i cursori bassi e acuti delle cuffie (dB)
+pub const HEADPHONES_TONE_MAX: f64 = 3.0;
+/// dove agiscono: le stesse mensole che usa AutoEQ per regolare bassi e acuti
+pub const HEADPHONES_BASS_HZ: f64 = 105.0;
+pub const HEADPHONES_TREBLE_HZ: f64 = 10000.0;
+
+impl Headphones {
+    pub fn new(name: String, bands: Vec<Band>) -> Self {
+        Self { name, on: true, bands, bass: 0.0, treble: 0.0 }
+    }
+
+    /// i filtri da suonare: la correzione misurata più le due mensole del gusto personale
+    pub fn filters(&self) -> Vec<Band> {
+        let tone = [
+            Band { freq: HEADPHONES_BASS_HZ, gain: self.bass, q: 0.71, kind: FilterKind::LowShelf },
+            Band { freq: HEADPHONES_TREBLE_HZ, gain: self.treble, q: 0.71, kind: FilterKind::HighShelf },
+        ];
+        self.bands.iter().copied().chain(tone).filter(|b| b.active()).collect()
+    }
+}
+
+/// un cursore di bassi o acuti: entro ±3 dB, a passi di mezzo dB
+pub fn clean_tone(v: f64) -> f64 {
+    if v.is_finite() { (v.clamp(-HEADPHONES_TONE_MAX, HEADPHONES_TONE_MAX) * 2.0).round() / 2.0 } else { 0.0 }
 }
 
 /// Legge un file di Equalizer APO / AutoEQ («ParametricEQ.txt»):
@@ -808,6 +861,16 @@ pub fn sanitize_settings(raw: Option<&Value>) -> Settings {
         chosen: Default::default(),
         app_names: Default::default(),
         headphones: None,
+        crossfeed: r.get("Crossfeed") == Some(&Value::Bool(true)),
+        headphones_output: match r.get("HeadphonesOutput") {
+            Some(Value::Object(o)) => match (as_str(o.get("Id")), as_str(o.get("Name"))) {
+                (Some(id), Some(name)) if !id.is_empty() && id.len() < 300 => {
+                    Some(OutputRef { id: id.to_string(), name: name.chars().take(80).collect() })
+                }
+                _ => None,
+            },
+            _ => None,
+        },
         base_profile: None,
         presets_added: r.get("PresetsAdded") == Some(&Value::Bool(true)),
     };
@@ -886,7 +949,8 @@ pub fn sanitize_settings(raw: Option<&Value>) -> Settings {
     // correzione delle cuffie: nome, acceso o spento, filtri come quelli dei profili
     if let Some(Value::Object(h)) = r.get("Headphones") {
         if let (Some(name), Some(bands)) = (as_str(h.get("Name")).and_then(clean_name), h.get("Bands").and_then(clean_bands)) {
-            s.headphones = Some(Headphones { name, on: h.get("On") != Some(&Value::Bool(false)), bands });
+            let tone = |k: &str| h.get(k).and_then(|v| v.as_f64()).map_or(0.0, clean_tone);
+            s.headphones = Some(Headphones { name, on: h.get("On") != Some(&Value::Bool(false)), bands, bass: tone("Bass"), treble: tone("Treble") });
         }
     }
     // il profilo scelto per tutto il PC: solo se esiste (e non è già il predefinito)

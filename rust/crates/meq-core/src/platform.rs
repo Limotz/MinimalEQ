@@ -34,6 +34,8 @@ pub struct EngineChannel {
 pub struct EngineBase {
     pub gain: f64,
     pub filters: Vec<crate::model::Band>,
+    /// crossfeed per le cuffie sul mix finale, dopo i filtri
+    pub crossfeed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -84,6 +86,9 @@ pub struct EngineStatus {
     pub volume_db: Option<f64>,
     pub fallback: Option<String>,
     pub pinned: Vec<String>,
+    /// app fissate sull'uscita vera che restano lì anche dopo «Riporta su Predefinito»: vanno riaperte,
+    /// o scelgono l'uscita da un loro menu
+    pub pinned_own: Vec<String>,
 }
 
 /// Cosa c'è sul PC (Windows): le uscite audio e se VB-CABLE è installato. Niente altro: dal
@@ -150,6 +155,8 @@ pub trait Autostart: Send + Sync {
 pub trait PerAppEngine: Send + Sync {
     fn configure(&self, cfg: &EngineConfig);
     fn on_status(&self, cb: EngineStatusCb);
+    /// riporta un'app fissata sull'uscita vera su «Predefinito» (dove passa per MinimalEQ)
+    fn unpin(&self, _exe: &str) {}
 }
 
 /// Spettro: livelli 0-255 (= -96..0 dB) su 96 bande logaritmiche 20 Hz - 20 kHz, ~30 volte al secondo.

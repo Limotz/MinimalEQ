@@ -61,6 +61,10 @@ impl PerAppEngine for Router {
     fn on_status(&self, cb: EngineStatusCb) {
         self.native.on_status(cb);
     }
+
+    fn unpin(&self, exe: &str) {
+        self.native.unpin(exe);
+    }
 }
 
 /// App in primo piano, che suonano e aperte (`windows/apps.rs`). Chiudendo MinimalEQ si ferma il

@@ -58,6 +58,9 @@ pub struct Engine {
     picked_profile: Option<String>,
     /// ...e profilo automatico di quel momento
     picked_base: Option<String>,
+    /// profilo che l'editor mostra perché segue un'app (None = scelto a mano, o nessuno): solo
+    /// questo torna da sé al profilo che suona quando l'app smette di essere usata
+    followed: Option<String>,
     snap: AppSnapshot,
     playing_key: String,
     apply_at: Option<Instant>,
@@ -94,6 +97,7 @@ impl Engine {
             last_auto_target: None,
             picked_profile: None,
             picked_base: None,
+            followed: None,
             snap: AppSnapshot::default(),
             playing_key: String::new(),
             apply_at: None,
@@ -232,6 +236,7 @@ impl Engine {
                         .collect()
                 })
                 .unwrap_or_default(),
+            pinned_own: st.map(|x| x.pinned_own.clone()).unwrap_or_default(),
             engine_fixed: cfg!(windows),
         }
     }
@@ -308,8 +313,25 @@ impl Engine {
         self.mark_changed();
     }
 
+    /// Le cuffie (correzione, bassi e acuti, crossfeed) valgono sull'uscita che suona adesso? Sì
+    /// se non ne hai scelta una; altrimenti solo quando suona proprio quella. Finché il motore non
+    /// ha detto niente vale l'uscita scelta
+    pub fn headphones_here(&self) -> bool {
+        let Some(o) = &self.s.headphones_output else { return true };
+        match self.engine_status.as_ref().map(|st| st.output_id.as_str()).filter(|id| !id.is_empty()) {
+            Some(now) => now == o.id,
+            None => self.s.output.as_deref() == Some(o.id.as_str()),
+        }
+    }
+
     pub fn on_engine_status(&mut self, st: EngineStatus) {
+        let here = self.headphones_here();
         self.engine_status = Some(st);
+        // cuffie staccate o ricollegate: la loro correzione si spegne o si riaccende
+        if self.headphones_here() != here {
+            self.push_engine();
+            self.mark_changed();
+        }
         // il volume di Windows è cambiato abbastanza da cambiare il loudness: al motore
         let atten = self.loudness_atten();
         if (atten - self.loud_atten).abs() >= 1.0 {
@@ -363,6 +385,13 @@ impl Engine {
         }
     }
 
+    /// «Riporta su Predefinito»: l'app fissata sull'uscita vera torna a passare per MinimalEQ
+    pub fn unpin_app(&self, exe: &str) {
+        if let Some(p) = &self.platform.per_app {
+            p.unpin(exe);
+        }
+    }
+
     /// Scegli tu dove sentire l'audio, dentro MinimalEQ: il motore ci sposta il suono e Windows
     /// resta com'è (le app continuano a passare dal cavo).
     pub fn set_output(&mut self, id: String) {
@@ -402,7 +431,22 @@ impl Engine {
             Some(p) if !off && !p.off => Some(p),
             _ => None,
         };
-        let base_pre = base.map(|b| profile_preamp(b, s)).unwrap_or(0.0);
+        // loudness: due mensole sul suono finale (tutte le app). Con l'EQ spento niente: è l'audio
+        // originale
+        let loud = if off { Vec::new() } else { crate::dsp::loudness_bands(self.loudness_atten()) };
+        // correzione delle cuffie (AutoEQ): sotto tutto, anche sotto i profili delle app (che
+        // annullano solo il profilo di base)
+        // e solo sull'uscita delle cuffie, se ne hai scelta una: sulle casse si spegne da sola
+        let here = self.headphones_here();
+        let hp: Vec<crate::model::Band> = match &s.headphones {
+            Some(h) if h.on && !off && here => h.filters(),
+            _ => Vec::new(),
+        };
+        let crossfeed = s.crossfeed && !off && here;
+        let extra: Vec<crate::model::Band> = loud.iter().copied().chain(hp.iter().copied()).collect();
+        // il preamp di ogni catena guarda la sua curva intera, filtri di sotto compresi: così non
+        // distorce mai e non abbassa più del necessario (`chain_preamp`)
+        let base_pre = crate::dsp::chain_preamp(base, &extra, s);
         let channels = s
             .profiles
             .iter()
@@ -416,7 +460,8 @@ impl Engine {
                 gain: if off {
                     0.0
                 } else {
-                    let own = if p.off { 0.0 } else { profile_preamp(p, s) };
+                    // il canale passa poi dal guadagno di base: qui solo la differenza
+                    let own = crate::dsp::chain_preamp(if p.off { None } else { Some(p) }, &extra, s);
                     ((own - base_pre) * 100.0).round() / 100.0
                 },
                 filters: if off {
@@ -442,26 +487,16 @@ impl Engine {
             })
             .collect();
         // motore nuovo: tutto passa dal motore, che applica anche il profilo di base (prima delle uscite)
-        // loudness: due mensole sul suono finale (tutte le app), e il volume giù di quanto alzano,
-        // così non distorce. Con l'EQ spento niente: è l'audio originale
-        let loud = if off { Vec::new() } else { crate::dsp::loudness_bands(self.loudness_atten()) };
-        let loud_pre = if loud.is_empty() { 0.0 } else { -crate::dsp::max_response(&loud).max(0.0) };
-        // correzione delle cuffie (AutoEQ): sotto tutto, anche sotto i profili delle app (che
-        // annullano solo il profilo di base). Col suo preamp, così non distorce mai
-        let hp: Vec<crate::model::Band> = match &s.headphones {
-            Some(h) if h.on && !off => h.bands.iter().filter(|x| x.active()).copied().collect(),
-            _ => Vec::new(),
-        };
-        let hp_pre = if hp.is_empty() { 0.0 } else { -crate::dsp::max_response(&hp).max(0.0) };
-        let extra: Vec<crate::model::Band> = loud.iter().copied().chain(hp.iter().copied()).collect();
-        let extra_pre = loud_pre + hp_pre;
         let base_cfg = match base {
             Some(b) if !off => Some(EngineBase {
-                gain: ((profile_preamp(b, s) + extra_pre) * 100.0).round() / 100.0,
+                gain: (base_pre * 100.0).round() / 100.0,
                 filters: b.bands.iter().filter(|x| x.active()).copied().chain(extra.iter().copied()).collect(),
+                crossfeed,
             }),
-            // profilo di base spento, ma loudness e cuffie valgono lo stesso per tutto
-            _ if !extra.is_empty() => Some(EngineBase { gain: (extra_pre * 100.0).round() / 100.0, filters: extra }),
+            // profilo di base spento, ma loudness, cuffie e crossfeed valgono lo stesso per tutto
+            _ if !extra.is_empty() || crossfeed => {
+                Some(EngineBase { gain: (base_pre * 100.0).round() / 100.0, filters: extra, crossfeed })
+            }
             _ => None,
         };
         EngineConfig {
@@ -705,27 +740,41 @@ impl Engine {
 
     /// Con l'EQ per app ogni app suona già col suo profilo: non c'è niente da cambiare
     /// nell'audio. L'editor invece una scelta la deve fare, e la cosa sensata è mostrare il
-    /// profilo dell'app che stai usando adesso: se chiudi Spotify ma Edge è ancora aperto,
-    /// l'editor passa al profilo di Edge invece di restare su uno che non suona più.
+    /// profilo che si sente adesso: quello dell'app che stai usando o che sta suonando, e se non
+    /// ce n'è nessuna quello che suona per tutto il PC.
+    ///
+    /// Prima seguiva anche le app soltanto aperte e, senza app, restava sull'ultimo profilo: il
+    /// menu mostrava il profilo di un'app chiusa o silenziosa in sottofondo (Discord nell'area di
+    /// notifica) invece di quello che suonava (27/11/2026)
     fn follow_target(&mut self) -> Option<String> {
         if !self.per_app_on() || !self.s.auto_switch || self.window_focused {
             return None;
         }
-        // 1) l'app con un profilo in primo piano; 2) una che sta suonando; 3) una ancora aperta
-        // (è questa che fa passare a Edge quando chiudi Spotify)
+        // 1) l'app con un profilo in primo piano; 2) una che sta suonando. Un profilo spento non
+        // conta: la sua app suona con l'audio originale, non si sente
         let exe = self.snap.foreground.as_deref().unwrap_or("");
         let pick = |me: &Self, f: &dyn Fn(&Profile) -> bool| -> Option<String> {
             me.s
                 .profiles
                 .iter()
-                .find(|p| p.name != me.s.default_profile && !p.apps.is_empty() && f(p))
+                .find(|p| p.name != me.s.default_profile && !p.off && !p.apps.is_empty() && f(p))
                 .map(|p| p.name.clone())
         };
         let t = pick(self, &|p: &Profile| !exe.is_empty() && p.apps.iter().any(|a| a == exe && plays_for(&self.s, p, a)))
-            .or_else(|| pick(self, &|p: &Profile| p.apps.iter().any(|a| self.snap.playing.contains(a) && plays_for(&self.s, p, a))))
-            .or_else(|| pick(self, &|p: &Profile| self.any_app_running(p)))?;
-        // già lì: niente da fare (e nessuna app con un profilo aperta = l'editor resta dov'è,
-        // non torna indietro da solo)
+            .or_else(|| pick(self, &|p: &Profile| p.apps.iter().any(|a| self.snap.playing.contains(a) && plays_for(&self.s, p, a))));
+        let t = match t {
+            Some(t) => {
+                self.followed = Some(t.clone());
+                t
+            }
+            // nessuna app in uso: si torna al profilo che suona per tutto il PC, ma solo se
+            // l'editor era lì perché seguiva un'app. Un profilo aperto a mano resta aperto
+            None if self.followed.as_deref() == Some(self.selected.as_str()) => {
+                self.followed = None;
+                self.active.clone()
+            }
+            None => return None,
+        };
         (t != self.selected).then_some(t)
     }
 
@@ -1224,6 +1273,42 @@ impl Engine {
         }
     }
 
+    /// bassi e acuti personali sopra la correzione delle cuffie (dB, ±3)
+    pub fn set_headphones_tone(&mut self, bass: f64, treble: f64) {
+        if let Some(h) = self.s.headphones.as_mut() {
+            h.bass = crate::model::clean_tone(bass);
+            h.treble = crate::model::clean_tone(treble);
+            self.push_engine();
+            self.save(true);
+            self.mark_changed();
+        }
+    }
+
+    pub fn set_crossfeed(&mut self, on: bool) {
+        self.s.crossfeed = on;
+        self.push_engine();
+        self.save(false);
+        self.mark_changed();
+    }
+
+    /// «Solo su questa uscita»: le cuffie valgono solo sull'uscita che suona adesso (`true`), o su
+    /// tutte (`false`). Senza un'uscita conosciuta non cambia niente
+    pub fn set_headphones_only_here(&mut self, on: bool) {
+        let now = self
+            .engine_status
+            .as_ref()
+            .filter(|st| !st.output_id.is_empty())
+            .map(|st| crate::model::OutputRef { id: st.output_id.clone(), name: st.output.clone() });
+        self.s.headphones_output = match (on, now) {
+            (true, Some(o)) => Some(o),
+            (true, None) => return,
+            (false, _) => None,
+        };
+        self.push_engine();
+        self.save(false);
+        self.mark_changed();
+    }
+
     /// confronto A/B: `true` finché tieni premuto il pulsante (o il tasto), poi torna il profilo.
     /// Come l'EQ spento, ma non si salva e non cambia l'interruttore
     pub fn set_compare(&mut self, on: bool) {
@@ -1391,7 +1476,7 @@ mod tests {
     /// Con l'EQ per app l'audio non cambia profilo (ogni app ha il suo canale), ma l'editor deve
     /// mostrare l'app che stai usando: chiuso Spotify, se Edge è ancora aperto si passa al suo.
     #[test]
-    fn con_leq_per_app_leditor_segue_lapp_rimasta() {
+    fn con_leq_per_app_leditor_mostra_quello_che_suona() {
         let per_app = Arc::new(FakePerApp(Mutex::new(None)));
         let raw = serde_json::json!({
             "Profiles": [
@@ -1413,16 +1498,37 @@ mod tests {
         assert_eq!(e.active, "Predefinito");
         assert_eq!(e.selected, "Musica");
 
-        // Spotify chiuso, Edge ancora aperto: l'editor passa al profilo di Edge
+        // Spotify chiuso, Edge aperto ma muto: Edge non suona, si torna al profilo che si sente
         let mut snap = AppSnapshot::default();
         snap.running.insert("msedge.exe".into());
         e.on_snapshot(snap);
         assert_eq!(e.active, "Predefinito");
+        assert_eq!(e.selected, "Predefinito");
+
+        // Edge comincia a suonare: l'editor passa al suo profilo
+        let mut snap = AppSnapshot::default();
+        snap.running.insert("msedge.exe".into());
+        snap.playing.insert("msedge.exe".into());
+        e.on_snapshot(snap);
         assert_eq!(e.selected, "Video");
 
-        // niente app con un profilo: l'editor resta dov'è invece di saltare al predefinito
+        // niente app con un profilo: torna al profilo che suona per tutto il PC
         e.on_snapshot(AppSnapshot::default());
-        assert_eq!(e.selected, "Video");
+        assert_eq!(e.selected, "Predefinito");
+
+        // un profilo aperto a mano resta aperto anche senza app
+        e.selected = "Musica".into();
+        e.on_snapshot(AppSnapshot::default());
+        assert_eq!(e.selected, "Musica");
+
+        // Edge in primo piano col profilo spento: non suona, si mostra quello che si sente
+        e.selected = "Predefinito".into();
+        e.set_profile_on("Video", false);
+        let mut snap = AppSnapshot { foreground: Some("msedge.exe".into()), ..Default::default() };
+        snap.running.insert("msedge.exe".into());
+        snap.playing.insert("msedge.exe".into());
+        e.on_snapshot(snap);
+        assert_eq!(e.selected, "Predefinito");
     }
 
     /// mentre lavori nella finestra l'editor non si muove da solo
@@ -1587,6 +1693,7 @@ mod tests {
             volume_db: db,
             fallback: None,
             pinned: Vec::new(),
+            pinned_own: Vec::new(),
         }
     }
 
@@ -1745,11 +1852,10 @@ mod tests {
         let raw = serde_json::json!({ "Profiles": [{ "Name": "Predefinito" }, { "Name": "Gioco", "Apps": ["cs2.exe"] }] });
         let mut e = Engine::new(sanitize_settings(Some(&raw)), platform(Some(per_app)), None);
         e.start();
-        let hp = crate::model::Headphones {
-            name: "HD 650".into(),
-            on: true,
-            bands: vec![crate::model::Band { freq: 100.0, gain: 4.0, q: 0.7, kind: crate::model::FilterKind::LowShelf }],
-        };
+        let hp = crate::model::Headphones::new(
+            "HD 650".into(),
+            vec![crate::model::Band { freq: 100.0, gain: 4.0, q: 0.7, kind: crate::model::FilterKind::LowShelf }],
+        );
         e.set_headphones(Some(hp));
         let cfg = e.engine_config();
         assert!(cfg.on, "motore di prova senza EQ per app");
@@ -1760,10 +1866,61 @@ mod tests {
             e.set_headphones_on(false);
             assert!(e.engine_config().base.map(|b| b.filters.iter().all(|f| f.freq != 100.0)).unwrap_or(true));
             e.set_headphones_on(true);
+            // il gusto personale: due mensole in più, entro ±3 dB
+            e.set_headphones_tone(9.0, -1.2);
+            let b = e.engine_config().base.expect("correzione nel profilo di base");
+            assert!(b.filters.iter().any(|f| f.freq == 105.0 && f.gain == 3.0 && f.kind == crate::model::FilterKind::LowShelf));
+            assert!(b.filters.iter().any(|f| f.freq == 10000.0 && f.gain == -1.0 && f.kind == crate::model::FilterKind::HighShelf));
+            e.set_headphones_tone(0.0, 0.0);
+            assert!(e.engine_config().base.expect("correzione").filters.iter().all(|f| f.freq != 105.0 && f.freq != 10000.0));
             e.set_compare(true);
             assert!(e.engine_config().base.is_none());
         }
         assert!(e.s.headphones.is_some());
+    }
+
+    /// «Solo su questa uscita»: correzione e crossfeed valgono sul DAC delle cuffie e si spengono
+    /// da soli quando suona il monitor; tolta la scelta, valgono ovunque
+    #[test]
+    fn le_cuffie_valgono_solo_sulla_loro_uscita() {
+        let per_app = Arc::new(FakePerApp(Mutex::new(None)));
+        let raw = serde_json::json!({ "Profiles": [{ "Name": "Predefinito" }, { "Name": "Gioco", "Apps": ["cs2.exe"] }] });
+        let mut e = Engine::new(sanitize_settings(Some(&raw)), platform(Some(per_app)), None);
+        e.start();
+        if !e.engine_config().on {
+            return;
+        }
+        e.set_headphones(Some(crate::model::Headphones::new(
+            "TYGR".into(),
+            vec![crate::model::Band { freq: 100.0, gain: 4.0, q: 0.7, kind: crate::model::FilterKind::LowShelf }],
+        )));
+        e.set_crossfeed(true);
+        let has_hp = |e: &Engine| e.engine_config().base.is_some_and(|b| b.filters.iter().any(|f| f.freq == 100.0));
+        let xfeed = |e: &Engine| e.engine_config().base.is_some_and(|b| b.crossfeed);
+        // senza un'uscita conosciuta non si può legare: resta su tutte
+        e.set_headphones_only_here(true);
+        assert!(e.s.headphones_output.is_none());
+        e.on_engine_status(status_with_volume(Some(0.0))); // suona il DAC
+        e.set_headphones_only_here(true);
+        assert_eq!(e.s.headphones_output.as_ref().map(|o| (o.id.as_str(), o.name.as_str())), Some(("dac", "DAC")));
+        assert!(has_hp(&e) && xfeed(&e));
+        // ora suona il monitor: niente correzione né crossfeed
+        let mut lg = status_with_volume(Some(0.0));
+        lg.output = "LG ULTRAWIDE".into();
+        lg.output_id = "lg".into();
+        e.on_engine_status(lg);
+        assert!(!has_hp(&e) && !xfeed(&e));
+        // di nuovo il DAC: tornano
+        e.on_engine_status(status_with_volume(Some(0.0)));
+        assert!(has_hp(&e) && xfeed(&e));
+        // su tutte le uscite
+        e.set_headphones_only_here(false);
+        assert!(e.s.headphones_output.is_none());
+        // si salva e si rilegge
+        e.set_headphones_only_here(true);
+        let back = sanitize_settings(Some(&serde_json::to_value(e.persistable()).unwrap()));
+        assert!(back.crossfeed);
+        assert_eq!(back.headphones_output, e.s.headphones_output);
     }
 
     /// un profilo senza app si usa per tutto il PC al posto del predefinito; le app con un

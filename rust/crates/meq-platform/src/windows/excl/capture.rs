@@ -194,6 +194,20 @@ fn run(track: &Arc<Track>, master: Option<Arc<Track>>, exclude: bool, endpoint: 
 
 /// Un flusso di solo silenzio su un'uscita (il CABLE): tiene sveglio il suo loopback.
 /// È un'uscita come quella di qualsiasi app, a volume zero: non cambia niente nel sistema.
+/// Il periodo a cui lavora VB-CABLE (frame), letto quando si apre il silenzio: 0 = non si sa
+/// (si fa conto su 10 ms). Il motore lo usa per decidere quanto anticipo serve
+static CABLE_PERIOD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub fn cable_period_frames() -> u32 {
+    CABLE_PERIOD.load(Ordering::Relaxed)
+}
+
+/// periodo chiesto a VB-CABLE: 10 ms, quello normale di Windows. Con 5 ms (fino all'1/12/2026)
+/// Windows fa lavorare a 5 ms anche i giochi che suonano sul CABLE: sotto carico il loro audio
+/// non stava al passo e crepitava, senza che il motore vedesse niente (nessuno scatto, nessun
+/// pacchetto perso su TUTTO). 10 ms costa ~5 ms di latenza in più ma regge i giochi pesanti
+const CABLE_PERIOD_MS: u32 = 10;
+
 struct Silence {
     cl: IAudioClient,
     rc: IAudioRenderClient,
@@ -205,6 +219,13 @@ impl Silence {
         let en = wasapi::enumerator().ok()?;
         let dev = wasapi::device(&en, id)?;
         unsafe {
+            // Prima si prova col periodo corto: questo flusso di silenzio è sempre aperto, e finché
+            // c'è Windows fa lavorare VB-CABLE a quel periodo, quindi anche la cattura di TUTTO
+            // arriva a pacchetti da 10 ms. Se non va (driver o Windows vecchi), il flusso normale
+            if let Some(s) = Self::open_short(&dev) {
+                return Some(s);
+            }
+            CABLE_PERIOD.store(0, Ordering::Relaxed);
             let cl: IAudioClient = dev.Activate(windows::Win32::System::Com::CLSCTX_ALL, None).ok()?;
             // conversione automatica; buffer da 1 s riempito a ogni giro (al massimo ogni 50 ms)
             cl.Initialize(AUDCLNT_SHAREMODE_SHARED, 0x8000_0000 | 0x0800_0000, 10_000_000, 0, fmt, None).ok()?;
@@ -215,6 +236,40 @@ impl Silence {
             s.cl.Start().ok()?;
             Some(s)
         }
+    }
+
+    /// flusso a periodo corto (IAudioClient3), nel formato del mixer di VB-CABLE
+    unsafe fn open_short(dev: &IMMDevice) -> Option<Self> {
+        let c3: IAudioClient3 = dev.Activate(windows::Win32::System::Com::CLSCTX_ALL, None).ok()?;
+        let mix = c3.GetMixFormat().ok()?;
+        let rate = (*mix).nSamplesPerSec;
+        let (mut def, mut fund, mut min, mut max) = (0u32, 0u32, 0u32, 0u32);
+        let ok = c3.GetSharedModeEnginePeriod(mix, &mut def, &mut fund, &mut min, &mut max).is_ok();
+        let want = rate * CABLE_PERIOD_MS / 1000;
+        let res = if ok && fund > 0 && min < def {
+            // il multiplo del passo più vicino ai 10 ms, dentro i limiti del driver
+            let period = (want.div_ceil(fund) * fund).clamp(min, max);
+            c3.InitializeSharedAudioStream(0, period, mix, None).ok().map(|_| period)
+        } else {
+            None
+        };
+        windows::Win32::System::Com::CoTaskMemFree(Some(mix as *const _));
+        res?;
+        // il periodo ottenuto davvero: se un'altra app teneva già VB-CABLE a 10 ms resta 10
+        let mut cur_fmt: *mut windows::Win32::Media::Audio::WAVEFORMATEX = std::ptr::null_mut();
+        let mut cur = 0u32;
+        if c3.GetCurrentSharedModeEnginePeriod(&mut cur_fmt, &mut cur).is_ok() {
+            windows::Win32::System::Com::CoTaskMemFree(Some(cur_fmt as *const _));
+        }
+        CABLE_PERIOD.store(cur, Ordering::Relaxed);
+        log::add(format!("VB-CABLE: pacchetti da {:.1} ms", cur as f64 * 1000.0 / rate as f64));
+        let cl: IAudioClient = c3.cast().ok()?;
+        let size = cl.GetBufferSize().ok()?;
+        let rc: IAudioRenderClient = cl.GetService().ok()?;
+        let s = Self { cl, rc, size };
+        s.top_up();
+        s.cl.Start().ok()?;
+        Some(s)
     }
 
     fn top_up(&self) {

@@ -40,7 +40,7 @@ export interface Settings {
   Spectrum: boolean;         // spettro audio dal vivo dietro la curva
   // volume uguale: i profili col preamp automatico suonano tutti forte uguale (dsp.ts profilePreamp)
   EqualLoudness: boolean;
-  Loudness: boolean;         // più bassi e acuti quando si ascolta piano (dsp.rs loudness_bands)
+  Loudness: boolean;         // più bassi quando si ascolta piano (dsp.rs loudness_bands)
   LoudnessLevel: number;     // "di solito ascolto": dB più piano del volume pieno (0–40)
   Tips: boolean;             // consigli sull'equalizzazione (avviso sui medio-alti): accesi di serie
   Overlay: boolean;          // indicatore del profilo sopra le altre finestre (anche i giochi): acceso di serie
@@ -50,7 +50,11 @@ export interface Settings {
   // nomi dati a mano alle app che il catalogo non conosce (titolo della famiglia, chip, overlay)
   AppNames: Record<string, string>;
   // correzione delle cuffie importata da AutoEQ: vale sotto tutti i profili
-  Headphones: { Name: string; On: boolean; Bands: Band[] } | null;
+  Headphones: { Name: string; On: boolean; Bands: Band[]; Bass?: number; Treble?: number } | null;
+  // crossfeed per le cuffie: un po' dei bassi di ogni lato nell'altro orecchio, come con le casse
+  Crossfeed: boolean;
+  // l'uscita delle cuffie: correzione e crossfeed valgono solo lì (null = su tutte)
+  HeadphonesOutput: { Id: string; Name: string } | null;
   // il profilo che suona per tutto il PC al posto del predefinito (null = il predefinito)
   BaseProfile: string | null;
 }
@@ -267,8 +271,16 @@ export function sanitizeSettings(raw: unknown): Settings {
     Chosen: {},
     AppNames: {},
     Headphones: null,
+    Crossfeed: r.Crossfeed === true,
+    HeadphonesOutput: null,
     BaseProfile: null,
   };
+  if (r.HeadphonesOutput && typeof r.HeadphonesOutput === 'object') {
+    const o = r.HeadphonesOutput as Record<string, unknown>;
+    if (typeof o.Id === 'string' && o.Id && o.Id.length < 300 && typeof o.Name === 'string') {
+      s.HeadphonesOutput = { Id: o.Id, Name: o.Name.slice(0, 80) };
+    }
+  }
   const list = Array.isArray(r.Profiles) ? r.Profiles.slice(0, LIMITS.maxProfiles) : [];
   for (const item of list) {
     if (typeof item !== 'object' || item === null) continue;
@@ -317,7 +329,9 @@ export function sanitizeSettings(raw: unknown): Settings {
   if (r.Headphones && typeof r.Headphones === 'object') {
     const h = r.Headphones as Record<string, unknown>;
     const bands = Array.isArray(h.Bands) ? h.Bands.map(cleanBand).filter((b): b is Band => b !== null) : [];
-    if (typeof h.Name === 'string' && h.Name.trim() && bands.length) s.Headphones = { Name: h.Name.trim().slice(0, 64), On: h.On !== false, Bands: bands };
+    // bassi e acuti personali: ±3 dB a passi di mezzo dB (model.rs clean_tone)
+    const tone = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? Math.round(Math.min(3, Math.max(-3, v)) * 2) / 2 : 0;
+    if (typeof h.Name === 'string' && h.Name.trim() && bands.length) s.Headphones = { Name: h.Name.trim().slice(0, 64), On: h.On !== false, Bands: bands, Bass: tone(h.Bass), Treble: tone(h.Treble) };
   }
   if (r.AppNames && typeof r.AppNames === 'object') {
     for (const [k, v] of Object.entries(r.AppNames as Record<string, unknown>)) {

@@ -116,6 +116,7 @@ export interface PerAppState {
   hwVolume: boolean;           // il volume lo regola l'uscita stessa (hardware)
   fallback: string | null;     // il motore nuovo non può funzionare qui: si usa quello di oggi (motivo)
   pinned: string[];            // app impostate direttamente sull'uscita vera: in esclusiva restano mute
+  pinnedOwn: string[];         // restano lì anche dopo «Riporta su Predefinito»: da riaprire, o con un loro menu
   engineFixed?: boolean;       // il motore nuovo è l'unico (versione Rust su Windows): niente interruttore
 }
 
@@ -183,6 +184,7 @@ export interface MeqApi {
   backendAction(id: 'link' | 'download'): Promise<void>;
   // l'uscita su cui vuoi sentire l'audio, scelta dentro MinimalEQ
   setOutput(id: string): Promise<void>;
+  unpinApp(app: string): Promise<void>;
   setupAction(id: SetupActionId): Promise<void>;
   saveProfile(name: string): Promise<void>;
   revertProfile(name: string): Promise<void>;
@@ -219,7 +221,13 @@ export interface MeqApi {
   // il file trascinato sul riquadro: nome e testo (letto dalla pagina)
   dropHeadphones(file: string, text: string): Promise<void>;
   setHeadphonesOn(on: boolean): Promise<void>;
+  /** bassi e acuti personali sopra la correzione delle cuffie (dB, ±3) */
+  setHeadphonesTone(bass: number, treble: number): Promise<void>;
   removeHeadphones(): Promise<void>;
+  /** crossfeed per le cuffie */
+  setCrossfeed(on: boolean): Promise<void>;
+  /** cuffie (correzione e crossfeed) solo sull'uscita che suona adesso, o su tutte */
+  setHeadphonesOnlyHere(on: boolean): Promise<void>;
   // analisi intelligente
   analysisApps(): Promise<string[]>;               // app che stanno suonando adesso
   analysisStart(exe: string): Promise<void>;

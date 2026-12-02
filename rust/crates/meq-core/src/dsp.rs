@@ -158,6 +158,31 @@ pub fn profile_preamp(p: &Profile, s: &crate::model::Settings) -> f64 {
     }
 }
 
+/// Il preamp di una catena intera: il profilo `p` (None = nessun profilo) più i filtri che valgono
+/// sotto tutti i profili (`extra`: loudness e correzione delle cuffie).
+///
+/// Col preamp automatico si guarda il picco della curva COMPLESSIVA. Prima si sommavano i picchi
+/// di ogni pezzo, e se la correzione delle cuffie alzava i bassi mentre il profilo li abbassava il
+/// volume scendeva più del necessario (FluidEQ fa così: un preamp solo su tutto). Con il preamp
+/// manuale o col volume uguale tra i profili il profilo resta com'è, e i filtri sotto contano a parte
+pub fn chain_preamp(p: Option<&Profile>, extra: &[Band], s: &crate::model::Settings) -> f64 {
+    let up = |bands: &[Band]| {
+        let m = max_response(bands);
+        if m > 0.05 {
+            -(m * 10.0).ceil() / 10.0
+        } else {
+            0.0
+        }
+    };
+    match p {
+        Some(p) if !p.auto_preamp || s.equal_loudness => profile_preamp(p, s) + if extra.is_empty() { 0.0 } else { up(extra) },
+        _ => {
+            let all: Vec<Band> = p.map_or(&[][..], |p| &p.bands[..]).iter().filter(|b| b.active()).chain(extra).copied().collect();
+            up(&all)
+        }
+    }
+}
+
 // ---------- loudness: più bassi e acuti quando si ascolta piano ----------
 //
 // L'orecchio non sente tutte le frequenze allo stesso modo, e la differenza cambia col volume: a
@@ -193,9 +218,8 @@ fn iso226_spl(i: usize, phon: f64) -> f64 {
 
 /// a volume pieno si ascolta più o meno così forte (phon): lì la compensazione è zero
 pub const LOUDNESS_REF_PHON: f64 = 80.0;
-/// più bassi di così, mai (dB); e acuti
+/// più bassi di così, mai (dB)
 pub const LOUDNESS_MAX_BASS: f64 = 12.0;
-pub const LOUDNESS_MAX_TREBLE: f64 = 6.0;
 
 /// Di quanto alzare la frequenza `ISO_F[i]` ascoltando `atten_db` più piano del riferimento,
 /// perché suoni in proporzione come a volume pieno (0 a 1 kHz per definizione)
@@ -204,23 +228,21 @@ fn loudness_gain(i: usize, atten_db: f64) -> f64 {
     (iso226_spl(i, low) - iso226_spl(i, LOUDNESS_REF_PHON)) + (LOUDNESS_REF_PHON - low)
 }
 
-/// La compensazione per chi ascolta `atten_db` più piano del volume pieno: una mensola sui bassi
-/// e una sugli acuti, alte quanto la curva ISO 226 a 40 Hz e a 12,5 kHz. Vuota sotto 1 dB
+/// La compensazione per chi ascolta `atten_db` più piano del volume pieno: una mensola sui bassi,
+/// alta quanto la curva ISO 226 a 40 Hz. Vuota sotto 1 dB.
+///
+/// Solo i bassi: sopra i medi le curve ISO 226 sono quasi parallele (a 4 e 8 kHz la compensazione
+/// è sotto 1 dB), quindi gli acuti calano quanto il resto e non vanno restituiti (Toole, Sound
+/// Reproduction, 19.1). Prima una mensola sopra 10 kHz seguiva l'ultimo punto della tabella
+/// (12,5 kHz, dove l'udito cala comunque) e a volume basso portava su fruscio e sibilanti
 pub fn loudness_bands(atten_db: f64) -> Vec<Band> {
     if !atten_db.is_finite() || atten_db < 1.0 {
         return Vec::new();
     }
     let at = |hz: f64| ISO_F.iter().position(|&f| f == hz).expect("frequenza della norma");
     let bass = loudness_gain(at(40.0), atten_db).clamp(0.0, LOUDNESS_MAX_BASS);
-    let treble = loudness_gain(at(12500.0), atten_db).clamp(0.0, LOUDNESS_MAX_TREBLE);
     let round = |v: f64| (v * 10.0).round() / 10.0;
-    [
-        Band { freq: 120.0, gain: round(bass), q: 0.71, kind: FilterKind::LowShelf },
-        Band { freq: 10000.0, gain: round(treble), q: 0.71, kind: FilterKind::HighShelf },
-    ]
-    .into_iter()
-    .filter(|b| b.active())
-    .collect()
+    [Band { freq: 120.0, gain: round(bass), q: 0.71, kind: FilterKind::LowShelf }].into_iter().filter(|b| b.active()).collect()
 }
 
 /// Come `Number.prototype.toFixed` di JavaScript: la metà esatta si arrotonda allontanandosi da
@@ -355,8 +377,9 @@ mod tests {
         let (g10, g20, g40) = (gain(10.0), gain(20.0), gain(40.0));
         assert!(g10 > 1.0 && g20 > g10 && g40 >= g20, "10 dB {g10}, 20 dB {g20}, 40 dB {g40}");
         assert!(g40 <= LOUDNESS_MAX_BASS);
-        // 1 kHz resta com'è
+        // 1 kHz resta com'è, e gli acuti pure
         assert!(response_db(&loudness_bands(30.0), 1000.0).abs() < 0.5);
+        assert!(response_db(&loudness_bands(30.0), 12000.0).abs() < 0.1);
     }
 
     // ---------- volume uguale ----------
@@ -408,6 +431,45 @@ mod tests {
         for p in [&flat, &bass, &presence] {
             assert!(max_response(&p.bands) + profile_preamp(p, &s) <= 0.0, "{} distorce", p.name);
         }
+    }
+
+    /// La correzione AutoEQ delle TYGR 300 (oratory1990) alza i bassi di molto; un profilo che li
+    /// abbassa ne compensa una parte. Col preamp sulla curva intera il volume scende meno di prima
+    /// (somma dei due picchi), e la curva finale non supera mai 0 dB
+    #[test]
+    fn il_preamp_guarda_la_curva_intera() {
+        let pk = |freq, gain, q| band(FilterKind::Peak, freq, gain, q);
+        let hp = vec![
+            band(FilterKind::LowShelf, 105.0, 15.0, 0.7),
+            pk(45.0, -12.5, 0.32),
+            pk(676.0, 2.5, 0.86),
+            pk(5610.0, -5.5, 5.77),
+            pk(3052.0, 1.3, 0.66),
+            band(FilterKind::HighShelf, 10000.0, -5.0, 0.7),
+            pk(4459.0, 1.7, 5.99),
+            pk(3072.0, -1.0, 3.45),
+            pk(2200.0, 1.1, 3.38),
+            pk(1520.0, -0.5, 2.92),
+        ];
+        let mut p = flat_profile("meno bassi");
+        p.bands[1].gain = -4.0; // 62 Hz
+        p.bands[2].gain = -3.0; // 125 Hz
+        p.bands[8].gain = 3.0; // 8 kHz
+        let s = settings(vec![p.clone()], false);
+        let old = effective_preamp(&p) - max_response(&hp).max(0.0);
+        let new = chain_preamp(Some(&p), &hp, &s);
+        let all: Vec<Band> = p.bands.iter().copied().chain(hp.iter().copied()).collect();
+        assert!(max_response(&all) + new <= 0.0, "distorce: picco {} preamp {new}", max_response(&all));
+        assert!(new > old + 1.0, "prima {old} dB, ora {new} dB");
+        // senza profilo: solo i filtri di sotto, come prima
+        assert_eq!(chain_preamp(None, &hp, &s), effective_preamp(&Profile { bands: hp.clone(), ..flat_profile("x") }));
+        assert_eq!(chain_preamp(None, &[], &s), 0.0);
+        // preamp manuale: il tuo, più quello dei filtri di sotto
+        let mut manual = p.clone();
+        manual.auto_preamp = false;
+        manual.preamp = -2.0;
+        assert_eq!(chain_preamp(Some(&manual), &[], &s), -2.0);
+        assert!(chain_preamp(Some(&manual), &hp, &s) < -2.0);
     }
 
     /// spento: il preamp di sempre. E un preamp manuale resta tuo

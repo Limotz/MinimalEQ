@@ -15,22 +15,92 @@ const FREQS: [f64; 10] = [31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.
 pub const MAX_SECONDS: f64 = 900.0;
 
 /// spettro medio (energia per ottava, come `shape()`) di un mix commerciale ben bilanciato: il
-/// riferimento verso cui correggere. Misurato (13/11/2026) come media di 33 brani di 11 generi
-/// (acustica, classica, colonne sonore, elettronica, indie, jazz, lofi, metal, pop, rap, rock).
+/// riferimento verso cui correggere. Misurato (29/11/2026) come media di 104 brani interi, 8 per
+/// ognuno di 13 generi (acustica, classica, colonne sonore, elettronica, indie, jazz e blues,
+/// latino, lofi e ambient, metal, pop, rap, rnb e soul, rock), con lo spettro medio dell'energia.
 /// Quello di prima, scritto a mano, voleva ~11 dB di acuti in più della musica vera: l'analisi
-/// alzava gli acuti a tutto, e il preamp poi abbassava tutto il resto
-const REFERENCE: [f64; 10] = [-14.0, 1.0, 4.5, 5.5, 5.5, 1.0, -3.0, -9.0, -17.0, -25.5];
+/// alzava gli acuti a tutto, e il preamp poi abbassava tutto il resto.
+/// Resta per la Playlist (generi mescolati) e per tutto quello che non è musica
+const REFERENCE: [f64; 10] = [-7.5, 4.5, 4.5, 3.2, 2.9, 1.5, -1.5, -6.1, -10.9, -19.2];
+
+/// La musica però non ha una forma sola: fra un brano pop e uno di classica, a 8 kHz, ci sono ~20 dB.
+/// Con un riferimento unico l'analisi toglieva acuti al pop e al rock, li alzava al jazz e tagliava
+/// i bassi al rap: correggeva il genere invece del brano. Pestana e altri (AES 2013, 772 numeri uno
+/// 1950-2010) trovano la stessa cosa: bassi molto estesi in elettronica e hip-hop, acuti che scendono
+/// di più in jazz e folk. Medie dei 104 brani (29/11/2026), per famiglia. Sui campioni, tenendo
+/// fuori ogni volta il brano provato, la correzione media scende da 1.2 a 1.0 dB e i brani con una
+/// banda corretta di oltre 3 dB da 42 a 26; spostare un genere di famiglia cambia poco (±0.01 dB)
+/// e questa divisione è quella in cui ogni brano finisce più spesso nella famiglia del suo genere
+/// (75 su 104). Il pop, misurato bene, ha i bassi dell'elettronica (62 Hz +8.7) e sta con lei.
+/// rap, elettronica, pop, latino, rnb e soul (40 brani)
+const REFERENCE_MUSIC_BASS: [f64; 10] = [-1.1, 7.9, 4.5, 2.7, 2.7, 1.1, -1.8, -4.6, -6.7, -13.7];
+/// rock, indie, metal (24 brani)
+const REFERENCE_MUSIC_BAND: [f64; 10] = [-10.0, 3.4, 4.0, 1.8, 0.9, 0.9, -0.2, -3.4, -8.2, -16.1];
+/// jazz e blues, classica, lofi e ambient, colonne sonore, acustica (40 brani)
+const REFERENCE_MUSIC_ACOUSTIC: [f64; 10] = [-12.3, 1.8, 4.8, 4.6, 4.4, 2.4, -2.1, -9.3, -16.8, -26.5];
+
+/// la famiglia di un brano di musica: decide verso quale forma si corregge
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MusicFamily {
+    Bass,
+    Band,
+    Acoustic,
+}
+
+impl MusicFamily {
+    const ALL: [MusicFamily; 3] = [MusicFamily::Bass, MusicFamily::Band, MusicFamily::Acoustic];
+
+    fn reference(self) -> &'static [f64; 10] {
+        match self {
+            MusicFamily::Bass => &REFERENCE_MUSIC_BASS,
+            MusicFamily::Band => &REFERENCE_MUSIC_BAND,
+            MusicFamily::Acoustic => &REFERENCE_MUSIC_ACOUSTIC,
+        }
+    }
+
+    /// come la si legge nel risultato ("musica · band")
+    pub fn label(self) -> &'static str {
+        match self {
+            MusicFamily::Bass => "bassi forti",
+            MusicFamily::Band => "band",
+            MusicFamily::Acoustic => "acustica",
+        }
+    }
+}
+
+/// la famiglia la cui forma è più vicina a quella misurata (dopo aver allineato i medi, come fa la
+/// correzione). Si guarda da 62 Hz a 8 kHz: sotto e sopra conta troppo la sorgente (sub, codec).
+/// Quanto aiuta sui 104 brani dei campioni è scritto sopra i riferimenti. Quando "sbaglia"
+/// (una colonna sonora piena di bassi presa per elettronica) è perché il brano somiglia davvero
+/// all'altra famiglia, e la correzione resta piccola
+pub fn music_family(m: &[f64; 10]) -> MusicFamily {
+    let distance = |r: &[f64; 10]| {
+        let d: Vec<f64> = (0..10).map(|b| r[b] - m[b]).collect();
+        let anchor = (d[3] + d[4] + d[5] + d[6] + d[7]) / 5.0;
+        (1..=8).map(|b| (d[b] - anchor).powi(2)).sum::<f64>()
+    };
+    MusicFamily::ALL
+        .into_iter()
+        .min_by(|a, b| distance(a.reference()).total_cmp(&distance(b.reference())))
+        .unwrap_or(MusicFamily::Band)
+}
 
 /// Giochi e film non sono mixati come una canzone: hanno molti più acuti (gli sparatutto ~10 dB a
 /// 16 kHz). Confrontati con la musica sembravano "troppo brillanti" e l'analisi tagliava gli acuti a
 /// tutti, anche al profilo competitivo, che vuole proprio quelli. Ognuno si confronta con la media
 /// della sua categoria, misurata (17/11/2026) sui campioni:
 /// sparatutto competitivi e battle royale (16 clip)
-const REFERENCE_GAME_COMPETITIVE: [f64; 10] = [-5.5, 2.7, 3.7, 2.5, 1.6, 0.3, -1.1, -3.4, -7.1, -15.9];
+/// (ricalcolati il 28/11/2026 con lo spettro medio dell'energia, non più dei dB)
+const REFERENCE_GAME_COMPETITIVE: [f64; 10] = [1.1, 6.0, 4.3, 2.0, 0.9, 0.2, -0.7, -2.4, -3.8, -9.9];
 /// tutti gli altri giochi: storia, open-world, rpg, horror, tattici, corse, sport, strategia (81 clip)
-const REFERENCE_GAME_CINEMATIC: [f64; 10] = [-9.3, 1.4, 3.8, 3.9, 3.4, 1.1, -2.0, -6.5, -11.6, -23.3];
-/// film e serie (13 clip, senza documentari e scene di solo dialogo)
-const REFERENCE_FILM: [f64; 10] = [-3.4, 3.8, 3.9, 3.3, 3.3, 1.2, -1.7, -6.1, -12.1, -22.7];
+const REFERENCE_GAME_CINEMATIC: [f64; 10] = [-4.0, 2.6, 3.1, 2.4, 2.4, 0.9, -1.2, -4.5, -7.5, -16.5];
+/// film e serie: le 35 clip (su 64, 8 generi, 30/11/2026) che l'analisi riconosce come film. Le
+/// altre suonano da voce (dialoghi, sitcom, documentari) o da musica e usano quei riferimenti.
+/// Prime Video taglia sopra i 16 kHz, ma lì un film ha così poca energia che la banda dei 16 kHz
+/// cambia di ~0.2 dB (misurato sulle clip di RaiPlay, che arrivano a 19 kHz).
+/// Famiglie per genere come la musica: correzione media 0.82 -> 0.70 dB, troppo poco per valerne la
+/// pena, anche perché sul profilo Cinema la correzione resta entro ±3 dB
+const REFERENCE_FILM: [f64; 10] = [-0.9, 4.8, 3.3, 2.8, 3.1, 1.6, -1.6, -5.8, -8.7, -17.6];
 
 /// il riferimento giusto per l'obiettivo e per chi suona: la musica (e la voce) col suo, i
 /// giochi e i film col loro
@@ -151,6 +221,10 @@ pub struct Traits {
     pub pauses: f64,
     /// bassi profondi attorno ai 62 Hz rispetto ai medi (dB)
     pub sub: f64,
+    /// gamma dinamica (LU, EBU Tech 3342): quanto cambia il volume tra le parti piano e forti.
+    /// Misurata ma non usata per riconoscere: sulle clip (27/11/2026) le categorie si sovrappongono
+    /// troppo (film 3.8-21.5, sandbox 4.7-29.6); serve per tarature future con ascolti più lunghi
+    pub lra: f64,
 }
 
 /// ritmo regolare, note tenute, o suono "pulito" e senza pause
@@ -209,6 +283,64 @@ fn sounds_competitive(t: &Traits) -> bool {
     (rough || (t.hits >= 1.4 && t.flat >= 0.06)) && t.pauses < 0.35
 }
 
+/// soglia relativa sotto il volume medio (LU): sotto non conta, come in EBU Tech 3342
+const GATE_LU: f64 = 20.0;
+
+/// Il filtro K di ITU-R BS.1770 (le due sezioni a 48 kHz dello standard): quanto l'orecchio
+/// pesa la frequenza `f`, come potenza. Una mensola di +4 dB sugli acuti e un passa-alto sotto i 60 Hz
+fn k_weight(f: f64) -> f64 {
+    let w = 2.0 * std::f64::consts::PI * f / RATE as f64;
+    let biquad = |b: [f64; 3], a: [f64; 3]| {
+        let (c1, s1, c2, s2) = (w.cos(), w.sin(), (2.0 * w).cos(), (2.0 * w).sin());
+        let num = (b[0] + b[1] * c1 + b[2] * c2).powi(2) + (b[1] * s1 + b[2] * s2).powi(2);
+        let den = (a[0] + a[1] * c1 + a[2] * c2).powi(2) + (a[1] * s1 + a[2] * s2).powi(2);
+        num / den
+    };
+    biquad([1.53512485958697, -2.69169618940638, 1.19839281085285], [1.0, -1.69065929318241, 0.73248077421585])
+        * biquad([1.0, -2.0, 1.0], [1.0, -1.99004745483398, 0.99007225036621])
+}
+
+/// media delle potenze (non dei dB) di una serie di livelli in dB, in dB
+fn power_mean_db(db: &[f32]) -> f64 {
+    if db.is_empty() {
+        return -200.0;
+    }
+    let m = db.iter().map(|&x| 10f64.powf(x as f64 / 10.0)).sum::<f64>() / db.len() as f64;
+    10.0 * (m + 1e-30).log10()
+}
+
+/// Gamma dinamica (LRA, EBU Tech 3342): il volume su finestre di 3 s, un passo al secondo; tolte
+/// quelle 20 LU sotto la media, la distanza tra il 10° e il 95° percentile. Musica e sparatutto
+/// stanno sui 5-10 LU, i film sui 15-20
+fn loudness_range(frame_lk: &[f32]) -> f64 {
+    let win = (3.0 * RATE as f64 / HOP as f64).round() as usize;
+    let step = (RATE as f64 / HOP as f64).round() as usize;
+    if frame_lk.len() < win + 5 * step {
+        return 0.0;
+    }
+    let short: Vec<f32> = (0..=frame_lk.len() - win).step_by(step).map(|i| power_mean_db(&frame_lk[i..i + win]) as f32).collect();
+    let gate = power_mean_db(&short) - GATE_LU;
+    let mut kept: Vec<f64> = short.iter().map(|&x| x as f64).filter(|&x| x >= gate).collect();
+    if kept.len() < 5 {
+        return 0.0;
+    }
+    kept.sort_by(|a, b| a.total_cmp(b));
+    let at = |p: f64| kept[((kept.len() - 1) as f64 * p).round() as usize];
+    at(0.95) - at(0.10)
+}
+
+/// Importanza di ogni banda per capire il parlato (ANSI S3.5-1997, Speech Intelligibility Index,
+/// tabella 4, bande d'ottava: 250 Hz - 8 kHz, somma 1). Le altre bande non contano per le parole.
+/// Valori verificati (27/11/2026) con la libreria phonometry (jmrplens), che implementa lo standard
+const SII_OCTAVE: [f64; 10] = [0.0, 0.0, 0.0, 0.0617, 0.1671, 0.2373, 0.2648, 0.2142, 0.0549, 0.0];
+
+/// di quanto la correzione può abbassare ogni banda quando si parla (dB): 6 dove le parole non
+/// contano, 1.5 a 2 kHz, la banda più importante
+fn voice_cut_limits() -> [f64; 10] {
+    let top = SII_OCTAVE.iter().cloned().fold(0.0, f64::max);
+    SII_OCTAVE.map(|w| 6.0 - 4.5 * w / top)
+}
+
 /// finestra corta per il carattere (~43 ms, un passo ogni ~21 ms)
 const CN: usize = 2048;
 const CHOP: usize = 1024;
@@ -220,6 +352,15 @@ const SPEECH_HZ: (f64, f64) = (300.0, 3400.0);
 
 /// quanto l'analisi può spostare un profilo pronto, banda per banda
 const PRESET_CORRECTION_DB: f64 = 3.0;
+
+/// una banda è "vuota" se sta così sotto il riferimento (dB): lì la correzione alza al massimo
+/// `EMPTY_BAND_BOOST_DB`
+const EMPTY_BAND_DB: f64 = 10.0;
+const EMPTY_BAND_BOOST_DB: f64 = 2.0;
+/// le spinte della correzione contano così rispetto ai tagli
+const BOOST_SHARE: f64 = 0.8;
+/// bassi (31 o 62 Hz) alzati almeno di tanto: 250 Hz scende di 1 dB
+const BASS_LIFT_DB: f64 = 3.0;
 
 /// il profilo pronto da cui parte un obiettivo (None = si parte da piatto, con lo stile)
 fn preset_start(g: AnalysisGoal) -> Option<meq_core::model::Profile> {
@@ -255,7 +396,11 @@ pub struct BandAnalyzer {
     hi: [usize; 10],
     re: Vec<f64>,
     im: Vec<f64>,
-    shape_sum: [f64; 10],
+    /// per fotogramma non muto: l'energia di ogni banda e il volume percepito (filtro K, dB)
+    frame_energy: Vec<[f32; 10]>,
+    frame_lk: Vec<f32>,
+    /// il filtro K (ITU-R BS.1770) riga per riga dello spettro, come potenza
+    k_weight: Vec<f64>,
     live: [f64; 10],
     frames: u32,
     silent: u32,
@@ -315,7 +460,9 @@ impl BandAnalyzer {
             hi,
             re: vec![0.0; N],
             im: vec![0.0; N],
-            shape_sum: [0.0; 10],
+            frame_energy: Vec::new(),
+            frame_lk: Vec::new(),
+            k_weight: (0..=N / 2).map(|k| k_weight(k as f64 * hz)).collect(),
             live: [-60.0; 10],
             frames: 0,
             silent: 0,
@@ -368,11 +515,38 @@ impl BandAnalyzer {
     /// forma media dello spettro misurato (dB relativi, media 0 sulle bande centrali)
     pub fn shape(&self) -> [f64; 10] {
         let mut s = [0.0; 10];
-        if self.frames == 0 {
+        if self.frame_energy.is_empty() {
             return s;
         }
-        for (v, sum) in s.iter_mut().zip(&self.shape_sum) {
-            *v = sum / self.frames as f64;
+        // come la misura del volume (ITU-R BS.1770, EBU Tech 3342): contano solo i fotogrammi a
+        // meno di 20 dB sotto il volume medio. Menu, dissolvenze e momenti quasi muti non sono il
+        // suono dell'app, e il loro spettro (spesso solo fruscio o un ronzio) sporcava la media
+        let gate = power_mean_db(&self.frame_lk) - GATE_LU;
+        // spettro medio a lungo termine: si somma l'energia, poi si passa ai dB (Pestana, Ma e
+        // Reiss). Prima si faceva la media dei dB di ogni fotogramma: un basso che va e viene (808,
+        // cassa) nei fotogrammi senza colpo scendeva a −40/−50 dB e trascinava giù tutta la banda.
+        // «God's Plan», pieno di bassi, misurava −22 dB a 31 Hz invece di circa +8 (28/11/2026)
+        let mut n = 0usize;
+        for (f, &lk) in self.frame_energy.iter().zip(&self.frame_lk) {
+            if lk as f64 >= gate {
+                n += 1;
+                for (v, &e) in s.iter_mut().zip(f) {
+                    *v += e as f64;
+                }
+            }
+        }
+        // troppo poco sopra la soglia (audio quasi tutto silenzio): si torna alla media di tutto
+        if n < 10 {
+            s = [0.0; 10];
+            for f in &self.frame_energy {
+                for (v, &e) in s.iter_mut().zip(f) {
+                    *v += e as f64;
+                }
+            }
+        }
+        let total: f64 = s.iter().sum();
+        for v in s.iter_mut() {
+            *v = 10.0 * (*v / total.max(1e-30) + 1e-12).log10();
         }
         let mid = (s[3] + s[4] + s[5] + s[6] + s[7]) / 5.0;
         for v in s.iter_mut() {
@@ -429,11 +603,18 @@ impl BandAnalyzer {
             return;
         }
         self.frames += 1;
+        let mut energy = [0.0f32; 10];
         for (b, &e) in band.iter().enumerate() {
             let db = 10.0 * (e / total + 1e-12).log10();
-            self.shape_sum[b] += db;
+            energy[b] = e as f32;
             self.live[b] = self.live[b] * 0.6 + db * 0.4;
         }
+        // volume percepito del fotogramma: lo spettro pesato col filtro K. Serve solo per
+        // confrontare i fotogrammi tra loro, quindi niente taratura in LUFS assoluti
+        let lk: f64 = (1..=N / 2).map(|k| self.k_weight[k] * (self.re[k] * self.re[k] + self.im[k] * self.im[k])).sum();
+        // 44 byte ogni 85 ms: un'ora d'ascolto è meno di 2 MB
+        self.frame_energy.push(energy);
+        self.frame_lk.push((10.0 * (lk + 1e-30).log10()) as f32);
         // colpi improvvisi negli acuti (passi, spari, impatti): salto di almeno 6 dB tra un
         // fotogramma e l'altro
         let high = 10.0 * (band[6] + band[7] + band[8] + 1e-20).log10();
@@ -540,6 +721,7 @@ impl BandAnalyzer {
             beat,
             pauses,
             sub: self.shape()[1],
+            lra: loudness_range(&self.frame_lk),
         }
     }
 
@@ -567,14 +749,28 @@ impl BandAnalyzer {
         if self.useful_seconds() <= 0.0 {
             return None;
         }
-        let (goal, what) = if goal == AnalysisGoal::Smart {
+        let (goal, mut what) = if goal == AnalysisGoal::Smart {
             let (g, w) = self.recognize(exe);
             (g, Some(meq_core::i18n::t(w).to_string()))
         } else {
             (goal, None)
         };
         let m = self.shape();
-        let reference = reference(goal, app_kind(exe));
+        let mut reference = reference(goal, app_kind(exe));
+        // musica (non la playlist, che mescola i generi): si corregge verso la sua famiglia
+        let music = goal == AnalysisGoal::Balanced
+            && match app_kind(exe) {
+                AppKind::Music => true,
+                AppKind::Video => sounds_like_music(&self.traits()),
+                _ => false,
+            };
+        if music {
+            let family = music_family(&m);
+            reference = family.reference();
+            if let Some(w) = what.as_mut() {
+                *w = format!("{w} · {}", meq_core::i18n::t(family.label()));
+            }
+        }
         let mut diff = [0.0; 10];
         for b in 0..10 {
             diff[b] = reference[b] - m[b];
@@ -591,6 +787,39 @@ impl BandAnalyzer {
         }
         smooth[0] = smooth[0].min(3.0); // niente rimbombo nei sub-bassi
         smooth[9] = smooth[9].min(3.0); // molti audio compressi non hanno nulla sopra i 16 kHz
+        // non si alza quello che nel suono non c'è (Owsinski): una banda molto sotto il riferimento
+        // è vuota per scelta o per limite della sorgente, e alzarla porta su solo rumore
+        for (s, d) in smooth.iter_mut().zip(&diff) {
+            if *d > EMPTY_BAND_DB {
+                *s = s.min(EMPTY_BAND_BOOST_DB);
+            }
+        }
+        // meglio togliere che aggiungere (Owsinski, Katz): le spinte valgono un po' meno dei tagli
+        for s in smooth.iter_mut().filter(|s| **s > 0.0) {
+            *s *= BOOST_SHARE;
+        }
+        // dove si parla, la correzione non svuota le bande che servono a capire le parole: più una
+        // banda pesa per l'intelligibilità (SII), meno la si può abbassare
+        let kind = app_kind(exe);
+        let voices = match goal {
+            AnalysisGoal::Cinematic => true,
+            AnalysisGoal::Balanced => kind == AppKind::Voice || (kind == AppKind::Video && sounds_like_voice(&self.traits())),
+            _ => false,
+        };
+        if voices {
+            for (s, limit) in smooth.iter_mut().zip(voice_cut_limits()) {
+                *s = s.max(-limit);
+            }
+        }
+        // solo parlato (podcast, audiolibri, dirette): sotto i 250 Hz non si alza niente. Il
+        // riferimento è quello della musica, e ai podcast dava fino a +4.5 dB a 125 Hz: lì la voce
+        // ha solo rimbombo e rumori del microfono, che non aiutano a capire (SII ~0), e chi fa radio
+        // e podcast di solito li taglia
+        if goal == AnalysisGoal::Balanced && voices {
+            for s in smooth.iter_mut().take(3) {
+                *s = s.min(0.0);
+            }
+        }
         // Competitivo e Cinematico partono dal profilo pronto («Passi in risalto», «Cinema»), filtri
         // compresi: l'analisi ci aggiunge solo la correzione per quell'app, al massimo ±3 dB, così
         // non può mai allontanarsi troppo da un suono provato e che funziona
@@ -603,6 +832,11 @@ impl BandAnalyzer {
         let mut g = [0.0; 10];
         for b in 0..10 {
             g[b] = ((smooth[b] + st[b]).clamp(-lim, lim) * 2.0).round() / 2.0;
+        }
+        // bassi alzati di parecchio: un filo in meno a 250 Hz, così la voce e gli strumenti non si
+        // impastano (la mensola "con la conca" di Gerzon, raccontata da Katz)
+        if g[0].max(g[1]) >= BASS_LIFT_DB && g[3] > -1.0 {
+            g[3] -= 1.0;
         }
         let (bands, filters) = choose_filters(&g, self.hum());
         Some(AnalysisProposal { gains: g.to_vec(), goal, recognized: what, bands, filters })
@@ -621,11 +855,32 @@ impl BandAnalyzer {
         let skip: Vec<bool> = (0..10).map(|i| covered(i, &bands)).collect();
         let mut g = [0.0; 10];
         for (i, b) in bands.iter_mut().enumerate().take(10) {
-            let c = if skip[i] { 0.0 } else { (corr[i].clamp(-PRESET_CORRECTION_DB, PRESET_CORRECTION_DB) * 2.0).round() / 2.0 };
+            let mut c = if skip[i] { 0.0 } else { (corr[i].clamp(-PRESET_CORRECTION_DB, PRESET_CORRECTION_DB) * 2.0).round() / 2.0 };
+            // la mensola dei bassi del profilo pronto è già la spinta voluta: la correzione può solo
+            // abbassarla. Sommata alla curva delle cuffie (Harman, già +5/+6 dB) arrivava a +10 dB,
+            // oltre i circa 6 dB che Toole indica come limite (cap. 21)
+            if b.kind == FilterKind::LowShelf {
+                c = c.min(0.0);
+            }
+            // film e giochi cinematici: i dialoghi non perdono definizione (2 e 4 kHz non scendono).
+            // I film sono mixati partendo dalle voci (Netflix, dialog-gated)
+            if goal == AnalysisGoal::Cinematic && (i == 6 || i == 7) {
+                c = c.max(0.0);
+            }
             if b.kind.has_gain() {
                 b.gain = ((b.gain + c).clamp(-12.0, 12.0) * 10.0).round() / 10.0;
             }
             g[i] = b.gain;
+        }
+        // come per i profili che partono da piatto: bassi alzati di parecchio, un filo in meno a
+        // 250 Hz perché voci e strumenti non si impastino (Katz)
+        if g[0].max(g[1]) >= BASS_LIFT_DB && g[3] > -1.0 {
+            if let Some(b) = bands.get_mut(3).filter(|b| b.kind.has_gain()) {
+                // sempre entro ±3 dB dal profilo pronto
+                let floor = start.bands.get(3).map_or(b.gain - 1.0, |s| s.gain - PRESET_CORRECTION_DB);
+                b.gain = ((b.gain - 1.0).max(floor) * 10.0).round() / 10.0;
+                g[3] = b.gain;
+            }
         }
         let mut filters = vec![meq_core::i18n::tf("parte da «{preset}»", &[("preset", &start.name)])];
         if let Some((f, harmonic)) = self.hum() {
@@ -829,6 +1084,41 @@ mod tests {
         }
     }
 
+    /// ogni famiglia riconosce la sua forma (anche spostata di volume), e un brano con la forma della
+    /// sua famiglia non viene quasi corretto: il jazz resta jazz, il rap resta rap
+    #[test]
+    fn la_musica_si_corregge_verso_la_sua_famiglia() {
+        for f in MusicFamily::ALL {
+            let shifted: [f64; 10] = std::array::from_fn(|b| f.reference()[b] - 7.0);
+            assert_eq!(music_family(&shifted), f);
+        }
+        // un brano jazz-forma confrontato col vecchio riferimento unico chiederebbe acuti in più
+        let jazz = REFERENCE_MUSIC_ACOUSTIC;
+        let old = REFERENCE[8] - jazz[8] - ((3..8).map(|b| REFERENCE[b] - jazz[b]).sum::<f64>() / 5.0);
+        assert!(old > 5.0, "col riferimento unico: {old}");
+        assert_eq!(music_family(&jazz), MusicFamily::Acoustic);
+    }
+
+    /// cinematico: la mensola dei bassi non supera quella del «Cinema», 250 Hz scende di 1 dB
+    /// (bassi già alzati dal profilo pronto) e le voci a 2-4 kHz non vengono tagliate
+    #[test]
+    fn cinematico_non_gonfia_i_bassi_e_tiene_le_voci() {
+        let start = meq_core::model::preset_by_key("Cinema").unwrap();
+        // tanti medi-alti e pochi bassi: la correzione da sola alzerebbe i bassi e taglierebbe 2-4 kHz
+        let mut a = BandAnalyzer::new();
+        a.add(&noise(RATE as usize * 4, 3, 0.5));
+        let p = a.compute(AnalysisGoal::Cinematic, "msedge.exe").unwrap();
+        let shelf = start.bands.iter().position(|b| b.kind == FilterKind::LowShelf).unwrap();
+        assert!(p.bands[shelf].gain <= start.bands[shelf].gain + 1e-9, "mensola {}", p.bands[shelf].gain);
+        for i in [6, 7] {
+            assert!(p.bands[i].gain >= start.bands[i].gain - 1e-9, "banda {i}: {}", p.bands[i].gain);
+        }
+        if start.bands[shelf].gain >= BASS_LIFT_DB {
+            // la correzione arriva al massimo a +3, la regola toglie 1 dB
+            assert!(p.bands[3].gain <= start.bands[3].gain + PRESET_CORRECTION_DB - 1.0 + 1e-9, "250 Hz {}", p.bands[3].gain);
+        }
+    }
+
     // ---------- filtri nelle proposte ----------
 
     fn gains(v: [(usize, f64); 2]) -> [f64; 10] {
@@ -947,7 +1237,9 @@ mod tests {
         // playlist: correzione contenuta, va bene per ogni genere
         assert!(results["playlist"].gains.iter().all(|g| g.abs() <= PLAYLIST_LIMIT_DB));
         assert_eq!(results["smart"].goal, AnalysisGoal::Balanced);
-        assert_eq!(results["smart"].recognized.as_deref(), Some("musica"));
+        // musica, con la famiglia verso cui si è corretto
+        let what = results["smart"].recognized.as_deref().unwrap_or_default();
+        assert!(what.starts_with("musica · "), "{what}");
         assert_eq!(results["competitive"].goal, AnalysisGoal::Competitive);
     }
 
@@ -1135,7 +1427,7 @@ mod tests {
     ];
 
     fn traits(v: [f64; 7]) -> Traits {
-        Traits { hits: v[0], width: v[1], flat: v[2], stab: v[3], beat: v[4], pauses: v[5], sub: v[6] }
+        Traits { hits: v[0], width: v[1], flat: v[2], stab: v[3], beat: v[4], pauses: v[5], sub: v[6], lra: 0.0 }
     }
 
     /// ogni obiettivo si confronta con la sua categoria: la musica con la musica, i giochi con i
@@ -1214,5 +1506,36 @@ mod tests {
         let t = held.traits();
         assert!(t.stab >= 0.75 && t.pauses < 0.01, "{t:?}");
         assert_eq!(classify(AppKind::Video, &t).1, "musica");
+    }
+
+    /// il filtro K dello standard: ~+0.7 dB a 1 kHz (da qui il −0.691 della formula dei LUFS),
+    /// ~+4 dB sugli acuti, i sub-bassi molto attenuati
+    #[test]
+    fn filtro_k_come_lo_standard() {
+        let db = |f: f64| 10.0 * k_weight(f).log10();
+        assert!((db(1000.0) - 0.69).abs() < 0.1, "{}", db(1000.0));
+        assert!((db(10000.0) - 4.0).abs() < 0.3, "{}", db(10000.0));
+        assert!(db(20.0) < -10.0, "{}", db(20.0));
+    }
+
+    /// volume sempre uguale: dinamica nulla; metà a −10 dB: dinamica 10 LU
+    #[test]
+    fn dinamica_misurata() {
+        let fps = RATE as usize / HOP;
+        let flat = vec![-20.0f32; 60 * fps];
+        assert!(loudness_range(&flat) < 0.1);
+        let steps: Vec<f32> = (0..120 * fps).map(|i| if (i / (20 * fps)) % 2 == 0 { -20.0 } else { -30.0 }).collect();
+        let lra = loudness_range(&steps);
+        assert!((lra - 10.0).abs() < 0.5, "{lra}");
+    }
+
+    /// dove si parla, le bande delle parole si abbassano poco: 2 kHz al minimo, bassi e 16 kHz liberi
+    #[test]
+    fn voci_protette() {
+        let l = voice_cut_limits();
+        assert_eq!(l[0], 6.0);
+        assert_eq!(l[9], 6.0);
+        assert!((l[6] - 1.5).abs() < 1e-9);
+        assert!(l[5] < 2.5 && l[7] < 3.0);
     }
 }

@@ -19,7 +19,7 @@ interface Step {
   when?: () => boolean;
 }
 
-export type Opens = 'games' | 'analysis';
+export type Opens = 'games' | 'analysis' | 'headphones';
 
 /** cosa la guida chiede all'app: aprire e richiudere le impostazioni («Giochi e overlay») o la
  *  finestra dell'analisi intelligente */
@@ -50,7 +50,7 @@ const STEPS: Step[] = [
   {
     target: () => $('loudnessToggle'),
     title: 'Loudness',
-    text: () => t('Quando ascolti piano aggiunge un po\' di bassi e acuti, che a basso volume l\'orecchio sente meno. Più alzi il volume, meno interviene.'),
+    text: () => t('Quando ascolti piano aggiunge un po\' di bassi, che a basso volume l\'orecchio sente meno. Più alzi il volume, meno interviene.'),
   },
   {
     target: () => document.querySelector<HTMLElement>('.toggle.power'),
@@ -105,6 +105,15 @@ const STEPS: Step[] = [
     target: () => $('hpBtn'),
     title: 'Le tue cuffie',
     text: () => t('Qui carichi la correzione del tuo modello di cuffie, presa da AutoEQ: raddrizza i loro difetti, sotto tutti i profili. Il pannello ti spiega i tre passi.'),
+  },
+  {
+    // il pannello delle cuffie si apre davvero: con le cuffie caricate si illuminano i cursori
+    target: () => document.getElementById('hpTone') ?? $('hpPanel'),
+    opens: 'headphones',
+    title: 'Bassi e acuti delle cuffie',
+    text: s => s.settings.Headphones
+      ? t('La correzione porta le cuffie al suono che piace alla maggior parte delle persone. Se a te sembra un po\' troppo brillante o troppo vuota, con Bassi e Acuti la aggiusti al tuo gusto, senza spegnerla. «Torna alla misura» rimette tutto a zero.')
+      : t('Caricata la correzione, qui compaiono anche Bassi e Acuti: la correzione porta le cuffie al suono che piace alla maggior parte delle persone, e con i cursori la aggiusti al tuo gusto, senza spegnerla.'),
   },
   {
     // le impostazioni si aprono davvero, sulla sezione dei giochi: si vede dove sono i tasti
