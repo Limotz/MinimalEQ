@@ -11,7 +11,6 @@ export type Lang = 'it' | 'en';
 let lang: Lang = 'it';
 
 export function setLang(l: Lang): void { lang = l; }
-export function getLang(): Lang { return lang; }
 
 /** il testo nella lingua dell'app; i segnaposto {nome} si riempiono da `vars` */
 export function t(it: string, vars?: Record<string, string | number>): string {

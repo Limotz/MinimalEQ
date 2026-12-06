@@ -131,7 +131,7 @@ pub type ProgressCb<'a> = &'a (dyn Fn(Option<u8>) + Send + Sync);
 pub trait AudioBackend: Send + Sync {
     fn status(&self) -> BackendStatus;
     fn apply(&self, p: &Profile, bypass: bool) -> Result<(), String>;
-    /// collegamento iniziale (es. Equalizer APO); `true` se riuscito
+    /// collegamento iniziale (es. il filter-chain di PipeWire su Linux); `true` se riuscito
     fn link(&self) -> bool;
     fn download_url(&self) -> Option<&str> {
         None

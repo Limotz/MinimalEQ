@@ -1,4 +1,4 @@
-//! Catalogo delle app su Windows (prima nell'helper, `Catalog.cs`): collegamenti del menu Start e
+//! Catalogo delle app su Windows: collegamenti del menu Start e
 //! del desktop, processi con una finestra, icone a 48 px in PNG base64. Solo letture.
 
 use super::apps::AppWatcher;

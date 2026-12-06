@@ -8,7 +8,7 @@ import { $, el } from './ui';
 const SEEN = 'meq.tourSeen';
 
 interface Step {
-  /** elemento da illuminare (se è nascosto, il passo si salta: es. l'analisi senza Pro) */
+  /** elemento da illuminare (se è nascosto, il passo si salta: es. l'analisi dove non c'è) */
   target: () => HTMLElement | null;
   title: string;
   text: (s: AppState) => string;

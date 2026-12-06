@@ -1,5 +1,5 @@
-//! App in primo piano, che suonano e aperte, lette direttamente da Windows una volta al secondo
-//! (prima le mandava l'helper C#). Si leggono soltanto: niente viene cambiato.
+//! App in primo piano, che suonano e aperte, lette direttamente da Windows una volta al secondo.
+//! Si leggono soltanto: niente viene cambiato.
 
 use super::excl::wasapi::{self, Com};
 use crate::apps::{self, Heard, MIN_PEAK};

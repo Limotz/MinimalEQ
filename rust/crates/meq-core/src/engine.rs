@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 
 /// durante il trascinamento: al massimo un'applicazione ogni 60 ms
 const APPLY_SOON: Duration = Duration::from_millis(60);
-/// raggruppa i cambi ravvicinati verso l'helper: al massimo un invio ogni 50 ms
+/// raggruppa i cambi ravvicinati verso il motore audio: al massimo un invio ogni 50 ms
 const PUSH_ENGINE: Duration = Duration::from_millis(50);
 
 pub struct ImportOutcome {
@@ -111,10 +111,6 @@ impl Engine {
         }
     }
 
-    pub fn attach_store(&mut self, store: Arc<Store>) {
-        self.store = Some(store);
-    }
-
     pub fn platform(&self) -> &Platform {
         &self.platform
     }
@@ -178,7 +174,7 @@ impl Engine {
 
     // ---------- timer ----------
 
-    /// Da chiamare ogni ~16 ms: fa scattare le scadenze (applicazione e invio all'helper).
+    /// Da chiamare ogni ~16 ms: fa scattare le scadenze (applicazione e invio al motore audio).
     pub fn tick(&mut self) {
         let now = Instant::now();
         if matches!(self.push_at, Some(t) if t <= now) {
@@ -425,7 +421,7 @@ impl Engine {
                 base: None,
             };
         }
-        // un profilo spento vale come piatto: il canale annulla solo l'EQ di APO (audio originale)
+        // un profilo spento vale come piatto: niente EQ, si sente l'audio originale
         let active_p = find_index(s, Some(&self.active)).map(|i| &s.profiles[i]);
         let base: Option<&Profile> = match active_p {
             Some(p) if !off && !p.off => Some(p),
@@ -1052,6 +1048,9 @@ impl Engine {
         }
         let pname = self.s.profiles[i].name.clone();
         let was_dirty = self.saved.contains_key(&pname);
+        // il preamp (manuale o automatico) si salva subito, non resta "in prova" come le bande:
+        // chi lo cambia lo pensa come un'impostazione, e senza "Salva" tornava com'era al riavvio
+        let preamp_changed = patch.preamp.is_some() || patch.auto_preamp.is_some();
         if !was_dirty {
             let snapshot = clone_profile(&self.s.profiles[i], &pname);
             self.saved.insert(pname.clone(), snapshot);
@@ -1068,6 +1067,13 @@ impl Engine {
                 p.preamp = pre;
             }
         }
+        if preamp_changed {
+            let (pre, ap) = (self.s.profiles[i].preamp, self.s.profiles[i].auto_preamp);
+            if let Some(orig) = self.saved.get_mut(&pname) {
+                orig.preamp = pre;
+                orig.auto_preamp = ap;
+            }
+        }
         // tornato esattamente com'era salvato: non c'è più niente da salvare
         if let Some(orig) = self.saved.get(&pname) {
             if Self::same_eq(&self.s.profiles[i], orig) {
@@ -1081,6 +1087,9 @@ impl Engine {
             } else {
                 self.apply_soon();
             }
+        }
+        if preamp_changed {
+            self.save(final_edit);
         }
         if final_edit || was_dirty != self.saved.contains_key(&pname) {
             self.mark_changed();
@@ -1320,10 +1329,6 @@ impl Engine {
         self.mark_changed();
     }
 
-    pub fn compare_on(&self) -> bool {
-        self.compare
-    }
-
     pub fn set_bypass(&mut self, on: bool) {
         self.s.bypass = on;
         self.evaluate(true);
@@ -1346,9 +1351,9 @@ impl Engine {
 
     pub fn dispose(&mut self) {
         self.push_at = None;
-        // l'helper riporta le app spostate all'uscita normale prima di chiudersi (va atteso)
+        // il motore riporta le app spostate all'uscita normale prima di chiudersi (va atteso)
         self.platform.monitor.dispose();
-        // le modifiche in prova non salvate tornano alla versione salvata
+        // le modifiche in prova non salvate tornano alla versione salvata (il preamp è già salvato)
         let active = self.active.clone();
         if self.saved.contains_key(&active) {
             self.revert_profile(&active);
@@ -1577,6 +1582,33 @@ mod tests {
         e.revert_profile("Mio");
         assert!(e.dirty().is_empty());
         assert_eq!(e.s.profiles[1].bands[0].gain, 0.0);
+    }
+
+    #[test]
+    fn il_preamp_si_salva_da_solo() {
+        let mut e = engine_with(serde_json::json!({ "Profiles": [{ "Name": "Predefinito" }, { "Name": "Mio" }] }));
+        e.start();
+        e.edit("Mio", EditPatch { auto_preamp: Some(false), preamp: Some(-4.0), ..Default::default() }, true);
+        // niente "non salvato": su disco c'è già il preamp nuovo
+        assert!(e.dirty().is_empty());
+        assert_eq!(e.persistable().profiles[1].preamp, -4.0);
+        assert!(!e.persistable().profiles[1].auto_preamp);
+        // con le bande in prova: le bande restano in prova, il preamp no (e annullare non lo tocca)
+        let mut bands = e.s.profiles[1].bands.clone();
+        bands[0].gain = 5.0;
+        e.edit("Mio", EditPatch { bands: Some(bands), ..Default::default() }, true);
+        e.edit("Mio", EditPatch { preamp: Some(2.0), ..Default::default() }, true);
+        assert_eq!(e.dirty(), vec!["Mio".to_string()]);
+        assert_eq!(e.persistable().profiles[1].preamp, 2.0);
+        assert_eq!(e.persistable().profiles[1].bands[0].gain, 0.0);
+        e.revert_profile("Mio");
+        assert!(e.dirty().is_empty());
+        assert_eq!(e.s.profiles[1].preamp, 2.0);
+        assert_eq!(e.s.profiles[1].bands[0].gain, 0.0);
+        // e all'uscita resta
+        e.edit("Mio", EditPatch { preamp: Some(1.5), ..Default::default() }, true);
+        e.dispose();
+        assert_eq!(e.persistable().profiles[1].preamp, 1.5);
     }
 
     #[test]

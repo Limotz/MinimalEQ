@@ -41,11 +41,6 @@ export function bandDb(f: number, b: Band): number {
   return Math.max(-120, 10 * Math.log10((nr * nr + ni * ni) / (dr * dr + di * di)));
 }
 
-// una campana (il filtro di sempre)
-export function peakDb(f: number, f0: number, gain: number, q: number): number {
-  return bandDb(f, { Freq: f0, Gain: gain, Q: q });
-}
-
 export function responseDb(bands: readonly Band[], f: number): number {
   let sum = 0;
   for (const b of bands) sum += bandDb(f, b);

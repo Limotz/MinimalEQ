@@ -10,7 +10,7 @@ publish.workspace = true
 meq-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-# download dei componenti esterni (Equalizer APO, VB-CABLE): solo https, con rustls
+# download di VB-CABLE: solo https, con rustls
 ureq = { version = "2.12", default-features = false, features = ["tls", "gzip"] }
 md5 = "0.7"
 base64 = "0.22"

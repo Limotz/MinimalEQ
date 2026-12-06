@@ -215,7 +215,7 @@ export interface MeqApi {
   /** overlay: avvia l'analisi sull'app in primo piano che suona; restituisce quale */
   analysisStartForeground(): Promise<string>;
   onHotkey(cb: (action: HotkeyAction) => void): () => void;
-  openLink(id: 'vb-cable' | 'autoeq'): Promise<void>;
+  openLink(id: 'vb-cable' | 'autoeq' | 'donate'): Promise<void>;
   // correzione delle cuffie scaricata da autoeq.app (il file lo sceglie il processo nativo)
   importHeadphones(): Promise<void>;
   // il file trascinato sul riquadro: nome e testo (letto dalla pagina)

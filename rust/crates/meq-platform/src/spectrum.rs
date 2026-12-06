@@ -125,8 +125,9 @@ impl Analyzer {
         let k1 = (f1 / bin_hz).floor() as usize;
         let mut p = 0.0;
         if k1 >= k0 {
-            for k in k0.max(1)..=k1.min(self.power.len() - 1) {
-                p += self.power[k];
+            let (a, b) = (k0.max(1), k1.min(self.power.len() - 1));
+            if a <= b {
+                p = self.power[a..=b].iter().sum();
             }
         } else {
             let pos = (f0 * f1).sqrt() / bin_hz;

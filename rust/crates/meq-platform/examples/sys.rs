@@ -1,4 +1,4 @@
-//! Prova: stampa lo stato della configurazione letto da Windows (Equalizer APO, uscite, VB-CABLE).
+//! Prova: stampa lo stato della configurazione letto da Windows (uscite, VB-CABLE).
 
 #[cfg(windows)]
 fn main() {

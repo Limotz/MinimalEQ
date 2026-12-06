@@ -1,8 +1,8 @@
-//! Spettro dal vivo su Windows (prima nell'helper, `Spectrum.cs`). Gira solo quando la finestra è
+//! Spettro dal vivo su Windows. Gira solo quando la finestra è
 //! visibile. Due sorgenti:
 //! - motore nuovo acceso: l'uscita predefinita è CABLE (senza EQ), quindi il motore passa qui il
 //!   suono finale, o solo le app del profilo mostrato nella finestra (`FEED`);
-//! - altrimenti: cattura (loopback) dell'uscita predefinita, già con l'EQ di Equalizer APO.
+//! - altrimenti (motore spento): cattura (loopback) dell'uscita predefinita, senza EQ.
 //!
 //! Solo lettura: niente viene cambiato.
 

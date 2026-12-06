@@ -778,11 +778,16 @@ pub async fn setup_action(app: AppHandle, shared: State<'_, Shared>, id: SetupAc
     .await
 }
 
+/// La pagina Ko-fi delle donazioni (MinimalEQ è gratis)
+// DA CONFERMARE: il nome della pagina Ko-fi dell'autore, prima di pubblicare
+const DONATE_URL: &str = "https://ko-fi.com/minimaleq";
+
 #[tauri::command]
 pub fn open_link(app: AppHandle, id: String) -> R<()> {
     match id.as_str() {
         "vb-cable" => crate::open_link_safe(&app, "https://vb-audio.com/Cable/"),
         "autoeq" => crate::open_link_safe(&app, "https://autoeq.app/"),
+        "donate" => crate::open_link_safe(&app, DONATE_URL),
         _ => return Err("indirizzo non valido".into()),
     }
     Ok(())

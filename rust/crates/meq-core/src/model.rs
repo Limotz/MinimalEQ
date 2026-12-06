@@ -642,10 +642,6 @@ pub fn find_profile<'a>(s: &'a Settings, name: Option<&str>) -> Option<&'a Profi
     find_index(s, name).map(|i| &s.profiles[i])
 }
 
-pub fn find_profile_mut<'a>(s: &'a mut Settings, name: Option<&str>) -> Option<&'a mut Profile> {
-    find_index(s, name).map(|i| &mut s.profiles[i])
-}
-
 pub fn unique_name(s: &Settings, base: &str) -> String {
     if find_index(s, Some(base)).is_none() {
         return base.to_string();

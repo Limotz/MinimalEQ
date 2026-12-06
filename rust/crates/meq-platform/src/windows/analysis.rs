@@ -1,4 +1,4 @@
-//! Analisi intelligente su Windows (prima nell'helper, `Analysis.cs`): ascolta l'audio di una sola
+//! Analisi intelligente su Windows: ascolta l'audio di una sola
 //! app con la cattura per processo, PRIMA dell'EQ, e alla fine propone un profilo. Una sessione
 //! alla volta; stato dal vivo 10 volte al secondo. Solo lettura: niente viene cambiato.
 

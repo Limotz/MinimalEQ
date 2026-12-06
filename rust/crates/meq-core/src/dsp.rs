@@ -246,8 +246,8 @@ pub fn loudness_bands(atten_db: f64) -> Vec<Band> {
 }
 
 /// Come `Number.prototype.toFixed` di JavaScript: la metà esatta si arrotonda allontanandosi da
-/// zero (Rust userebbe il pari più vicino). Serve perché il file di Equalizer APO scritto dalla
-/// nativo deve essere identico, cifra per cifra, a quello che calcola l'interfaccia.
+/// zero (Rust userebbe il pari più vicino). Serve perché i valori mandati a PipeWire (Linux) siano
+/// identici, cifra per cifra, a quelli che mostra l'interfaccia.
 pub fn to_fixed(v: f64, digits: u32) -> String {
     let f = 10f64.powi(digits as i32);
     let r = (v * f).round() / f;

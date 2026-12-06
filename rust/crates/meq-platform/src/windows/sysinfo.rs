@@ -10,34 +10,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use windows::core::PCWSTR;
 use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
-use windows::Win32::System::Registry::*;
 
 // ---------- letture di sistema (servono anche al catalogo) ----------
-
-/// valore testo da HKLM (vista a 64 bit)
-pub fn hklm_string(key: &str, value: &str) -> Option<String> {
-    let k = wasapi::wide(key);
-    let v = wasapi::wide(value);
-    let mut buf = vec![0u16; 1024];
-    let mut size = (buf.len() * 2) as u32;
-    unsafe {
-        let r = RegGetValueW(
-            HKEY_LOCAL_MACHINE,
-            PCWSTR(k.as_ptr()),
-            PCWSTR(v.as_ptr()),
-            RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_SUBKEY_WOW6464KEY,
-            None,
-            Some(buf.as_mut_ptr() as *mut _),
-            Some(&mut size),
-        );
-        if r.is_err() {
-            return None;
-        }
-    }
-    let n = (size as usize / 2).min(buf.len());
-    let s = String::from_utf16_lossy(&buf[..n]);
-    Some(s.trim_end_matches('\0').to_string())
-}
 
 /// testo dalle informazioni di versione di un eseguibile/dll ("ProductVersion", "FileDescription")
 pub fn version_string(file: &Path, what: &str) -> Option<String> {

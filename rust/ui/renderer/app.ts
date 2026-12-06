@@ -10,6 +10,7 @@ import { AppPicker } from './picker';
 import { AppInfo } from './appinfo';
 import { MessageDialogs } from './dialog';
 import { Tour, tourSeen } from './tour';
+import { donateDone, donateDue, donateInit, donateShown } from './donate';
 import { $, el, ICONS, pill, svgIcon } from './ui';
 import { setLang, shownName, t, translatePage } from '../shared/i18n';
 
@@ -147,7 +148,7 @@ function render(s: AppState): void {
   $('graph').parentElement!.classList.toggle('locked', locked);
   $('presetLock').hidden = !locked;
   $<HTMLInputElement>('tAutoPre').disabled = locked;
-  $('smartBtn').hidden = !s.analysis; // solo Pro
+  $('smartBtn').hidden = !s.analysis; // solo dove l'analisi c'è (Windows)
   updateSpecIdle();
   const specBtn = $<HTMLButtonElement>('specBtn');
   specBtn.hidden = !s.spectrum;
@@ -876,6 +877,11 @@ function buildSettingsPanel(): void {
     const guide = el('button', 'opt', t('Rivedi la guida'));
     guide.addEventListener('click', () => { closeSettingsPanel(); tour.start(); });
     body.appendChild(guide);
+    // MinimalEQ è gratis: chi vuole sostenerlo lo trova sempre qui, senza aspettare l'avviso
+    const donate = el('button', 'opt', t('Sostieni MinimalEQ su Ko-fi…'));
+    donate.title = t('MinimalEQ è gratis: una donazione aiuta a tenerlo aggiornato');
+    donate.addEventListener('click', () => { closeSettingsPanel(); void meq.openLink('donate'); });
+    body.appendChild(donate);
   });
 
   // ---- audio: dove suona, VB-CABLE, spettro, loudness, configurazione ----
@@ -1141,6 +1147,35 @@ function announce(): void {
   }, i => { if (i === 0) void meq.updateInstall(); });
 }
 
+// MinimalEQ è gratis: ogni tanto (vedi donate.ts) chiede una donazione su Ko-fi. Solo con la
+// finestra davanti da almeno 30 secondi e niente altro aperto: mai all'avvio, mai sopra un gioco.
+const DONATE_AFTER_MS = 30_000;
+let donateTimer = 0;
+
+function armDonate(): void {
+  window.clearTimeout(donateTimer);
+  if (document.hidden || !donateDue()) return;
+  donateTimer = window.setTimeout(askDonate, DONATE_AFTER_MS);
+}
+
+function askDonate(): void {
+  if (document.hidden || !donateDue()) return;
+  const busy = tour.open || analysis.open || picker.open || dialogs.open || !$('setup').hidden
+    || !$('profilePanel').hidden || !$('settingsPanel').hidden || !$('hpPanel').hidden;
+  // occupato: si riprova fra un po', sempre a finestra davanti
+  if (busy) { armDonate(); return; }
+  donateShown();
+  dialogs.ask({
+    title: t('Ti piace MinimalEQ?'),
+    message: t('MinimalEQ è gratis e lo resterà. Se ti è utile, puoi offrirmi un caffè su Ko-fi: aiuta a tenerlo aggiornato. Te lo chiedo al massimo una volta al mese.'),
+    buttons: [t('Dona su Ko-fi'), t('Ho già donato'), t('Più tardi')],
+    danger: false,
+  }, i => {
+    if (i === 0) void meq.openLink('donate');
+    else if (i === 1) donateDone();
+  });
+}
+
 // Dove vuoi sentire l'audio: lo decide MinimalEQ, non più il menu del volume di Windows (che
 // ormai punta al cavo). Il cavo stesso non è una scelta: l'audio tornerebbe su se stesso.
 function buildOutputs(panel: HTMLElement): void {
@@ -1241,6 +1276,7 @@ function wire(): void {
   // la versione nuova trovata a finestra chiusa si annuncia quando la finestra torna davanti
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && announcePending && upd.phase === 'available') announce();
+    armDonate();
   });
 
   const nameBox = $<HTMLInputElement>('nameBox');
@@ -1375,6 +1411,8 @@ async function init(): Promise<void> {
   // (es. riaprendo la finestra dall'area di notifica)
   onUpdate(await meq.updateState());
   $('graph').focus({ preventScroll: true });
+  donateInit();
+  armDonate();
 }
 
 void init();
