@@ -1,161 +1,39 @@
 // Contratto tra il processo nativo e l'interfaccia. Il ponte espone SOLO queste funzioni
 // (window.meq), mai un canale generico: la pagina non può chiedere "esegui questo".
-// Gemello di `rust/crates/meq-core/src/api.rs`: i nomi dei campi sono gli stessi.
-import type { Band, Settings, ThemeName } from './model';
+// I tipi dei dati nascono in Rust (meq-core/src/api.rs, src-tauri/src/update.rs) e arrivano
+// qui generati da ts-rs in ./gen: `cargo test` li riscrive, non si modificano a mano.
+import type { Band, ThemeName } from './model';
+import type { EditPatch } from './gen/EditPatch';
+import type { AnalysisMsg } from './gen/AnalysisMsg';
+import type { AppCatalog } from './gen/AppCatalog';
+import type { AppState } from './gen/AppState';
+import type { DialogRequest } from './gen/DialogRequest';
+import type { SetupActionId } from './gen/SetupActionId';
+import type { UpdateState } from './gen/UpdateState';
 
-// ---------- aggiornamenti ----------
-
-// Il controllo e lo scaricamento li fa il processo nativo: la pagina non ha rete e non vede
-// né l'indirizzo né la firma. Qui arriva solo "a che punto siamo".
-export type UpdatePhase =
-  | 'idle'          // non ancora guardato
-  | 'checking'
-  | 'current'       // questa è già l'ultima versione
-  | 'available'
-  | 'downloading'
-  | 'installing'    // l'installer sta partendo: l'app si chiude e si riapre da sé
-  | 'error';
-
-export interface UpdateState {
-  phase: UpdatePhase;
-  version: string | null;    // la versione nuova, quando c'è
-  notes: string | null;      // note di rilascio, se ce ne sono
-  percent: number | null;    // 0-100 mentre scarica
-  error: string | null;
-  announce: number;          // cresce a ogni versione nuova da annunciare: si mostra una volta sola
-}
-
-// ---------- finestre di messaggio (disegnate dall'interfaccia, non quelle di Windows) ----------
-
-export interface DialogRequest {
-  id: number;
-  title: string;
-  message: string;
-  buttons: string[];   // [0] = azione principale; l'ultimo = annulla (se ce n'è più di uno)
-  danger: boolean;     // azione distruttiva: bottone rosso e focus iniziale su "Annulla"
-}
-
-// ---------- analisi intelligente ----------
+export type { Action } from './gen/Action';
+export type { ActionReply } from './gen/ActionReply';
+export type { EditPatch } from './gen/EditPatch';
+export type { AnalysisGoal } from './gen/AnalysisGoal';
+export type { AnalysisMsg } from './gen/AnalysisMsg';
+export type { AnalysisProposal } from './gen/AnalysisProposal';
+export type { AppCatalog } from './gen/AppCatalog';
+export type { AppCatalogEntry } from './gen/AppCatalogEntry';
+export type { AppState } from './gen/AppState';
+export type { AudioDevice } from './gen/AudioDevice';
+export type { BackendKind } from './gen/BackendKind';
+export type { BackendStatus } from './gen/BackendStatus';
+export type { DialogRequest } from './gen/DialogRequest';
+export type { PerAppState } from './gen/PerAppState';
+export type { ProfileView } from './gen/ProfileView';
+export type { SetupActionId } from './gen/SetupActionId';
+export type { SetupState } from './gen/SetupState';
+export type { SetupStep } from './gen/SetupStep';
+export type { UpdatePhase } from './gen/UpdatePhase';
+export type { UpdateState } from './gen/UpdateState';
 
 /** tasti rapidi dell'overlay: mostra il pannello, avvia l'analisi, fermala e crea il profilo */
 export type HotkeyAction = 'panel' | 'start' | 'create' | 'cancel' | 'cycle';
-
-export type AnalysisGoal = 'smart' | 'balanced' | 'competitive' | 'cinematic' | 'playlist';
-
-export interface AnalysisProposal {
-  gains: number[];              // 10 bande standard (31 Hz - 16 kHz)
-  goal: Exclude<AnalysisGoal, 'smart'>;
-  recognized: string | null;    // solo per "smart": cosa ha riconosciuto
-  bands: Band[];                // il profilo proposto, filtro per filtro (mensole, passa-alto, notch…)
-  filters: string[];            // cosa ha scelto oltre alle campane, in parole
-}
-
-export type AnalysisMsg =
-  | { state: 'listen'; useful: number; total: number; live: number[]; avg: number[] | null }
-  | { state: 'error'; msg: string }
-  | { state: 'result'; useful: number; results: Partial<Record<AnalysisGoal, AnalysisProposal>> };
-
-// ---------- configurazione guidata ----------
-
-// L'unica cosa da installare è VB-CABLE: tutto il resto lo fa MinimalEQ da sé
-export type SetupActionId = 'install-cable';
-export type SetupStepState = 'done' | 'todo' | 'busy' | 'error' | 'waiting';
-
-export interface SetupStep {
-  id: 'cable' | 'device';
-  state: SetupStepState;
-  title: string;
-  detail: string;
-  progress: number | null;      // 0-100 durante un download
-  optional: boolean;
-  action: { id: SetupActionId; label: string } | null;
-}
-
-export interface SetupState {
-  supported: boolean;
-  checked: boolean;             // arrivato il primo controllo del sistema
-  ready: boolean;               // l'EQ funziona su tutto l'audio
-  steps: SetupStep[];
-  openSeq: number;              // cresce quando l'app vuole mostrare la configurazione
-}
-
-// ---------- catalogo delle app installate (selettore) ----------
-
-export interface AppCatalogEntry {
-  exe: string;            // nome del file, minuscolo: la chiave usata dai profili
-  name: string;           // nome leggibile ("Counter-Strike 2")
-  open: boolean;          // aperta adesso
-  playing: boolean;       // sta suonando adesso
-  icon: string | null;    // PNG in base64 (48x48), null se l'eseguibile non ha icona
-}
-
-export interface AppCatalog {
-  supported: boolean;
-  apps: AppCatalogEntry[];
-  error: string | null;
-}
-
-export interface AudioDevice { id: string; name: string; default: boolean }
-
-export interface PerAppState {
-  supported: boolean;
-  devices: AudioDevice[];       // uscite audio attive
-  running: boolean;
-  latencyMs: number | null;
-  error: string | null;
-  apps: Array<{ app: string; channel: string }>; // app che passano dal motore adesso
-  skipped: Array<{ app: string; why: 'call' | 'mic' | 'split' }>; // collegate ma lasciate sull'audio normale
-  // motore nuovo (esclusiva)
-  mode: 'shared' | 'exclusive';
-  output: string;              // uscita vera, nome completo di Windows; vuoto se non sta suonando
-  outputShort: string;         // la parte che conta ("Cuffie Blu"): è quella che si mostra
-  outputId: string;            // id dell'uscita su cui sta suonando adesso
-  chosenId: string;            // id dell'uscita scelta (diverso solo se quella scelta è staccata)
-  chosenName: string;          // nome dell'uscita scelta: si sa anche quando è staccata
-  format: string;              // es. "24 bit · 48 kHz"
-  hwVolume: boolean;           // il volume lo regola l'uscita stessa (hardware)
-  fallback: string | null;     // il motore nuovo non può funzionare qui: si usa quello di oggi (motivo)
-  pinned: string[];            // app impostate direttamente sull'uscita vera: in esclusiva restano mute
-  pinnedOwn: string[];         // restano lì anche dopo «Riporta su Predefinito»: da riaprire, o con un loro menu
-  engineFixed?: boolean;       // il motore nuovo è l'unico (versione Rust su Windows): niente interruttore
-}
-
-export type BackendKind = 'ready' | 'needs-link' | 'missing' | 'unsupported' | 'error';
-
-export interface BackendStatus {
-  kind: BackendKind;
-  message: string;
-  // pulsante mostrato in basso a destra (null = nessuno)
-  action: { id: 'link' | 'download'; label: string } | null;
-}
-
-export interface AppState {
-  version: string;
-  platform: 'win32' | 'linux' | 'darwin' | 'other';
-  settings: Settings;
-  selected: string;     // profilo mostrato nell'editor
-  active: string;       // profilo applicato all'audio adesso
-  statusText: string;
-  backend: BackendStatus;
-  autostart: boolean;
-  appHint: string;      // "file .exe" su Windows, "programma" su Linux/Mac
-  perApp: PerAppState;
-  setup: SetupState;
-  dirty: string[];      // profili con modifiche non ancora salvate
-  analysis: boolean;    // analisi intelligente disponibile
-  spectrum: boolean;    // spettro dal vivo disponibile
-  playing: string[];    // app che stanno suonando adesso
-  loudnessAtten: number; // loudness: per quanti dB più piano del volume pieno sta compensando (0 = niente)
-  volumeDb: number | null; // il volume di Windows in dB, se il motore lo conosce (0 = massimo)
-  foreground: string | null; // l'app in primo piano adesso (es. il gioco): l'overlay mostra il suo profilo
-  lang: 'it' | 'en';         // lingua dell'app, dalla lingua di Windows
-}
-
-export interface EditPatch {
-  bands?: Band[];
-  preamp?: number;
-  autoPreamp?: boolean;
-}
 
 export interface MeqApi {
   getState(): Promise<AppState>;
@@ -170,8 +48,9 @@ export interface MeqApi {
   remove(name: string): Promise<void>;
   // ON/OFF di un solo profilo
   setProfileOn(name: string, on: boolean): Promise<void>;
-  // final = modifica conclusa (si salva); false = trascinamento in corso (si applica soltanto)
-  edit(name: string, patch: EditPatch, final: boolean): Promise<void>;
+  // final = modifica conclusa (si salva); false = trascinamento in corso (si applica soltanto).
+  // Restituisce il preamp del profilo ricalcolato dal motore
+  edit(name: string, patch: EditPatch, final: boolean): Promise<number>;
   addApps(name: string): Promise<void>;
   // collega un'app scelta dal catalogo (nome del file, es. "cs2.exe")
   addApp(name: string, exe: string): Promise<void>;

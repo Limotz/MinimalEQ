@@ -1,12 +1,14 @@
 //! Dati di MinimalEQ. Il formato JSON (chiavi in PascalCase) è quello della 1.x e della 2.0,
 //! così lo stesso `settings.json` viene letto senza conversioni.
-//! Gemello di `rust/ui/shared/model.ts`.
+//! I tipi che vede l'interfaccia generano da soli i loro gemelli TypeScript (ts-rs, `ui/shared/gen`).
 
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 use serde_json::Value;
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, TS)]
 #[serde(rename_all = "PascalCase")]
+#[ts(export)]
 pub struct Band {
     pub freq: f64,
     pub gain: f64,
@@ -14,12 +16,14 @@ pub struct Band {
     /// che filtro è. Manca nei file vecchi (e non si scrive per le campane): così i profili di
     /// sempre restano identici e le versioni precedenti li leggono ancora
     #[serde(rename = "Type", default, skip_serializing_if = "FilterKind::is_peak")]
+    #[ts(optional, as = "Option<FilterKind>")]
     pub kind: FilterKind,
 }
 
 /// I tipi di filtro (formule "Audio EQ Cookbook" di R. Bristow-Johnson, `dsp::coeffs`).
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default, TS)]
 #[serde(rename_all = "lowercase")]
+#[ts(export)]
 pub enum FilterKind {
     /// campana: alza o abbassa una zona attorno alla frequenza
     #[default]
@@ -60,8 +64,9 @@ impl Band {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, TS)]
 #[serde(rename_all = "PascalCase")]
+#[ts(export)]
 pub struct Profile {
     pub name: String,
     pub preamp: f64,
@@ -70,9 +75,11 @@ pub struct Profile {
     pub apps: Vec<String>,
     /// profilo spento (interruttore ON/OFF): le sue app sentono l'audio originale
     #[serde(default, skip_serializing_if = "is_false")]
+    #[ts(optional, as = "Option<bool>")]
     pub off: bool,
     /// uno dei profili pronti che MinimalEQ crea al primo avvio («Profili default» nel menu)
     #[serde(default, skip_serializing_if = "is_false")]
+    #[ts(optional, as = "Option<bool>")]
     pub preset: bool,
 }
 
@@ -84,8 +91,9 @@ fn is_false(v: &bool) -> bool {
     !*v
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "PascalCase")]
+#[ts(export)]
 pub struct Settings {
     pub profiles: Vec<Profile>,
     pub default_profile: String,
@@ -132,28 +140,34 @@ pub struct Settings {
     pub app_names: std::collections::BTreeMap<String, String>,
     /// correzione delle cuffie importata da AutoEQ: vale sotto tutti i profili
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub headphones: Option<Headphones>,
     /// crossfeed per le cuffie: un po' dei bassi di ogni lato passa nell'altro orecchio, come
     /// con le casse (`excl::dsp::Crossfeed`). Spento di serie
     #[serde(default, skip_serializing_if = "is_false")]
+    #[ts(optional, as = "Option<bool>")]
     pub crossfeed: bool,
     /// l'uscita delle cuffie: correzione, bassi e acuti e crossfeed valgono solo lì, e sulle
     /// casse si spengono da soli. None = su tutte le uscite
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub headphones_output: Option<OutputRef>,
     /// il profilo che suona per tutto il PC (le app senza un profilo loro) al posto del
     /// predefinito, scelto con «usa». None = il predefinito
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub base_profile: Option<String>,
     /// i profili pronti sono già stati aggiunti: se l'utente ne elimina uno non torna più
     #[serde(default, skip_serializing_if = "is_false")]
+    #[ts(optional, as = "Option<bool>")]
     pub presets_added: bool,
 }
 
 /// La correzione di un modello di cuffie (file «ParametricEQ» di AutoEQ, formato Equalizer APO).
 /// Raddrizza i difetti delle cuffie; i profili ci vanno sopra, uguali per tutti
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, TS)]
 #[serde(rename_all = "PascalCase")]
+#[ts(export)]
 pub struct Headphones {
     pub name: String,
     pub on: bool,
@@ -162,14 +176,17 @@ pub struct Headphones {
     /// La curva Harman di AutoEQ va bene per la media; chi ascolta spesso con attenzione vuole un po'
     /// meno bassi e acuti, chi è più giovane un po' di più (Olive, Welti, Khonsaripour, 2017)
     #[serde(default, skip_serializing_if = "is_zero")]
+    #[ts(optional, as = "Option<f64>")]
     pub bass: f64,
     #[serde(default, skip_serializing_if = "is_zero")]
+    #[ts(optional, as = "Option<f64>")]
     pub treble: f64,
 }
 
 /// Un'uscita audio ricordata: l'id per riconoscerla, il nome per mostrarla anche quando è staccata
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, TS)]
 #[serde(rename_all = "PascalCase")]
+#[ts(export)]
 pub struct OutputRef {
     pub id: String,
     pub name: String,
@@ -353,8 +370,9 @@ pub fn plays_for(s: &Settings, p: &Profile, exe: &str) -> bool {
 
 /// I tasti rapidi: mostra il pannello dell'analisi, avviala sul gioco in primo piano, fermala e
 /// crea il profilo. Nel formato dei tasti di Tauri ("F9", "Ctrl+Shift+A"); vuoto = nessun tasto
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "PascalCase")]
+#[ts(export)]
 pub struct HotKeys {
     pub panel: String,
     pub start: String,
@@ -721,6 +739,14 @@ pub fn cable_input_rank(name: &str) -> Option<u8> {
     }
 }
 
+/// Un'uscita qualsiasi di VB-CABLE («CABLE Input», «CABLE In 16 Ch», o «Speakers (VB-Audio Virtual
+/// Cable)» appena installato). Non è mai un'uscita vera: da lì l'audio tornerebbe su se stesso.
+/// Quale ingresso del cavo usare lo dice `cable_input_rank`.
+pub fn is_virtual_cable(name: &str) -> bool {
+    let n = name.to_lowercase();
+    n.starts_with("cable ") || n.contains("vb-audio virtual cable")
+}
+
 pub fn clean_app(v: &str) -> Option<String> {
     let base = v.rsplit(['\\', '/']).next().unwrap_or("");
     let a: String = base
@@ -1036,8 +1062,6 @@ mod tests {
         assert_eq!(s.manual_profile.as_deref(), Some(DEFAULT_PROFILE_NAME));
     }
 
-    /// i nomi dati a mano alle app: chiave ripulita come le app collegate, nome senza spazi ai
-    /// bordi; quelli vuoti si scartano
     #[test]
     fn l_ingresso_di_vb_cable_si_riconosce_anche_appena_installato() {
         assert_eq!(cable_input_rank("CABLE Input (VB-Audio Virtual Cable)"), Some(0));
@@ -1045,6 +1069,17 @@ mod tests {
         assert_eq!(cable_input_rank("CABLE In 16 Ch (VB-Audio Virtual Cable)"), None);
         assert_eq!(cable_input_rank("CABLE In 16ch (VB-Audio Virtual Cable)"), None);
         assert_eq!(cable_input_rank("Realtek HD Audio 2nd output (Realtek(R) Audio)"), None);
+    }
+
+    /// ogni uscita del cavo (anche quella a 16 canali) non è un'uscita vera
+    #[test]
+    fn ogni_uscita_di_vb_cable_e_il_cavo() {
+        assert!(is_virtual_cable("CABLE Input (VB-Audio Virtual Cable)"));
+        assert!(is_virtual_cable("CABLE In 16 Ch (VB-Audio Virtual Cable)"));
+        assert!(is_virtual_cable("Speakers (VB-Audio Virtual Cable)"));
+        assert!(is_virtual_cable("cable input"));
+        assert!(!is_virtual_cable("Cuffie Blu (Realtek USB Audio)"));
+        assert!(!is_virtual_cable("Cablecom Speakers"));
     }
 
     #[test]

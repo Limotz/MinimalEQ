@@ -1,7 +1,7 @@
 // Interfaccia di MinimalEQ. Nessun accesso a Node: parla col processo principale solo tramite window.meq.
-import type { AppState, MeqApi, UpdateState } from '../shared/api';
+import type { AppState, EditPatch, MeqApi, ProfileView, UpdateState } from '../shared/api';
 import { appProfile, DEFAULT_Q, LIMITS, themeOf, waveColors, waveOf, WAVES, type Band, type HotKeys, type Profile, type ThemeName } from '../shared/model';
-import { fmtGain, profilePreamp } from '../shared/dsp';
+import { fmtGain } from '../shared/dsp';
 import { fatigueWarning } from '../shared/zones';
 import { untouchedFromAnalysis } from './fromAnalysis';
 import { EqGraph } from './graph';
@@ -26,13 +26,40 @@ let announced = 0;
 let announcePending = false;
 // al prossimo stato la curva si trasforma invece di saltare (annulla le modifiche, analisi)
 let morphOnce = false;
+// il preamp del profilo appena ricalcolato dal motore dopo una modifica: vale finché non arriva
+// lo stato completo (che durante il trascinamento aspetta il rilascio)
+let livePreamp: { name: string; value: number } | null = null;
+// profilo appena creato: si apre la sua rinomina quando arriva lo stato che lo contiene
+let renameWhenListed: string | null = null;
+let editSeq = 0;
+
+/** le regole del profilo calcolate dal motore (bloccato, acceso, sta suonando, preamp…) */
+function viewOf(name: string): ProfileView | undefined {
+  return st.profiles.find(p => p.name === name);
+}
+
+/** manda una modifica al motore; della risposta (il preamp ricalcolato) conta solo l'ultima */
+function sendEdit(name: string, patch: EditPatch, final: boolean): void {
+  const seq = ++editSeq;
+  void meq.edit(name, patch, final).then(value => {
+    if (seq !== editSeq) return;
+    livePreamp = { name, value };
+    if (sel.Name === name) updatePreamp();
+  }, () => {});
+}
+
+/** il preamp mostrato: quello manuale scelto, o quello automatico calcolato dal motore */
+function shownPreamp(): number {
+  if (!sel.AutoPreamp) return sel.Preamp;
+  return livePreamp?.name === sel.Name ? livePreamp.value : viewOf(sel.Name)?.preamp ?? 0;
+}
 
 const graph = new EqGraph($<HTMLCanvasElement>('graph'), {
   changed(bands, final) {
     sel.Bands = bands;
     updatePreamp();
     updateReset();
-    void meq.edit(sel.Name, { bands }, final);
+    sendEdit(sel.Name, { bands }, final);
     if (final && pendingState) { const s = pendingState; pendingState = null; render(s); }
   },
 });
@@ -86,8 +113,7 @@ function applyLook(): void {
 
 // profilo che sta suonando adesso: quello attivo, o (con l'EQ per app) un canale con un'app che passa dal motore
 function isOn(name: string): boolean {
-  if (st.settings.Bypass || st.settings.Profiles.find(p => p.Name === name)?.Off) return false;
-  return name === st.active || (st.perApp.supported && st.perApp.apps.some(a => a.channel === name));
+  return viewOf(name)?.playing ?? false;
 }
 
 // Stato dell'EQ in una parola, per il pallino accanto alla riga di stato.
@@ -108,6 +134,7 @@ function render(s: AppState): void {
   if (graph.dragging) { pendingState = s; return; }
   const prevSelected = st?.selected;
   st = s;
+  livePreamp = null; // lo stato nuovo ha già il preamp aggiornato
   document.body.classList.toggle('platform-' + s.platform, true);
   $('title').textContent = `MinimalEQ ${s.version.replace(/\.0$/, '')}`;
   const p = s.settings.Profiles.find(x => x.Name === s.selected) ?? s.settings.Profiles[0];
@@ -119,7 +146,8 @@ function render(s: AppState): void {
   // il profilo predefinito non si rinomina
   const isDef = sel.Name === s.settings.DefaultProfile;
   // il predefinito e i profili pronti non si rinominano (si duplicano)
-  nameBox.readOnly = isDef || !!sel.Preset;
+  const locked = viewOf(sel.Name)?.locked ?? false;
+  nameBox.readOnly = locked;
   nameBox.title = isDef ? t('Il profilo di base non si rinomina')
     : sel.Preset ? t('I profili default non si rinominano: duplicalo per crearne uno tuo')
     : t('Clicca per rinominare il profilo');
@@ -145,7 +173,6 @@ function render(s: AppState): void {
   $<HTMLButtonElement>('revertBtn').disabled = !dirty;
   updateReset();
   // profilo default: curva bloccata e il riquadro per duplicarlo
-  const locked = !!sel.Preset || sel.Name === s.settings.DefaultProfile;
   graph.locked = locked;
   $('graph').parentElement!.classList.toggle('locked', locked);
   $('presetLock').hidden = !locked;
@@ -164,7 +191,11 @@ function render(s: AppState): void {
   renderChips();
   renderFooter();
   renderSetup();
-  if (!$('profilePanel').hidden && !renaming && !famRenaming) buildProfilePanel();
+  if (!$('profilePanel').hidden && !renaming && !famRenaming) {
+    const created = renameWhenListed && s.settings.Profiles.some(x => x.Name === renameWhenListed) ? renameWhenListed : undefined;
+    if (created) renameWhenListed = null;
+    buildProfilePanel(created);
+  }
   if (!$('settingsPanel').hidden) buildSettingsPanel();
   if (!$('hpPanel').hidden) buildHpPanel();
   // il pulsante delle cuffie si colora quando la correzione è accesa
@@ -204,11 +235,11 @@ function updateFatigue(): void {
 
 function updatePreamp(force = false): void {
   updateFatigue();
-  const pre = profilePreamp(sel, st.settings);
+  const pre = shownPreamp();
   $('preLabel').textContent = `Preamp   ${fmtGain(pre)} dB`;
   const box = $<HTMLInputElement>('preNum');
   // automatico, oppure profilo default (si usa così com'è): il numero non si tocca
-  const auto = sel.AutoPreamp || !!sel.Preset || sel.Name === st.settings.DefaultProfile;
+  const auto = sel.AutoPreamp || !!viewOf(sel.Name)?.locked;
   box.disabled = auto;
   $<HTMLButtonElement>('preUp').disabled = auto;
   $<HTMLButtonElement>('preDown').disabled = auto;
@@ -220,7 +251,7 @@ const fmtNum = (v: number) => v.toLocaleString('it-IT', { minimumFractionDigits:
 
 // Reset spento quando le bande sono già tutte a 0 (come annulla e salva quando non servono)
 function updateReset(): void {
-  $<HTMLButtonElement>('resetBtn').disabled = !!sel.Preset || sel.Name === st.settings.DefaultProfile || sel.Bands.every(b => b.Gain === 0 && b.Q === DEFAULT_Q);
+  $<HTMLButtonElement>('resetBtn').disabled = !!viewOf(sel.Name)?.locked || sel.Bands.every(b => b.Gain === 0 && b.Q === DEFAULT_Q);
 }
 
 // Spettro di un profilo con app collegate: si muove solo mentre una di quelle app suona.
@@ -578,11 +609,12 @@ function buildProfilePanel(renameAfter?: string): void {
       icons.appendChild(b);
     };
     // il predefinito e i profili pronti restano come sono: si usano e si duplicano
-    const fixed = p.Name === def || !!p.Preset;
+    const view = viewOf(p.Name);
+    const fixed = view?.locked ?? true;
     if (!fixed) mk(ICONS.pen, t('Rinomina'), () => startPanelRename(row, p.Name));
     mk(ICONS.copy, t('Duplica'), () => void meq.duplicate(p.Name));
     if (!fixed) mk(ICONS.share, t('Esporta in un file .meq da condividere'), () => void meq.exportProfile(p.Name));
-    if (!fixed) mk(ICONS.x, t('Elimina'), () => void meq.remove(p.Name));
+    if (view?.canRemove) mk(ICONS.x, t('Elimina'), () => void meq.remove(p.Name));
     row.append(dot, label, tag);
     if (fam) {
       const using = appProfile(st.settings, fam)?.Name === p.Name;
@@ -623,8 +655,9 @@ function buildProfilePanel(renameAfter?: string): void {
   const add = el('button', 'add-row', `+   ${t('Nuovo profilo')}`);
   add.addEventListener('click', async () => {
     const name = await meq.create();
-    // lo stato aggiornato arriva subito dopo: si ricostruisce e si apre la rinomina
-    setTimeout(() => buildProfilePanel(name), 40);
+    // lo stato col profilo nuovo arriva dal ticker: appena c'è, il pannello si apre sulla rinomina
+    if (st.settings.Profiles.some(x => x.Name === name)) buildProfilePanel(name);
+    else renameWhenListed = name;
   });
   const imp = el('button', 'add-row');
   imp.title = t('Importa uno o più profili da file .meq');
@@ -857,7 +890,7 @@ function buildSettingsPanel(): void {
   const panel = $('settingsPanel');
   panel.replaceChildren();
   const pa = st.perApp;
-  const hasCable = !pa.supported || pa.devices.some(d => /cable input/i.test(d.name));
+  const hasCable = !pa.supported || pa.devices.some(d => d.cable);
   const themeName: Record<ThemeName, string> = { dark: t('Scuro'), light: t('Chiaro'), oled: t('OLED nero') };
 
   // ---- generale: avvio, consigli, aggiornamenti ----
@@ -1000,7 +1033,7 @@ function buildHpOptions(panel: HTMLElement): void {
     row.append(input, el('span', 'track'), el('span', 'hp-opt-label', label));
     panel.appendChild(row);
   };
-  opt(t('Crossfeed'), s.Crossfeed,
+  opt(t('Crossfeed'), s.Crossfeed === true,
     t('Un po\' dei bassi di ogni lato passa nell\'altro orecchio, come con le casse: meno fatica con i brani mixati molto larghi. Il suono al centro non cambia'),
     on => void meq.setCrossfeed(on));
   // l'uscita delle cuffie: quella scelta, o quella che suona adesso (se si sa)
@@ -1182,7 +1215,7 @@ function askDonate(): void {
 // ormai punta al cavo). Il cavo stesso non è una scelta: l'audio tornerebbe su se stesso.
 function buildOutputs(panel: HTMLElement): void {
   const pa = st.perApp;
-  const outs = pa.devices.filter(d => !/^cable /i.test(d.name));
+  const outs = pa.devices.filter(d => !d.cable);
   if (outs.length === 0) return;
   panel.append(el('span', 'caps', t('USCITA')));
   // con tante uscite l'elenco scorre dentro di sé: il pannello resta della sua altezza
@@ -1320,17 +1353,17 @@ function wire(): void {
     graph.setBands(bands, true);
     updatePreamp();
     updateReset();
-    void meq.edit(sel.Name, { bands }, true);
+    sendEdit(sel.Name, { bands }, true);
   });
 
   $<HTMLInputElement>('tAutoPre').addEventListener('change', e => {
     const on = (e.target as HTMLInputElement).checked;
     // spegnendolo si parte dal valore che era già in uso
-    const patch = on ? { autoPreamp: true } : { autoPreamp: false, preamp: Math.round(profilePreamp(sel, st.settings) * 10) / 10 };
+    const patch: EditPatch = on ? { autoPreamp: true } : { autoPreamp: false, preamp: Math.round(shownPreamp() * 10) / 10 };
     sel.AutoPreamp = on;
     if (patch.preamp !== undefined) sel.Preamp = patch.preamp;
     updatePreamp(true);
-    void meq.edit(sel.Name, patch, true);
+    sendEdit(sel.Name, patch, true);
   });
 
   const preNum = $<HTMLInputElement>('preNum');
@@ -1340,7 +1373,7 @@ function wire(): void {
     sel.Preamp = clean;
     preNum.value = fmtNum(clean);
     updatePreamp();
-    void meq.edit(sel.Name, { preamp: clean }, true);
+    sendEdit(sel.Name, { preamp: clean }, true);
   };
   const parse = (s: string) => Number.parseFloat(s.replace(',', '.'));
   preNum.addEventListener('change', () => setPre(parse(preNum.value)));

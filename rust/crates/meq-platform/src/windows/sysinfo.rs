@@ -49,9 +49,7 @@ pub fn version_string(file: &Path, what: &str) -> Option<String> {
     None
 }
 
-fn is_cable(name: &str) -> bool {
-    name.to_lowercase().contains("vb-audio virtual cable") || name.to_lowercase().starts_with("cable input")
-}
+use meq_core::model::is_virtual_cable as is_cable;
 
 // ---------- il controllo ----------
 

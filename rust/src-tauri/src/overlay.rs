@@ -136,8 +136,9 @@ pub fn on_key(app: &AppHandle, sc: &Shortcut, ev: ShortcutEvent) {
     if a == "compare" {
         if let Some(shared) = app.try_state::<Shared>() {
             let shared = (*shared).clone();
-            shared.lock().engine.set_compare(ev.state() == ShortcutState::Pressed);
-            crate::emit::state(app, &shared);
+            let mut c = shared.lock();
+            c.engine.set_compare(ev.state() == ShortcutState::Pressed);
+            c.touch();
         }
         return;
     }
@@ -156,7 +157,7 @@ pub fn on_key(app: &AppHandle, sc: &Shortcut, ev: ShortcutEvent) {
                 Some(n) => note(&format!("profilo del gioco: {n}")),
                 None => note("cambio profilo: l'app in primo piano ha un profilo solo"),
             }
-            crate::emit::state(app, &shared);
+            shared.lock().touch();
             // l'overlay mostra sotto il nome la famiglia del gioco, per qualche secondo
             if changed {
                 let _ = app.emit_to(LABEL, HOTKEY, "cycle");
@@ -175,7 +176,7 @@ pub fn pause(app: &AppHandle, shared: &Shared, paused: bool) {
         let all: Vec<Shortcut> = KEYS.lock().iter().map(|(s, _)| *s).collect();
         let _ = gs.unregister_multiple(all);
     } else {
-        let keys = shared.lock().engine.s.keys.clone();
+        let keys = shared.lock().engine.settings().keys.clone();
         // `register` toglie quelli in elenco (già tolti: niente di male) e rimette quelli salvati
         let _ = register(app, &keys);
     }
@@ -183,7 +184,7 @@ pub fn pause(app: &AppHandle, shared: &Shared, paused: bool) {
 
 /// all'avvio: i tasti salvati
 pub fn start(app: &AppHandle, shared: &Shared) {
-    let keys = shared.lock().engine.s.keys.clone();
+    let keys = shared.lock().engine.settings().keys.clone();
     let Err(why) = register(app, &keys) else { return };
     note(&format!("tasti salvati non usabili ({why}): si torna a quelli di serie"));
     // tasti salvati non più usabili (presi da un altro programma, o doppi): quelli di serie,

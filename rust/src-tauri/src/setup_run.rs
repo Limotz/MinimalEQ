@@ -3,7 +3,6 @@
 //! mai mentre un installatore è in corso.
 
 use crate::core::Shared;
-use crate::emit;
 use meq_core::api::SetupActionId;
 use meq_core::platform::SetupResult;
 use tauri::AppHandle;
@@ -18,19 +17,14 @@ pub fn run(shared: &Shared, app: &AppHandle, id: SetupActionId) {
         c.platform.setup.clone()
     };
     let Some(p) = provider else { return };
-    emit::state(app, shared);
 
     // la barra di avanzamento arriva all'interfaccia mentre il download va avanti
     let progress = {
         let shared = shared.clone();
-        let app = app.clone();
         move |pct: Option<u8>| {
-            {
-                let mut c = shared.lock();
-                c.setup.progress(id, pct);
-                c.touch();
-            }
-            emit::state(&app, &shared);
+            let mut c = shared.lock();
+            c.setup.progress(id, pct);
+            c.touch();
         }
     };
 
@@ -50,7 +44,6 @@ pub fn run(shared: &Shared, app: &AppHandle, id: SetupActionId) {
         c.setup.end(id, result);
         c.touch();
     }
-    emit::state(app, shared);
 
     if id == SetupActionId::InstallCable && result == SetupResult::Ok {
         restart_for_cable(shared, app);
@@ -66,7 +59,6 @@ fn restart_for_cable(shared: &Shared, app: &AppHandle) {
         c.setup.restart_after_install();
         c.touch();
     }
-    emit::state(app, shared);
     std::thread::sleep(std::time::Duration::from_secs(4));
     crate::restart(app);
 }
@@ -85,14 +77,11 @@ pub fn maybe_auto(shared: &Shared, app: &AppHandle) {
         .name("meq-setup-auto".into())
         .spawn(move || {
             // la finestra si apre: l'utente vede cosa sta succedendo mentre succede
-            emit::state(&app, &shared);
+            shared.lock().touch();
             run(&shared, &app, id);
-            {
-                let mut c = shared.lock();
-                c.setup.auto_finished();
-                c.touch();
-            }
-            emit::state(&app, &shared);
+            let mut c = shared.lock();
+            c.setup.auto_finished();
+            c.touch();
         })
         .ok();
 }

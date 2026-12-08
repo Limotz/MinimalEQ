@@ -907,15 +907,9 @@ impl BandAnalyzer {
     /// i profili per tutti gli obiettivi: cambiarlo dopo non richiede altro
     pub fn result_msg(&self, exe: &str) -> AnalysisMsg {
         let mut results = BTreeMap::new();
-        for (id, g) in [
-            ("smart", AnalysisGoal::Smart),
-            ("balanced", AnalysisGoal::Balanced),
-            ("competitive", AnalysisGoal::Competitive),
-            ("cinematic", AnalysisGoal::Cinematic),
-            ("playlist", AnalysisGoal::Playlist),
-        ] {
+        for g in [AnalysisGoal::Smart, AnalysisGoal::Balanced, AnalysisGoal::Competitive, AnalysisGoal::Cinematic, AnalysisGoal::Playlist] {
             if let Some(r) = self.compute(g, exe) {
-                results.insert(id.to_string(), r);
+                results.insert(g, r);
             }
         }
         AnalysisMsg::Result { useful: (self.useful_seconds() * 100.0).round() / 100.0, results }
@@ -1235,12 +1229,12 @@ mod tests {
         let AnalysisMsg::Result { results, .. } = b.result_msg("spotify.exe") else { panic!() };
         assert_eq!(results.len(), 5);
         // playlist: correzione contenuta, va bene per ogni genere
-        assert!(results["playlist"].gains.iter().all(|g| g.abs() <= PLAYLIST_LIMIT_DB));
-        assert_eq!(results["smart"].goal, AnalysisGoal::Balanced);
+        assert!(results[&AnalysisGoal::Playlist].gains.iter().all(|g| g.abs() <= PLAYLIST_LIMIT_DB));
+        assert_eq!(results[&AnalysisGoal::Smart].goal, AnalysisGoal::Balanced);
         // musica, con la famiglia verso cui si è corretto
-        let what = results["smart"].recognized.as_deref().unwrap_or_default();
+        let what = results[&AnalysisGoal::Smart].recognized.as_deref().unwrap_or_default();
         assert!(what.starts_with("musica · "), "{what}");
-        assert_eq!(results["competitive"].goal, AnalysisGoal::Competitive);
+        assert_eq!(results[&AnalysisGoal::Competitive].goal, AnalysisGoal::Competitive);
     }
 
     /// Le misure dei campioni veri registrati per la taratura (12/11/2026):

@@ -8,6 +8,7 @@
 
 use parking_lot::Mutex;
 use serde::Serialize;
+use ts_rs::TS;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,8 +24,9 @@ const FIRST_CHECK: Duration = Duration::from_secs(10);
 /// Poi una volta ogni sei ore, per chi non spegne mai il PC.
 const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "kebab-case")]
+#[ts(export, rename = "UpdatePhase")]
 pub enum Phase {
     /// non ancora guardato
     Idle,
@@ -39,8 +41,9 @@ pub enum Phase {
 }
 
 /// Quello che l'interfaccia sa degli aggiornamenti: niente indirizzi, niente firme.
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub struct UpdateState {
     pub phase: Phase,
     /// la versione nuova, quando c'è

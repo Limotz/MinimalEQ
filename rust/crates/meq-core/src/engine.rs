@@ -6,7 +6,7 @@
 //! ogni ~16 ms: stesso comportamento, nessuna closure che si richiama da sola.
 
 use crate::api::{
-    BackendKind, BackendStatus, EngineMode, EditPatch, PerAppApp, PerAppState, SkippedApp,
+    BackendKind, BackendStatus, EngineMode, EditPatch, PerAppApp, PerAppState, ProfileView, SkippedApp,
 };
 use crate::apply::Applier;
 use crate::dsp::profile_preamp;
@@ -40,14 +40,16 @@ pub enum RenameOutcome {
     Exists,
 }
 
+/// I campi non sono pubblici: chi cambia lo stato passa dai metodi, che segnano da soli il
+/// cambiamento per l'interfaccia (glossario: «Notifica alla UI»).
 pub struct Engine {
-    pub s: Settings,
-    pub selected: String,
-    pub active: String,
-    pub backend_status: BackendStatus,
-    pub autostart: bool,
+    s: Settings,
+    selected: String,
+    active: String,
+    backend_status: BackendStatus,
+    autostart: bool,
     /// la finestra è in primo piano: l'editor non deve saltare al profilo attivo mentre ci lavori
-    pub window_focused: bool,
+    window_focused: bool,
 
     platform: Platform,
     store: Option<Arc<Store>>,
@@ -159,7 +161,7 @@ impl Engine {
 
     // ---------- avvisi all'interfaccia ----------
 
-    fn mark_changed(&mut self) {
+    pub(crate) fn mark_changed(&mut self) {
         self.changed = true;
     }
 
@@ -522,6 +524,44 @@ impl Engine {
         self.push_engine();
         self.save(false);
         self.mark_changed();
+    }
+
+    /// le impostazioni (solo lettura: si cambiano con le azioni)
+    pub fn settings(&self) -> &Settings {
+        &self.s
+    }
+
+    /// il profilo applicato all'audio adesso
+    pub fn active(&self) -> &str {
+        &self.active
+    }
+
+    pub fn backend_status(&self) -> &BackendStatus {
+        &self.backend_status
+    }
+
+    /// lo stato del backend letto da fuori (componenti di sistema, errori di scrittura)
+    pub fn set_backend_status(&mut self, st: BackendStatus) {
+        if st != self.backend_status {
+            self.backend_status = st;
+            self.mark_changed();
+        }
+    }
+
+    pub fn autostart(&self) -> bool {
+        self.autostart
+    }
+
+    /// avvio con Windows: com'è davvero, riletto dal sistema
+    pub fn set_autostart(&mut self, on: bool) {
+        if on != self.autostart {
+            self.autostart = on;
+            self.mark_changed();
+        }
+    }
+
+    pub fn set_window_focused(&mut self, on: bool) {
+        self.window_focused = on;
     }
 
     pub fn refresh_backend(&mut self) {
@@ -976,14 +1016,39 @@ impl Engine {
 
     /// Il profilo predefinito non si elimina: vale per tutto l'audio senza un profilo dedicato.
     /// Nemmeno i profili pronti: restano sempre, come spunto (si copiano e si modifica la copia)
+    /// il predefinito e i profili pronti: si usano così come sono (si duplicano per cambiarli)
+    pub fn is_locked(&self, p: &Profile) -> bool {
+        p.preset || p.name == self.s.default_profile
+    }
+
     pub fn can_remove(&self, name: &str) -> bool {
-        match find_index(&self.s, Some(name)) {
-            Some(i) => {
-                let p = &self.s.profiles[i];
-                p.name != self.s.default_profile && !p.preset && self.s.profiles.len() > 1
-            }
-            None => false,
-        }
+        find_index(&self.s, Some(name)).is_some_and(|i| !self.is_locked(&self.s.profiles[i]) && self.s.profiles.len() > 1)
+    }
+
+    /// il preamp del profilo (glossario), 0 se il profilo non c'è
+    pub fn preamp_of(&self, name: &str) -> f64 {
+        find_index(&self.s, Some(name)).map_or(0.0, |i| profile_preamp(&self.s.profiles[i], &self.s))
+    }
+
+    /// Le regole di ogni profilo per l'interfaccia, nello stesso ordine di `s.profiles`
+    /// (glossario: «Vista del profilo»). `per_app` è lo stato del motore appena letto.
+    pub fn profile_views(&self, per_app: &PerAppState) -> Vec<ProfileView> {
+        self.s
+            .profiles
+            .iter()
+            .map(|p| {
+                let enabled = !self.s.bypass && !p.off;
+                ProfileView {
+                    name: p.name.clone(),
+                    locked: self.is_locked(p),
+                    enabled,
+                    playing: enabled
+                        && (p.name == self.active || (per_app.supported && per_app.apps.iter().any(|a| a.channel == p.name))),
+                    preamp: profile_preamp(p, &self.s),
+                    can_remove: self.can_remove(&p.name),
+                }
+            })
+            .collect()
     }
 
     pub fn remove(&mut self, name: &str) {
@@ -1648,6 +1713,91 @@ mod tests {
         assert_eq!(e.s.profiles.len(), 2);
         e.remove("Altro");
         assert_eq!(e.s.profiles.len(), 1);
+    }
+
+    /// ogni azione riuscita segna il motore come cambiato: il ticker manderà lo stato
+    #[test]
+    fn ogni_azione_avvisa_l_interfaccia() {
+        use crate::action::{Action, Reply};
+        let mut e = engine_with(serde_json::json!({ "Profiles": [{ "Name": "Predefinito" }, { "Name": "Mio" }] }));
+        e.start();
+        e.take_changed();
+        assert_eq!(e.dispatch(Action::SetTips { on: false }), Ok(Reply::Done));
+        assert!(e.take_changed());
+        // anche le azioni che cambiano solo cosa si vede (il profilo mostrato)
+        assert_eq!(e.dispatch(Action::Select { name: "Mio".into() }), Ok(Reply::Done));
+        assert!(e.take_changed());
+        let r = e.dispatch(Action::Create);
+        assert!(matches!(r, Ok(Reply::Name(ref n)) if n.as_str() != "Mio"));
+        assert!(e.take_changed());
+    }
+
+    /// la validazione sta nel motore: un'azione rifiutata non cambia niente e non avvisa
+    #[test]
+    fn le_azioni_non_valide_si_rifiutano() {
+        use crate::action::Action;
+        let mut e = engine_with(serde_json::json!({ "Profiles": [{ "Name": "Predefinito" }, { "Name": "Mio" }] }));
+        e.start();
+        e.take_changed();
+        // solo un'app che il motore segnala fissata sull'uscita
+        assert!(e.dispatch(Action::UnpinApp { app: "spotify.exe".into() }).is_err());
+        // solo un'uscita collegata adesso
+        assert!(e.dispatch(Action::SetOutput { id: "nessuna".into() }).is_err());
+        assert!(e.dispatch(Action::SetLook { theme: crate::action::Theme::Dark, wave: "Fucsia".into() }).is_err());
+        let bad = serde_json::json!([{ "Freq": "tanti" }]);
+        let patch = crate::api::EditPatchRaw { bands: Some(bad), ..Default::default() };
+        assert!(e.dispatch(Action::Edit { name: "Mio".into(), patch, final_edit: true }).is_err());
+        assert!(e.dispatch(Action::Select { name: "x".repeat(301) }).is_err());
+        assert!(!e.take_changed());
+        assert!(e.s.tips);
+    }
+
+    /// la modifica restituisce il preamp del profilo ricalcolato dal motore
+    #[test]
+    fn la_modifica_restituisce_il_preamp_del_profilo() {
+        use crate::action::{Action, Reply};
+        let mut e = engine_with(serde_json::json!({ "Profiles": [{ "Name": "Predefinito" }, { "Name": "Mio" }] }));
+        e.start();
+        let mut bands = e.s.profiles[1].bands.clone();
+        bands[5].gain = 4.0;
+        let patch = crate::api::EditPatchRaw { bands: Some(serde_json::to_value(&bands).unwrap()), ..Default::default() };
+        let r = e.dispatch(Action::Edit { name: "Mio".into(), patch, final_edit: false });
+        assert_eq!(r, Ok(Reply::Preamp(e.preamp_of("Mio"))));
+        assert!(e.preamp_of("Mio") < -3.9);
+        // trascinando ancora (già "da salvare") lo stato completo non riparte a ogni movimento
+        e.take_changed();
+        bands[5].gain = 5.0;
+        let patch = crate::api::EditPatchRaw { bands: Some(serde_json::to_value(&bands).unwrap()), ..Default::default() };
+        assert!(e.dispatch(Action::Edit { name: "Mio".into(), patch, final_edit: false }).is_ok());
+        assert!(!e.take_changed());
+    }
+
+    /// la vista del profilo: le regole che l'interfaccia mostra senza ricalcolarle
+    #[test]
+    fn la_vista_dei_profili_porta_le_regole_gia_calcolate() {
+        let mut e = engine_with(serde_json::json!({
+            "Profiles": [
+                { "Name": "Predefinito" },
+                { "Name": "Pronto", "Preset": true },
+                { "Name": "Mio", "AutoPreamp": false, "Preamp": -3.5 },
+                { "Name": "Spento", "Off": true },
+            ],
+            "DefaultProfile": "Predefinito",
+        }));
+        e.start();
+        let v = e.profile_views(&e.per_app());
+        let names: Vec<&str> = v.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["Predefinito", "Pronto", "Mio", "Spento"]);
+        assert_eq!(v.iter().map(|p| p.locked).collect::<Vec<_>>(), [true, true, false, false]);
+        assert_eq!(v.iter().map(|p| p.can_remove).collect::<Vec<_>>(), [false, false, true, true]);
+        assert_eq!(v.iter().map(|p| p.enabled).collect::<Vec<_>>(), [true, true, true, false]);
+        // suona quello attivo, e solo se è acceso
+        assert_eq!(v.iter().map(|p| p.playing).collect::<Vec<_>>(), [true, false, false, false]);
+        assert_eq!(v[2].preamp, -3.5);
+        // EQ in pausa: nessuno è acceso né suona
+        e.set_bypass(true);
+        let v = e.profile_views(&e.per_app());
+        assert!(v.iter().all(|p| !p.enabled && !p.playing));
     }
 
     #[test]

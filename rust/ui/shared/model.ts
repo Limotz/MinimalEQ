@@ -1,15 +1,15 @@
-// Dati di MinimalEQ. Il formato JSON è lo stesso della versione 1.x (chiavi in PascalCase),
-// così il file settings.json esistente viene letto senza conversioni.
+// Dati di MinimalEQ. I tipi nascono in Rust (meq-core/src/model.rs, chiavi in PascalCase come in
+// settings.json) e arrivano generati da ts-rs in ./gen; qui restano costanti e funzioni d'aiuto.
 
-export interface Band {
-  Freq: number;
-  Gain: number;
-  Q: number;
-  // che filtro è (gemello di FilterKind in model.rs). Manca = campana, come nei file di sempre
-  Type?: FilterKind;
-}
-
-export type FilterKind = 'peak' | 'lowshelf' | 'highshelf' | 'highpass' | 'lowpass' | 'notch';
+export type { Band } from './gen/Band';
+export type { FilterKind } from './gen/FilterKind';
+export type { HotKeys } from './gen/HotKeys';
+export type { Profile } from './gen/Profile';
+export type { Settings } from './gen/Settings';
+import type { FilterKind } from './gen/FilterKind';
+import type { HotKeys } from './gen/HotKeys';
+import type { Profile } from './gen/Profile';
+import type { Settings } from './gen/Settings';
 export const FILTER_KINDS: readonly FilterKind[] = ['peak', 'lowshelf', 'highshelf', 'highpass', 'lowpass', 'notch'];
 
 // campana e mensole hanno un guadagno; passa-alto, passa-basso e notch no
@@ -17,58 +17,8 @@ export function hasGain(kind: FilterKind | undefined): boolean {
   return kind === undefined || kind === 'peak' || kind === 'lowshelf' || kind === 'highshelf';
 }
 
-export interface Profile {
-  Name: string;
-  Preamp: number;
-  AutoPreamp: boolean;
-  Bands: Band[];
-  Apps: string[];
-  Off?: boolean;   // profilo spento (interruttore ON/OFF): le sue app sentono l'audio originale
-  Preset?: boolean; // uno dei profili pronti creati al primo avvio («Profili default» nel menu)
-}
-
-export interface Settings {
-  Profiles: Profile[];
-  DefaultProfile: string;
-  ManualProfile: string | null;
-  AutoSwitch: boolean;
-  Bypass: boolean;
-  Light: boolean;
-  Oled: boolean;
-  Wave: string | null;
-  ParkDevice: string | null; // uscita "di parcheggio" (es. VB-CABLE) dove vengono spostate le app
-  Spectrum: boolean;         // spettro audio dal vivo dietro la curva
-  // volume uguale: i profili col preamp automatico suonano tutti forte uguale (dsp.ts profilePreamp)
-  EqualLoudness: boolean;
-  Loudness: boolean;         // più bassi quando si ascolta piano (dsp.rs loudness_bands)
-  LoudnessLevel: number;     // "di solito ascolto": dB più piano del volume pieno (0–40)
-  Tips: boolean;             // consigli sull'equalizzazione (avviso sui medio-alti): accesi di serie
-  Overlay: boolean;          // indicatore del profilo sopra le altre finestre (anche i giochi): acceso di serie
-  Keys: HotKeys;             // tasti rapidi dell'overlay e dell'analisi
-  // un'app può stare in più profili (la sua "famiglia"): qui quello scelto per ciascuna
-  Chosen: Record<string, string>;
-  // nomi dati a mano alle app che il catalogo non conosce (titolo della famiglia, chip, overlay)
-  AppNames: Record<string, string>;
-  // correzione delle cuffie importata da AutoEQ: vale sotto tutti i profili
-  Headphones: { Name: string; On: boolean; Bands: Band[]; Bass?: number; Treble?: number } | null;
-  // crossfeed per le cuffie: un po' dei bassi di ogni lato nell'altro orecchio, come con le casse
-  Crossfeed: boolean;
-  // l'uscita delle cuffie: correzione e crossfeed valgono solo lì (null = su tutte)
-  HeadphonesOutput: { Id: string; Name: string } | null;
-  // il profilo che suona per tutto il PC al posto del predefinito (null = il predefinito)
-  BaseProfile: string | null;
-}
-
 /** tasti rapidi nel formato di Tauri ("F9", "Ctrl+Shift+A"); vuoto = nessun tasto */
-export interface HotKeys { Panel: string; Start: string; Create: string; Cancel: string; Cycle: string; Compare: string; }
 export const DEFAULT_KEYS: HotKeys = { Panel: 'F8', Start: 'F9', Create: 'F10', Cancel: 'F11', Cycle: 'F7', Compare: 'F6' };
-const KEY_RE = /^[A-Za-z0-9+]{0,40}$/;
-function sanitizeKeys(v: unknown): HotKeys {
-  const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
-  const k = (name: keyof HotKeys) => typeof o[name] === 'string' && KEY_RE.test(o[name] as string) ? (o[name] as string) : DEFAULT_KEYS[name];
-  return { Panel: k('Panel'), Start: k('Start'), Create: k('Create'), Cancel: k('Cancel'), Cycle: k('Cycle'), Compare: k('Compare') };
-}
-
 export const DEFAULT_FREQS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000] as const;
 export const DEFAULT_Q = 1.41;
 
@@ -135,7 +85,8 @@ export function waveColors(rgb: Rgb): { wave: string; fill: string; onFill: stri
   };
 }
 
-export type ThemeName = 'dark' | 'light' | 'oled';
+export type { ThemeName } from './gen/ThemeName';
+import type { ThemeName } from './gen/ThemeName';
 
 export function themeOf(s: Pick<Settings, 'Light' | 'Oled'>): ThemeName {
   return s.Oled ? 'oled' : s.Light ? 'light' : 'dark';
@@ -143,174 +94,6 @@ export function themeOf(s: Pick<Settings, 'Light' | 'Oled'>): ThemeName {
 
 export function waveOf(s: Pick<Settings, 'Wave'>): string {
   return WAVES.some(w => w.name === s.Wave) ? (s.Wave as string) : WAVES[0].name;
-}
-
-export const DEFAULT_PROFILE_NAME = 'Predefinito';
-
-export function flatProfile(name: string): Profile {
-  return {
-    Name: name,
-    Preamp: 0,
-    AutoPreamp: true,
-    Bands: DEFAULT_FREQS.map(f => ({ Freq: f, Gain: 0, Q: DEFAULT_Q })),
-    Apps: [],
-  };
-}
-
-export function findProfile(s: Settings, name: string | null | undefined): Profile | undefined {
-  if (name == null) return undefined;
-  const n = name.toLowerCase();
-  return s.Profiles.find(p => p.Name.toLowerCase() === n);
-}
-
-// ---------- validazione ----------
-// Tutto ciò che arriva da disco o dall'interfaccia passa da qui: tipi controllati e valori nei limiti.
-
-const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
-const num = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
-
-export function cleanName(v: unknown): string | null {
-  if (typeof v !== 'string') return null;
-  // niente caratteri di controllo: il nome finisce in file di testo e menu
-  const n = v.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, LIMITS.maxName);
-  return n.length > 0 ? n : null;
-}
-
-export function cleanApp(v: unknown): string | null {
-  if (typeof v !== 'string') return null;
-  const base = v.split(/[\\/]/).pop() ?? '';
-  const a = base.replace(/[\u0000-\u001f\u007f"]/g, '').trim().toLowerCase().slice(0, LIMITS.maxApp);
-  return a.length > 0 ? a : null;
-}
-
-export function cleanBand(v: unknown): Band | null {
-  if (typeof v !== 'object' || v === null) return null;
-  const b = v as Record<string, unknown>;
-  const freq = num(b.Freq, NaN);
-  if (!Number.isFinite(freq)) return null;
-  let q = num(b.Q, DEFAULT_Q);
-  if (q <= 0) q = DEFAULT_Q;
-  // un tipo sconosciuto vale come campana (come in model.rs)
-  const kind = FILTER_KINDS.includes(b.Type as FilterKind) ? b.Type as FilterKind : 'peak';
-  const out: Band = {
-    Freq: clamp(freq, LIMITS.freqMin, LIMITS.freqMax),
-    Gain: hasGain(kind) ? Math.round(clamp(num(b.Gain, 0), -LIMITS.gain, LIMITS.gain) * 100) / 100 : 0,
-    Q: Math.round(clamp(q, LIMITS.qMin, LIMITS.qMax) * 100) / 100,
-  };
-  if (kind !== 'peak') out.Type = kind;
-  return out;
-}
-
-export function cleanBands(v: unknown): Band[] | null {
-  if (!Array.isArray(v) || v.length === 0 || v.length > LIMITS.maxBands) return null;
-  const out: Band[] = [];
-  for (const x of v) {
-    const b = cleanBand(x);
-    if (!b) return null;
-    out.push(b);
-  }
-  return out;
-}
-
-export function cleanPreamp(v: unknown): number | null {
-  if (typeof v !== 'number' || !Number.isFinite(v)) return null;
-  return Math.round(clamp(v, LIMITS.preampMin, LIMITS.preampMax) * 10) / 10;
-}
-
-export function sanitizeSettings(raw: unknown): Settings {
-  const r = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
-  const s: Settings = {
-    Profiles: [],
-    DefaultProfile: '',
-    ManualProfile: typeof r.ManualProfile === 'string' ? r.ManualProfile : null,
-    AutoSwitch: typeof r.AutoSwitch === 'boolean' ? r.AutoSwitch : true,
-    Bypass: r.Bypass === true,
-    Light: r.Light === true,
-    Oled: r.Oled === true,
-    Wave: typeof r.Wave === 'string' ? r.Wave : null,
-    // "PerApp" nei file vecchi si ignora: l'EQ per app è il senso stesso di MinimalEQ e ora è
-    // sempre attivo dove il motore c'è (vedi `Engine.perAppOn`)
-    ParkDevice: typeof r.ParkDevice === 'string' && r.ParkDevice.length < 300 ? r.ParkDevice : null,
-    Spectrum: r.Spectrum === true, // spento di serie: lo accendi tu (MinimalEQ è pensato anche per giocare: zero lavoro inutile)
-    EqualLoudness: r.EqualLoudness === true, // spento di serie: abbassa un po' tutti i profili
-    Loudness: r.Loudness === true,
-    LoudnessLevel: typeof r.LoudnessLevel === 'number' && Number.isFinite(r.LoudnessLevel) ? Math.min(40, Math.max(0, r.LoudnessLevel)) : 0,
-    Tips: r.Tips !== false,
-    Overlay: r.Overlay !== false,
-    Keys: sanitizeKeys(r.Keys),
-    Chosen: {},
-    AppNames: {},
-    Headphones: null,
-    Crossfeed: r.Crossfeed === true,
-    HeadphonesOutput: null,
-    BaseProfile: null,
-  };
-  if (r.HeadphonesOutput && typeof r.HeadphonesOutput === 'object') {
-    const o = r.HeadphonesOutput as Record<string, unknown>;
-    if (typeof o.Id === 'string' && o.Id && o.Id.length < 300 && typeof o.Name === 'string') {
-      s.HeadphonesOutput = { Id: o.Id, Name: o.Name.slice(0, 80) };
-    }
-  }
-  const list = Array.isArray(r.Profiles) ? r.Profiles.slice(0, LIMITS.maxProfiles) : [];
-  for (const item of list) {
-    if (typeof item !== 'object' || item === null) continue;
-    const p = item as Record<string, unknown>;
-    const name = cleanName(p.Name);
-    if (!name || findProfile(s, name)) continue;
-    const apps: string[] = [];
-    if (Array.isArray(p.Apps)) {
-      for (const a of p.Apps.slice(0, LIMITS.maxApps)) {
-        const app = cleanApp(a);
-        // la stessa app può stare in più profili, ma una volta sola per profilo
-        if (app && !apps.includes(app)) apps.push(app);
-      }
-    }
-    s.Profiles.push({
-      Name: name,
-      Preamp: cleanPreamp(p.Preamp) ?? 0,
-      AutoPreamp: typeof p.AutoPreamp === 'boolean' ? p.AutoPreamp : true,
-      Bands: cleanBands(p.Bands) ?? flatProfile(name).Bands,
-      Apps: apps,
-      ...(p.Off === true ? { Off: true } : {}),
-      ...(p.Preset === true ? { Preset: true } : {}),
-    });
-  }
-  if (s.Profiles.length === 0) s.Profiles.push(flatProfile(DEFAULT_PROFILE_NAME));
-  const def = findProfile(s, typeof r.DefaultProfile === 'string' ? r.DefaultProfile : null) ?? s.Profiles[0];
-  // Le versioni precedenti chiamavano il profilo di base "Flat": diventa "Predefinito"
-  if (def.Name.toLowerCase() === 'flat' && !findProfile(s, DEFAULT_PROFILE_NAME)) {
-    if (s.ManualProfile?.toLowerCase() === 'flat') s.ManualProfile = DEFAULT_PROFILE_NAME;
-    def.Name = DEFAULT_PROFILE_NAME;
-  }
-  s.DefaultProfile = def.Name;
-  const man = findProfile(s, s.ManualProfile);
-  s.ManualProfile = man ? man.Name : null;
-  // il profilo scelto per ogni app: solo se esiste ed è davvero collegato a quell'app
-  if (r.Chosen && typeof r.Chosen === 'object') {
-    for (const [k, v] of Object.entries(r.Chosen as Record<string, unknown>)) {
-      const exe = cleanApp(k);
-      if (!exe || typeof v !== 'string') continue;
-      const p = family(s, exe).find(x => x.Name.toLowerCase() === v.toLowerCase());
-      if (p) s.Chosen[exe] = p.Name;
-    }
-  }
-  const base = findProfile(s, typeof r.BaseProfile === 'string' ? r.BaseProfile : null);
-  s.BaseProfile = base && base.Name !== s.DefaultProfile ? base.Name : null;
-  if (r.Headphones && typeof r.Headphones === 'object') {
-    const h = r.Headphones as Record<string, unknown>;
-    const bands = Array.isArray(h.Bands) ? h.Bands.map(cleanBand).filter((b): b is Band => b !== null) : [];
-    // bassi e acuti personali: ±3 dB a passi di mezzo dB (model.rs clean_tone)
-    const tone = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? Math.round(Math.min(3, Math.max(-3, v)) * 2) / 2 : 0;
-    if (typeof h.Name === 'string' && h.Name.trim() && bands.length) s.Headphones = { Name: h.Name.trim().slice(0, 64), On: h.On !== false, Bands: bands, Bass: tone(h.Bass), Treble: tone(h.Treble) };
-  }
-  if (r.AppNames && typeof r.AppNames === 'object') {
-    for (const [k, v] of Object.entries(r.AppNames as Record<string, unknown>)) {
-      const exe = cleanApp(k);
-      const name = typeof v === 'string' ? v.trim().slice(0, 64) : '';
-      if (exe && name) s.AppNames[exe] = name;
-    }
-  }
-  return s;
 }
 
 /** i profili a cui è collegata un'app: la sua "famiglia", nell'ordine dell'elenco */

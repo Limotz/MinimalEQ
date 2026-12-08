@@ -8,7 +8,7 @@
 //! attesa, compare la rotella e i clic non arrivano.
 
 use crate::core::Shared;
-use crate::{emit, resources, show_main};
+use crate::{resources, show_main};
 use meq_core::i18n::t;
 use meq_core::model::wave_of;
 use parking_lot::Mutex;
@@ -97,16 +97,16 @@ fn snapshot(shared: &Shared) -> Shown {
     let e = &c.engine;
     let tip = format!(
         "MinimalEQ \u{2014} {}",
-        if e.s.bypass { t("EQ spento").to_string() } else { meq_core::i18n::shown_name(&e.active) }
+        if e.settings().bypass { t("EQ spento").to_string() } else { meq_core::i18n::shown_name(e.active()) }
     );
     Shown {
         // Windows taglia il suggerimento a 64 caratteri
         tip: tip.chars().take(63).collect(),
-        wave: wave_of(&e.s).to_string(),
-        profiles: e.s.profiles.iter().map(|p| p.name.clone()).collect(),
-        active: e.active.clone(),
-        auto: e.s.auto_switch,
-        eq_on: !e.s.bypass,
+        wave: wave_of(e.settings()).to_string(),
+        profiles: e.settings().profiles.iter().map(|p| p.name.clone()).collect(),
+        active: e.active().to_string(),
+        auto: e.settings().auto_switch,
+        eq_on: !e.settings().bypass,
     }
 }
 
@@ -202,24 +202,24 @@ pub fn on_menu(app: &AppHandle, shared: &Shared, id: &str) {
     match id {
         "open" => show_main(app),
         "quit" => crate::quit(app),
+        // un lock solo per leggere e cambiare: niente modifiche in mezzo
         "auto" => {
-            let on = shared.lock().engine.s.auto_switch;
-            shared.lock().engine.set_auto_switch(!on);
-            emit::state(app, shared);
+            let mut c = shared.lock();
+            let on = c.engine.settings().auto_switch;
+            c.engine.set_auto_switch(!on);
+            c.touch();
         }
         "bypass" => {
-            let on = shared.lock().engine.s.bypass;
-            {
-                let mut c = shared.lock();
-                c.engine.set_bypass(!on);
-                c.touch();
-            }
-            emit::state(app, shared);
+            let mut c = shared.lock();
+            let on = c.engine.settings().bypass;
+            c.engine.set_bypass(!on);
+            c.touch();
         }
         other => {
             if let Some(name) = other.strip_prefix("p:") {
-                shared.lock().engine.pick_from_tray(name);
-                emit::state(app, shared);
+                let mut c = shared.lock();
+                c.engine.pick_from_tray(name);
+                c.touch();
             }
         }
     }

@@ -24,6 +24,7 @@ meq-core.workspace = true
 meq-platform.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+ts-rs.workspace = true
 parking_lot.workspace = true
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-dialog = "2"

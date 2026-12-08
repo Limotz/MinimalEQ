@@ -1,10 +1,13 @@
 // Ponte tra l'interfaccia e il processo nativo: espone esattamente `window.meq`, il contratto
 // descritto in `shared/api.ts`, sopra i comandi di Tauri. La pagina non sa che c'è Tauri sotto:
 // chiama funzioni con un nome, e nient'altro.
+//
+// Le azioni sul motore passano tutte dal comando `dispatch`, con un'azione dell'elenco chiuso
+// `Action` (generato da meq-core): il motore la valida. Gli altri comandi sono quelli che hanno
+// bisogno della shell (finestre di scelta file e di conferma, tasti rapidi, aggiornamenti…).
 import type {
-  AnalysisMsg, AppCatalog, AppState, DialogRequest, HotkeyAction, MeqApi, SetupActionId, UpdateState,
+  Action, ActionReply, AnalysisMsg, AppCatalog, AppState, DialogRequest, HotkeyAction, MeqApi, SetupActionId, UpdateState,
 } from './shared/api';
-import type { Band, ThemeName } from './shared/model';
 
 type Payload = Record<string, unknown>;
 
@@ -18,6 +21,10 @@ interface TauriGlobal {
 const T = (window as unknown as { __TAURI__: TauriGlobal }).__TAURI__;
 
 const call = <T>(cmd: string, args?: Payload): Promise<T> => T.core.invoke(cmd, args) as Promise<T>;
+
+/** un'azione sul motore; la risposta diretta (preamp, nome creato) quando c'è */
+const act = <R extends ActionReply = null>(action: Action): Promise<R> => call<R>('dispatch', { action });
+const done = (p: Promise<unknown>): Promise<void> => p.then(() => undefined);
 
 // Gli eventi di Tauri si registrano in modo asincrono: chi smonta subito non deve restare appeso.
 const on = <T>(event: string, cb: (payload: T) => void): (() => void) => {
@@ -36,49 +43,49 @@ const on = <T>(event: string, cb: (payload: T) => void): (() => void) => {
 const api: MeqApi = {
   getState: () => call<AppState>('get_state'),
   onState: cb => on<AppState>('meq:state', cb),
-  select: name => call('select', { name }),
-  create: () => call<string>('create'),
-  duplicate: name => call('duplicate', { name }),
+  select: name => done(act({ type: 'select', name })),
+  create: () => act<string>({ type: 'create' }),
+  duplicate: name => done(act({ type: 'duplicate', name })),
   exportProfile: name => call('export_profile', { name }),
   importProfiles: () => call('import_profiles'),
   rename: (from, to) => call<boolean>('rename', { from, to }),
   remove: name => call('remove', { name }),
-  setProfileOn: (name, on_) => call('set_profile_on', { name, on: on_ }),
+  setProfileOn: (name, on) => done(act({ type: 'setProfileOn', name, on })),
   // final = modifica conclusa (si salva); false = trascinamento in corso (si applica soltanto)
-  edit: (name, patch, final) => call('edit', { name, patch, finalEdit: final }),
+  edit: (name, patch, finalEdit) => act<number>({ type: 'edit', name, patch, finalEdit }),
   addApps: name => call('add_apps', { name }),
-  addApp: (name, exe) => call('add_app', { name, exe }),
+  addApp: (name, exe) => done(act({ type: 'addApp', name, exe })),
   appCatalog: () => call<AppCatalog>('app_catalog'),
-  removeApp: (name, app) => call('remove_app', { name, app }),
-  setAutoSwitch: on_ => call('set_auto_switch', { on: on_ }),
-  setLook: (theme: ThemeName, wave: string) => call('set_look', { theme, wave }),
+  removeApp: (name, app) => done(act({ type: 'removeApp', name, app })),
+  setAutoSwitch: on => done(act({ type: 'setAutoSwitch', on })),
+  setLook: (theme, wave) => done(act({ type: 'setLook', theme, wave })),
   setAutostart: on_ => call('set_autostart', { on: on_ }),
   backendAction: id => call('backend_action', { id }),
-  setOutput: id => call('set_output', { id }),
-  unpinApp: app => call('unpin_app', { app }),
+  setOutput: id => done(act({ type: 'setOutput', id })),
+  unpinApp: app => done(act({ type: 'unpinApp', app })),
   setupAction: (id: SetupActionId) => call('setup_action', { id }),
-  saveProfile: name => call('save_profile', { name }),
-  revertProfile: name => call('revert_profile', { name }),
+  saveProfile: name => done(act({ type: 'saveProfile', name })),
+  revertProfile: name => done(act({ type: 'revertProfile', name })),
   // lo spettro arriva come array di byte: l'interfaccia vuole una Uint8Array
   onSpectrum: cb => on<number[]>('meq:spectrum', levels => cb(new Uint8Array(levels))),
-  setSpectrum: on_ => call('set_spectrum', { on: on_ }),
-  setEqualLoudness: on_ => call('set_equal_loudness', { on: on_ }),
-  setLoudness: (on_, level) => call('set_loudness', { on: on_, level }),
-  setTips: on_ => call('set_tips', { on: on_ }),
-  setBaseProfile: name => call('set_base_profile', { name }),
-  setAppName: (exe, name) => call('set_app_name', { exe, name }),
-  setOverlay: on_ => call('set_overlay', { on: on_ }),
+  setSpectrum: on => done(act({ type: 'setSpectrum', on })),
+  setEqualLoudness: on => done(act({ type: 'setEqualLoudness', on })),
+  setLoudness: (on, level) => done(act({ type: 'setLoudness', on, level })),
+  setTips: on => done(act({ type: 'setTips', on })),
+  setBaseProfile: name => done(act({ type: 'setBaseProfile', name })),
+  setAppName: (exe, name) => done(act({ type: 'setAppName', exe, name })),
+  setOverlay: on => done(act({ type: 'setOverlay', on })),
   setKeys: (panel, start, create, cancel, cycle, compare) => call('set_keys', { panel, start, create, cancel, cycle, compare }),
-  setCompare: on_ => call('set_compare', { on: on_ }),
+  setCompare: on => done(act({ type: 'setCompare', on })),
   exportDiagnostics: () => call('export_diagnostics'),
   importHeadphones: () => call('import_headphones'),
   dropHeadphones: (file, text) => call('drop_headphones', { file, text }),
-  setHeadphonesOn: on_ => call('set_headphones_on', { on: on_ }),
-  setHeadphonesTone: (bass, treble) => call('set_headphones_tone', { bass, treble }),
-  removeHeadphones: () => call('remove_headphones'),
-  setCrossfeed: on_ => call('set_crossfeed', { on: on_ }),
-  setHeadphonesOnlyHere: on_ => call('set_headphones_only_here', { on: on_ }),
-  chooseForApp: (exe, name) => call('choose_for_app', { exe, name }),
+  setHeadphonesOn: on => done(act({ type: 'setHeadphonesOn', on })),
+  setHeadphonesTone: (bass, treble) => done(act({ type: 'setHeadphonesTone', bass, treble })),
+  removeHeadphones: () => done(act({ type: 'removeHeadphones' })),
+  setCrossfeed: on => done(act({ type: 'setCrossfeed', on })),
+  setHeadphonesOnlyHere: on => done(act({ type: 'setHeadphonesOnlyHere', on })),
+  chooseForApp: (exe, name) => done(act({ type: 'chooseForApp', exe, name })),
   overlayNote: msg => call('overlay_note', { msg }),
   pauseKeys: paused => call('pause_keys', { paused }),
   overlayReady: () => call('overlay_ready'),
@@ -89,7 +96,7 @@ const api: MeqApi = {
   analysisStart: exe => call('analysis_start', { exe }),
   analysisFinish: () => call('analysis_finish'),
   analysisStop: () => call('analysis_stop'),
-  analysisCreate: (name, bands: Band[], exe) => call<string | null>('analysis_create', { name, bands, exe }),
+  analysisCreate: (name, bands, exe) => act<string>({ type: 'analysisCreate', name, bands, exe }),
   onAnalysis: cb => on<AnalysisMsg>('meq:analysis', cb),
   onDialog: cb => on<DialogRequest>('meq:dialog', cb),
   dialogReply: (id, button) => call('dialog_reply', { id, button }),

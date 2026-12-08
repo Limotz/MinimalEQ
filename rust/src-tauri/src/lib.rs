@@ -102,7 +102,7 @@ fn hex_color(hex: &str) -> Option<tauri::window::Color> {
 pub fn apply_look(app: &AppHandle, shared: &Shared) {
     let (theme, wave) = {
         let c = shared.lock();
-        (theme_of(&c.engine.s), wave_of(&c.engine.s).to_string())
+        (theme_of(c.engine.settings()), wave_of(c.engine.settings()).to_string())
     };
     if let Some(w) = app.get_webview_window("main") {
         if let Some(img) = window_image(app, &wave) {
@@ -134,7 +134,7 @@ pub fn open_link_safe(app: &AppHandle, url: &str) {
 /// Lo stato del backend si legge fuori dal lock: dove l'audio passa da un componente di sistema
 /// (PipeWire su Linux) interrogarlo può prendersi qualche decina di millisecondi. Dove invece
 /// l'EQ lo applica il motore di MinimalEQ lo stato è già in memoria e si legge subito.
-fn refresh_backend_async(app: &AppHandle, shared: &Shared) {
+fn refresh_backend_async(shared: &Shared) {
     {
         let mut c = shared.lock();
         if c.engine.per_app_on() {
@@ -143,20 +143,13 @@ fn refresh_backend_async(app: &AppHandle, shared: &Shared) {
         }
     }
     let shared = shared.clone();
-    let app = app.clone();
     std::thread::Builder::new()
         .name("meq-backend".into())
         .spawn(move || {
             let backend = shared.lock().platform.backend.clone();
             let st = backend.status();
-            {
-                let mut c = shared.lock();
-                if st != c.engine.backend_status {
-                    c.engine.backend_status = st;
-                    c.touch();
-                }
-            }
-            emit::state(&app, &shared);
+            // se è cambiato il motore lo segna, e il ticker lo manda
+            shared.lock().engine.set_backend_status(st);
         })
         .ok();
 }
@@ -263,10 +256,10 @@ pub fn run() {
                 let shared2 = shared.clone();
                 std::thread::spawn(move || {
                     let on = autostart.get();
-                    shared2.lock().engine.autostart = on;
+                    shared2.lock().engine.set_autostart(on);
                 });
             }
-            refresh_backend_async(&handle, &shared);
+            refresh_backend_async(&shared);
             start_ticker(&handle, &shared);
 
             // overlay sopra i giochi e tasti rapidi
@@ -324,7 +317,7 @@ pub fn run() {
                 WindowEvent::Focused(on) => {
                     {
                         let mut c = shared.lock();
-                        c.engine.window_focused = *on;
+                        c.engine.set_window_focused(*on);
                         if *on {
                             c.window_visible = true;
                             c.window_minimized = false;
@@ -332,7 +325,7 @@ pub fn run() {
                         }
                     }
                     if *on {
-                        refresh_backend_async(&app, &shared);
+                        refresh_backend_async(&shared);
                     }
                 }
                 WindowEvent::Resized(_) => {
@@ -362,56 +355,29 @@ pub fn run() {
             ui_ready,
             commands::get_state,
             commands::dialog_reply,
-            commands::select,
-            commands::create,
-            commands::duplicate,
-            commands::export_profile,
-            commands::import_profiles,
+            commands::dispatch,
             commands::rename,
             commands::remove,
-            commands::set_profile_on,
-            commands::edit,
-            commands::add_apps,
-            commands::add_app,
-            commands::app_catalog,
-            commands::remove_app,
-            commands::set_auto_switch,
-            commands::set_look,
-            commands::set_autostart,
-            commands::backend_action,
-            commands::set_output,
-            commands::unpin_app,
-            commands::setup_action,
-            commands::save_profile,
-            commands::revert_profile,
-            commands::set_spectrum,
-            commands::set_equal_loudness,
-            commands::set_loudness,
-            commands::set_tips,
-            commands::set_base_profile,
-            commands::set_compare,
+            commands::export_profile,
+            commands::import_profiles,
             commands::export_diagnostics,
             commands::import_headphones,
             commands::drop_headphones,
-            commands::set_headphones_on,
-            commands::set_headphones_tone,
-            commands::remove_headphones,
-            commands::set_crossfeed,
-            commands::set_headphones_only_here,
-            commands::set_app_name,
-            commands::set_overlay,
+            commands::add_apps,
+            commands::app_catalog,
             commands::set_keys,
+            commands::pause_keys,
             commands::overlay_ready,
             commands::overlay_note,
-            commands::pause_keys,
-            commands::choose_for_app,
             commands::analysis_start_foreground,
+            commands::set_autostart,
+            commands::backend_action,
+            commands::setup_action,
             commands::open_link,
             commands::analysis_apps,
             commands::analysis_start,
             commands::analysis_finish,
             commands::analysis_stop,
-            commands::analysis_create,
             commands::window_action,
             commands::update_state,
             commands::update_check,
@@ -534,12 +500,11 @@ fn start_ticker(app: &AppHandle, shared: &Shared) {
                 let mut c = shared.lock();
                 c.engine.tick();
                 for e in c.engine.take_apply_errors() {
-                    c.engine.backend_status = BackendStatus {
+                    c.engine.set_backend_status(BackendStatus {
                         kind: BackendKind::Error,
                         message: meq_core::i18n::tf("Errore nello scrivere il profilo: {why}", &[("why", &e)]),
                         action: None,
-                    };
-                    c.touch();
+                    });
                 }
                 let recheck = match c.recheck_backend_at {
                     Some(t) if t <= Instant::now() => {
@@ -555,7 +520,7 @@ fn start_ticker(app: &AppHandle, shared: &Shared) {
                 (send, recheck)
             };
             if recheck {
-                refresh_backend_async(&app, &shared);
+                refresh_backend_async(&shared);
             }
             if send {
                 emit::state(&app, &shared);

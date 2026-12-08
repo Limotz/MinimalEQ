@@ -6,15 +6,17 @@
 //! |---------------|---------------------------------------------------------------|
 //! | `model.rs`    | profili e impostazioni, validazione, file `.meq`              |
 //! | `dsp.rs`      | curva dei filtri peaking RBJ, preamp automatico               |
-//! | `api.rs`      | il contratto con l'interfaccia                                |
+//! | `api.rs`      | il contratto con l'interfaccia (tipi generati in TS da ts-rs) |
+//! | `action.rs`   | le azioni dell'interfaccia, validate ed eseguite (`dispatch`) |
 //! | `engine.rs`   | quale profilo è attivo, canali per app, modifiche "in prova"   |
 //! | `store.rs`    | salvataggio raggruppato e atomico                             |
 //! | `setup.rs`    | i passi della configurazione guidata                          |
 //! | `platform.rs` | i tratti che ogni sistema operativo implementa                |
 //!
-//! Tre file hanno un gemello in TypeScript sotto `rust/ui/shared/` (`model`, `dsp`, `api`):
-//! l'interfaccia deve validare gli stessi dati e disegnare la stessa curva che si sente.
+//! I tipi che vede l'interfaccia generano da soli il loro TypeScript (ts-rs, `rust/ui/shared/gen`).
+//! A mano resta solo `rust/ui/shared/dsp.ts`, per disegnare la stessa curva che si sente.
 
+pub mod action;
 pub mod api;
 pub mod apply;
 pub mod dsp;

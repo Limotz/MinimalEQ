@@ -10,7 +10,10 @@ pub const SPECTRUM: &str = "meq:spectrum";
 pub const ANALYSIS: &str = "meq:analysis";
 pub const DIALOG: &str = "meq:dialog";
 
-pub fn state(app: &AppHandle, shared: &Shared) {
+/// Lo stato completo all'interfaccia. Lo chiama solo il ticker (`lib.rs`), quando il motore o
+/// la shell hanno segnato un cambiamento: chi cambia qualcosa lo segna e basta (glossario:
+/// «Notifica alla UI»).
+pub(crate) fn state(app: &AppHandle, shared: &Shared) {
     // lo stato si costruisce col lock preso e si invia dopo averlo lasciato
     let s = { shared.lock().state() };
     let _ = app.emit(STATE, s);

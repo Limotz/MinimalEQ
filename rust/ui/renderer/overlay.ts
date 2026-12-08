@@ -68,9 +68,7 @@ function appProfile(s: AppState): string | null {
 }
 
 function profileOn(s: AppState, name: string): boolean {
-  if (s.settings.Bypass) return false;
-  const p = s.settings.Profiles.find(x => x.Name === name);
-  return !p?.Off && s.backend.kind === 'ready';
+  return (s.profiles.find(p => p.name === name)?.enabled ?? false) && s.backend.kind === 'ready';
 }
 
 // ---------- indicatore ----------

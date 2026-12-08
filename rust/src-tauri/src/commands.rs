@@ -1,19 +1,23 @@
-//! Un comando per azione, ognuno con la sua validazione: nessun canale generico tipo "esegui
-//! questo" o "leggi questo file".
+//! Le azioni sul motore passano tutte da `dispatch` (elenco chiuso in `meq_core::action`,
+//! validato dal motore). Qui restano solo i comandi che hanno bisogno della shell: finestre di
+//! scelta file e di conferma, tasti rapidi, installazioni, aggiornamenti e la finestra stessa.
+//! Nessun canale generico tipo "esegui questo" o "leggi questo file".
+//!
+//! Nessun comando manda lo stato all'interfaccia: lo fa il ticker (`lib.rs`), una volta sola,
+//! quando il motore o la shell (`Core::touch`) segnano un cambiamento.
 //!
 //! I comandi che possono durare (finestre di scelta file, catalogo delle app, installazioni)
 //! girano su un thread di lavoro: l'interfaccia non si blocca mai.
 
 use crate::core::Shared;
-use crate::{dialogs, emit, setup_run};
-use meq_core::api::{
-    AppCatalog, AppState, BackendActionId, EditPatch, EditPatchRaw, SetupActionId,
-};
+use crate::{dialogs, setup_run};
+use meq_core::action::{Action, Reply};
+use meq_core::api::{AppCatalog, AppState, BackendActionId, SetupActionId};
 use meq_core::engine::RenameOutcome;
 use meq_core::i18n::{t, tf};
 use meq_core::model::{
-    clean_app, clean_bands, clean_name, clean_preamp, find_profile, limits, parse_profile_file,
-    profile_file, ThemeName, PROFILE_FILE_EXT, PROFILE_FILE_MAX, WAVES,
+    clean_app, clean_name, find_profile, limits, parse_profile_file,
+    profile_file, PROFILE_FILE_EXT, PROFILE_FILE_MAX,
 };
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -39,7 +43,38 @@ where
         .map_err(|_| "operazione interrotta".to_string())
 }
 
-// ---------- stato ----------
+// ---------- stato e azioni ----------
+
+/// Un'azione dell'interfaccia sul motore. Dopo, gli effetti che toccano la shell: lo spettro
+/// (dipende dalla finestra), il colore della finestra e dell'icona, il registro dell'overlay.
+#[tauri::command]
+pub fn dispatch(app: AppHandle, shared: State<'_, Shared>, action: Action) -> R<Reply> {
+    let spectrum = matches!(action, Action::SetSpectrum { .. });
+    let look = matches!(action, Action::SetLook { .. });
+    let analysis_for = match &action {
+        Action::AnalysisCreate { exe, .. } => Some(exe.clone()),
+        _ => None,
+    };
+    let r = {
+        let mut c = shared.lock();
+        let r = c.engine.dispatch(action);
+        if spectrum && r.is_ok() {
+            c.update_spectrum();
+        }
+        r
+    };
+    if look && r.is_ok() {
+        crate::apply_look(&app, shared.inner());
+    }
+    if let Some(exe) = analysis_for {
+        crate::overlay::note(&match &r {
+            Ok(Reply::Name(n)) => format!("profilo creato: {n} per {exe}"),
+            Ok(_) => format!("profilo creato per {exe}"),
+            Err(e) => format!("profilo non creato per {exe}: {e}"),
+        });
+    }
+    r
+}
 
 #[tauri::command]
 pub fn get_state(shared: State<'_, Shared>) -> AppState {
@@ -58,34 +93,6 @@ pub fn dialog_reply(shared: State<'_, Shared>, id: u64, button: i64) -> R<()> {
 // ---------- profili ----------
 
 #[tauri::command]
-pub fn select(app: AppHandle, shared: State<'_, Shared>, name: String) -> R<()> {
-    shared.lock().engine.select(str_ok(&name)?);
-    emit::state(&app, &shared);
-    Ok(())
-}
-
-#[tauri::command]
-pub fn create(app: AppHandle, shared: State<'_, Shared>) -> String {
-    let name = shared.lock().engine.create();
-    emit::state(&app, &shared);
-    name
-}
-
-#[tauri::command]
-pub fn duplicate(app: AppHandle, shared: State<'_, Shared>, name: String) -> R<()> {
-    shared.lock().engine.duplicate(str_ok(&name)?);
-    emit::state(&app, &shared);
-    Ok(())
-}
-
-#[tauri::command]
-pub fn set_profile_on(app: AppHandle, shared: State<'_, Shared>, name: String, on: bool) -> R<()> {
-    shared.lock().engine.set_profile_on(str_ok(&name)?, on);
-    emit::state(&app, &shared);
-    Ok(())
-}
-
-#[tauri::command]
 pub async fn rename(app: AppHandle, shared: State<'_, Shared>, from: String, to: String) -> R<bool> {
     let Some(n) = clean_name(&to) else { return Ok(false) };
     str_ok(&from)?;
@@ -101,7 +108,7 @@ pub async fn rename(app: AppHandle, shared: State<'_, Shared>, from: String, to:
             );
             return false;
         }
-        emit::state(&app, &core);
+        core.lock().touch();
         r == RenameOutcome::Ok
     })
     .await
@@ -126,48 +133,10 @@ pub async fn remove(app: AppHandle, shared: State<'_, Shared>, name: String) -> 
         );
         if answer == 0 {
             core.lock().engine.remove(&n);
-            emit::state(&app, &core);
+            core.lock().touch();
         }
     })
     .await
-}
-
-#[tauri::command]
-pub fn edit(
-    app: AppHandle,
-    shared: State<'_, Shared>,
-    name: String,
-    patch: EditPatchRaw,
-    final_edit: bool,
-) -> R<()> {
-    let mut clean = EditPatch::default();
-    if let Some(b) = patch.bands.as_ref() {
-        clean.bands = Some(clean_bands(b).ok_or("bande non valide")?);
-    }
-    if let Some(p) = patch.preamp.as_ref() {
-        clean.preamp = Some(clean_preamp(p).ok_or("preamp non valido")?);
-    }
-    clean.auto_preamp = patch.auto_preamp;
-    shared.lock().engine.edit(str_ok(&name)?, clean, final_edit);
-    // durante il trascinamento lo stato lo manda il ticker: niente invio per ogni pixel
-    if final_edit {
-        emit::state(&app, &shared);
-    }
-    Ok(())
-}
-
-#[tauri::command]
-pub fn save_profile(app: AppHandle, shared: State<'_, Shared>, name: String) -> R<()> {
-    shared.lock().engine.save_profile(str_ok(&name)?);
-    emit::state(&app, &shared);
-    Ok(())
-}
-
-#[tauri::command]
-pub fn revert_profile(app: AppHandle, shared: State<'_, Shared>, name: String) -> R<()> {
-    shared.lock().engine.revert_profile(str_ok(&name)?);
-    emit::state(&app, &shared);
-    Ok(())
 }
 
 // ---------- file .meq (condividere un profilo) ----------
@@ -181,9 +150,9 @@ pub async fn export_profile(app: AppHandle, shared: State<'_, Shared>, name: Str
     blocking(move || {
         let (text, title) = {
             let c = core.lock();
-            let Some(p) = find_profile(&c.engine.s, Some(&n)) else { return };
+            let Some(p) = find_profile(c.engine.settings(), Some(&n)) else { return };
             // il predefinito e i profili pronti non si esportano: li ha già chiunque
-            if p.name == c.engine.s.default_profile || p.preset {
+            if c.engine.is_locked(p) {
                 return;
             }
             (profile_file(p), p.name.clone())
@@ -305,7 +274,6 @@ pub async fn import_headphones(app: AppHandle, shared: State<'_, Shared>) -> R<(
             c.engine.set_headphones(Some(meq_core::model::Headphones::new(name, bands)));
             c.touch();
         }
-        emit::state(&app, &core);
     })
     .await
 }
@@ -331,39 +299,8 @@ pub async fn drop_headphones(app: AppHandle, shared: State<'_, Shared>, file: St
             c.engine.set_headphones(Some(meq_core::model::Headphones::new(name, bands)));
             c.touch();
         }
-        emit::state(&app, &core);
     })
     .await
-}
-
-#[tauri::command]
-pub fn set_headphones_on(app: AppHandle, shared: State<'_, Shared>, on: bool) {
-    shared.lock().engine.set_headphones_on(on);
-    emit::state(&app, &shared);
-}
-
-#[tauri::command]
-pub fn set_headphones_tone(app: AppHandle, shared: State<'_, Shared>, bass: f64, treble: f64) {
-    shared.lock().engine.set_headphones_tone(bass, treble);
-    emit::state(&app, &shared);
-}
-
-#[tauri::command]
-pub fn remove_headphones(app: AppHandle, shared: State<'_, Shared>) {
-    shared.lock().engine.set_headphones(None);
-    emit::state(&app, &shared);
-}
-
-#[tauri::command]
-pub fn set_crossfeed(app: AppHandle, shared: State<'_, Shared>, on: bool) {
-    shared.lock().engine.set_crossfeed(on);
-    emit::state(&app, &shared);
-}
-
-#[tauri::command]
-pub fn set_headphones_only_here(app: AppHandle, shared: State<'_, Shared>, on: bool) {
-    shared.lock().engine.set_headphones_only_here(on);
-    emit::state(&app, &shared);
 }
 
 #[tauri::command]
@@ -420,7 +357,7 @@ pub async fn import_profiles(app: AppHandle, shared: State<'_, Shared>) -> R<()>
                 tf("Questo file non è un profilo di MinimalEQ valido: {files}.", &[("files", &bad.join(", "))])
             });
         }
-        emit::state(&app, &core);
+        core.lock().touch();
         if !notes.is_empty() {
             let all_bad = !bad.is_empty() && bad.len() == total;
             dialogs::info(
@@ -457,46 +394,10 @@ pub async fn add_apps(app: AppHandle, shared: State<'_, Shared>, name: String) -
             let Some(exe) = clean_app(&path.to_string_lossy()) else { continue };
             // se era già collegata ad altri profili ci resta (famiglia): da adesso suona con questo
             core.lock().engine.add_app(&n, &exe);
-            emit::state(&app, &core);
+            core.lock().touch();
         }
     })
     .await
-}
-
-/// app scelta dal selettore: non è un percorso, è il nome del file che i profili usano
-#[tauri::command]
-pub async fn add_app(app: AppHandle, shared: State<'_, Shared>, name: String, exe: String) -> R<()> {
-    let n = str_ok(&name)?.to_string();
-    let a = clean_app(&exe).ok_or("app non valida")?;
-    let core = shared.inner().clone();
-    blocking(move || {
-        core.lock().engine.add_app(&n, &a);
-        emit::state(&app, &core);
-    })
-    .await
-}
-
-/// con quale profilo della sua famiglia suona un'app
-#[tauri::command]
-pub fn choose_for_app(app: AppHandle, shared: State<'_, Shared>, exe: String, name: String) -> R<()> {
-    let a = clean_app(&exe).ok_or("app non valida")?;
-    shared.lock().engine.choose_for_app(&a, &name);
-    emit::state(&app, &shared);
-    Ok(())
-}
-
-#[tauri::command]
-pub fn remove_app(
-    handle: AppHandle,
-    shared: State<'_, Shared>,
-    name: String,
-    app: String,
-) -> R<()> {
-    if let Some(a) = clean_app(&app) {
-        shared.lock().engine.remove_app(str_ok(&name)?, &a);
-        emit::state(&handle, &shared);
-    }
-    Ok(())
 }
 
 #[tauri::command]
@@ -515,49 +416,7 @@ pub async fn app_catalog(shared: State<'_, Shared>) -> R<AppCatalog> {
 
 // ---------- interruttori ----------
 
-#[tauri::command]
-pub fn set_auto_switch(app: AppHandle, shared: State<'_, Shared>, on: bool) {
-    shared.lock().engine.set_auto_switch(on);
-    emit::state(&app, &shared);
-}
-
-/// nome dato a mano a un'app (titolo della famiglia); vuoto = quello automatico
-#[tauri::command]
-pub fn set_app_name(app: AppHandle, shared: State<'_, Shared>, exe: String, name: String) -> R<()> {
-    let a = clean_app(&exe).ok_or("app non valida")?;
-    shared.lock().engine.set_app_name(&a, meq_core::model::clean_name(&name));
-    emit::state(&app, &shared);
-    Ok(())
-}
-
-/// confronto A/B: `true` finché tieni premuto il pulsante sul grafico
-#[tauri::command]
-pub fn set_compare(app: AppHandle, shared: State<'_, Shared>, on: bool) {
-    shared.lock().engine.set_compare(on);
-    emit::state(&app, &shared);
-}
-
-/// il profilo che suona per tutto il PC al posto del predefinito («usa» nel menu dei profili)
-#[tauri::command]
-pub fn set_base_profile(app: AppHandle, shared: State<'_, Shared>, name: String) -> R<()> {
-    shared.lock().engine.set_base_profile(str_ok(&name)?);
-    emit::state(&app, &shared);
-    Ok(())
-}
-
-#[tauri::command]
-pub fn set_tips(app: AppHandle, shared: State<'_, Shared>, on: bool) {
-    shared.lock().engine.set_tips(on);
-    emit::state(&app, &shared);
-}
-
 // ---------- overlay e tasti rapidi ----------
-
-#[tauri::command]
-pub fn set_overlay(app: AppHandle, shared: State<'_, Shared>, on: bool) {
-    shared.lock().engine.set_overlay(on);
-    emit::state(&app, &shared);
-}
 
 /// i tasti rapidi; se uno non si può usare restano quelli di prima e si dice perché.
 /// Un argomento per tasto: è così che arrivano dalla pagina
@@ -584,7 +443,7 @@ pub fn set_keys(
     };
     crate::overlay::register(&app, &keys)?;
     shared.lock().engine.set_keys(keys);
-    emit::state(&app, &shared);
+    shared.lock().touch();
     Ok(())
 }
 
@@ -624,85 +483,7 @@ pub fn analysis_start_foreground(shared: State<'_, Shared>) -> R<String> {
 }
 
 #[tauri::command]
-pub fn set_loudness(app: AppHandle, shared: State<'_, Shared>, on: bool, level: f64) {
-    shared.lock().engine.set_loudness(on, level);
-    emit::state(&app, &shared);
-}
-
-#[tauri::command]
-pub fn set_equal_loudness(app: AppHandle, shared: State<'_, Shared>, on: bool) {
-    shared.lock().engine.set_equal_loudness(on);
-    emit::state(&app, &shared);
-}
-
-#[tauri::command]
-pub fn set_spectrum(app: AppHandle, shared: State<'_, Shared>, on: bool) {
-    {
-        let mut c = shared.lock();
-        c.engine.set_spectrum(on);
-        c.update_spectrum();
-    }
-    emit::state(&app, &shared);
-}
-
-#[tauri::command]
-pub fn set_look(app: AppHandle, shared: State<'_, Shared>, theme: String, wave: String) -> R<()> {
-    let t = match theme.as_str() {
-        "dark" => ThemeName::Dark,
-        "light" => ThemeName::Light,
-        "oled" => ThemeName::Oled,
-        _ => return Err("tema non valido".into()),
-    };
-    if !WAVES.iter().any(|w| w.name == wave) {
-        return Err("tema non valido".into());
-    }
-    shared
-        .lock()
-        .engine
-        .set_look(t == ThemeName::Light, t == ThemeName::Oled, &wave);
-    // icona della finestra, sfondo sotto la pagina e icona nell'area di notifica
-    crate::apply_look(&app, shared.inner());
-    emit::state(&app, &shared);
-    Ok(())
-}
-
-/// «Riporta su Predefinito»: un'app che suona direttamente sull'uscita vera (e in esclusiva non si
-/// sente) torna sull'uscita predefinita, cioè su MinimalEQ. Solo app segnalate dal motore.
-#[tauri::command]
-pub fn unpin_app(shared: State<'_, Shared>, app: String) -> R<()> {
-    let exe = str_ok(&app)?.to_lowercase();
-    let c = shared.lock();
-    if !c.engine.per_app().pinned.contains(&exe) {
-        return Err("app non fissata sull'uscita".into());
-    }
-    c.engine.unpin_app(&exe);
-    Ok(())
-}
-
-/// L'uscita su cui vuoi sentire l'audio, scelta dentro MinimalEQ.
-#[tauri::command]
-pub fn set_output(app: AppHandle, shared: State<'_, Shared>, id: String) -> R<()> {
-    let v = str_ok(&id)?.to_string();
-    {
-        let mut c = shared.lock();
-        // solo un'uscita collegata adesso, e mai il cavo: da lì l'audio tornerebbe su se stesso
-        let ok = c
-            .engine
-            .per_app()
-            .devices
-            .iter()
-            .any(|d| d.id == v && !d.name.to_lowercase().starts_with("cable "));
-        if !ok {
-            return Err("uscita non valida".into());
-        }
-        c.engine.set_output(v);
-    }
-    emit::state(&app, &shared);
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn set_autostart(app: AppHandle, shared: State<'_, Shared>, on: bool) -> R<()> {
+pub async fn set_autostart(shared: State<'_, Shared>, on: bool) -> R<()> {
     let core = shared.inner().clone();
     blocking(move || {
         let autostart = core.lock().platform.autostart.clone();
@@ -711,10 +492,8 @@ pub async fn set_autostart(app: AppHandle, shared: State<'_, Shared>, on: bool) 
         let now = autostart.get();
         {
             let mut c = core.lock();
-            c.engine.autostart = now;
-            c.touch();
+            c.engine.set_autostart(now);
         }
-        emit::state(&app, &core);
     })
     .await
 }
@@ -743,7 +522,7 @@ pub async fn backend_action(
             c.engine.evaluate(true);
             c.engine.refresh_backend();
         }
-        emit::state(&app, &core);
+        core.lock().touch();
         if ok {
             dialogs::info(
                 &core,
@@ -773,7 +552,7 @@ pub async fn setup_action(app: AppHandle, shared: State<'_, Shared>, id: SetupAc
             c.engine.evaluate(true);
             c.engine.refresh_backend();
         }
-        emit::state(&app, &core);
+        core.lock().touch();
     })
     .await
 }
@@ -835,26 +614,6 @@ pub fn analysis_stop(shared: State<'_, Shared>) {
     if let Some(an) = an {
         an.stop();
     }
-}
-
-#[tauri::command]
-pub fn analysis_create(
-    app: AppHandle,
-    shared: State<'_, Shared>,
-    name: String,
-    bands: serde_json::Value,
-    exe: String,
-) -> R<Option<String>> {
-    let n = clean_name(&name).ok_or("profilo non valido")?;
-    let Some(b) = clean_bands(&bands) else {
-        crate::overlay::note("profilo non creato: filtri non validi");
-        return Err("profilo non valido".into());
-    };
-    let a = clean_app(&exe).ok_or("profilo non valido")?;
-    let created = shared.lock().engine.create_from_analysis(&n, b, &a);
-    crate::overlay::note(&format!("profilo creato: {created} per {a}"));
-    emit::state(&app, &shared);
-    Ok(Some(created))
 }
 
 // ---------- aggiornamenti ----------

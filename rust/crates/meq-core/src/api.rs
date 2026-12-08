@@ -1,13 +1,16 @@
-//! Contratto tra il processo nativo e l'interfaccia: gli stessi nomi di campo di
-//! `rust/ui/shared/api.ts`, che l'interfaccia legge dall'altra parte del ponte.
+//! Contratto tra il processo nativo e l'interfaccia. I tipi qui sotto generano da soli i loro
+//! gemelli TypeScript (ts-rs, in `rust/ui/shared/gen`): non si scrivono a mano dall'altra parte.
 
 use crate::model::Settings;
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 // ---------- finestre di messaggio (disegnate dall'interfaccia, non quelle di Windows) ----------
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
 pub struct DialogRequest {
+    #[ts(type = "number")]
     pub id: u64,
     pub title: String,
     pub message: String,
@@ -19,8 +22,9 @@ pub struct DialogRequest {
 
 // ---------- analisi intelligente ----------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
+#[ts(export)]
 pub enum AnalysisGoal {
     Smart,
     Balanced,
@@ -30,10 +34,13 @@ pub enum AnalysisGoal {
     Playlist,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
 pub struct AnalysisProposal {
     /// 10 bande standard (31 Hz - 16 kHz): la correzione voluta, banda per banda
     pub gains: Vec<f64>,
+    /// l'obiettivo vero: con "smart" è quello riconosciuto, mai "smart" stesso
+    #[ts(type = "\"balanced\" | \"competitive\" | \"cinematic\" | \"playlist\"")]
     pub goal: AnalysisGoal,
     /// solo per "smart": cosa ha riconosciuto
     pub recognized: Option<String>,
@@ -44,8 +51,9 @@ pub struct AnalysisProposal {
     pub filters: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(tag = "state", rename_all = "lowercase")]
+#[ts(export)]
 pub enum AnalysisMsg {
     Listen {
         useful: f64,
@@ -58,22 +66,24 @@ pub enum AnalysisMsg {
     },
     Result {
         useful: f64,
-        /// chiavi: smart | balanced | competitive | cinematic
-        results: std::collections::BTreeMap<String, AnalysisProposal>,
+        /// un profilo per obiettivo (manca se non c'era abbastanza audio per quello)
+        results: std::collections::BTreeMap<AnalysisGoal, AnalysisProposal>,
     },
 }
 
 // ---------- configurazione guidata ----------
 
 /// L'unica cosa da installare è VB-CABLE: tutto il resto lo fa MinimalEQ da sé.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
+#[ts(export)]
 pub enum SetupActionId {
     InstallCable,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "lowercase")]
+#[ts(export)]
 pub enum SetupStepState {
     Done,
     Todo,
@@ -82,21 +92,24 @@ pub enum SetupStepState {
     Waiting,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "lowercase")]
+#[ts(export)]
 pub enum SetupStepId {
     Cable,
     /// l'EQ sta davvero suonando sull'uscita che usi
     Device,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
 pub struct SetupAction {
     pub id: SetupActionId,
     pub label: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
 pub struct SetupStep {
     pub id: SetupStepId,
     pub state: SetupStepState,
@@ -108,8 +121,9 @@ pub struct SetupStep {
     pub action: Option<SetupAction>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub struct SetupState {
     pub supported: bool,
     /// arrivato il primo controllo del sistema
@@ -118,6 +132,7 @@ pub struct SetupState {
     pub ready: bool,
     pub steps: Vec<SetupStep>,
     /// cresce quando l'app vuole mostrare la configurazione
+    #[ts(type = "number")]
     pub open_seq: u64,
 }
 
@@ -130,8 +145,9 @@ impl SetupState {
 
 // ---------- catalogo delle app installate (selettore) ----------
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub struct AppCatalogEntry {
     /// nome del file, minuscolo: la chiave usata dai profili
     pub exe: String,
@@ -145,53 +161,62 @@ pub struct AppCatalogEntry {
     pub icon: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub struct AppCatalog {
     pub supported: bool,
     pub apps: Vec<AppCatalogEntry>,
     pub error: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub struct AudioDevice {
     pub id: String,
     pub name: String,
     pub default: bool,
+    /// è un'uscita di VB-CABLE (`model::is_virtual_cable`): non si sceglie come uscita vera
+    pub cable: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub struct PerAppApp {
     pub app: String,
     pub channel: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
+#[ts(export)]
 pub enum SkipReason {
     Call,
     Mic,
     Split,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub struct SkippedApp {
     pub app: String,
     pub why: SkipReason,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "lowercase")]
+#[ts(export)]
 pub enum EngineMode {
     Shared,
     Exclusive,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub struct PerAppState {
     pub supported: bool,
     /// uscite audio attive
@@ -231,8 +256,9 @@ pub struct PerAppState {
     pub engine_fixed: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "kebab-case")]
+#[ts(export)]
 pub enum BackendKind {
     Ready,
     NeedsLink,
@@ -241,20 +267,23 @@ pub enum BackendKind {
     Error,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
+#[ts(export)]
 pub enum BackendActionId {
     Link,
     Download,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[ts(export)]
 pub struct BackendAction {
     pub id: BackendActionId,
     pub label: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[ts(export)]
 pub struct BackendStatus {
     pub kind: BackendKind,
     pub message: String,
@@ -268,12 +297,35 @@ impl BackendStatus {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+/// Un profilo con le sue regole già calcolate dal motore (glossario: «Vista del profilo»).
+/// L'interfaccia le mostra e non le ricalcola; i dati salvati restano in `settings.Profiles`.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ProfileView {
+    pub name: String,
+    /// il predefinito o un profilo pronto: curva bloccata, non si rinomina, non si esporta
+    pub locked: bool,
+    /// acceso: l'EQ non è in pausa e il profilo non è spento
+    pub enabled: bool,
+    /// sta suonando adesso: è quello attivo, o un'app che passa dal motore usa lui
+    pub playing: bool,
+    /// il preamp del profilo (glossario), quello che si mostra; il motore applica `chain_preamp`
+    pub preamp: f64,
+    /// si può eliminare: non bloccato, e non è l'ultimo
+    pub can_remove: bool,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub struct AppState {
     pub version: String,
+    #[ts(type = "\"win32\" | \"linux\" | \"darwin\" | \"other\"")]
     pub platform: &'static str,
     pub settings: Settings,
+    /// le regole di ogni profilo, nello stesso ordine di `settings.Profiles`
+    pub profiles: Vec<ProfileView>,
     /// profilo mostrato nell'editor
     pub selected: String,
     /// profilo applicato all'audio adesso
@@ -303,11 +355,17 @@ pub struct AppState {
     pub lang: crate::i18n::Lang,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+/// Una modifica a un profilo come arriva dalla pagina: bande e preamp si validano nel motore
+/// (`Action::Edit`), per questo restano JSON grezzo fino a lì
+#[derive(Debug, Clone, Default, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export, rename = "EditPatch")]
 pub struct EditPatchRaw {
+    #[ts(optional, as = "Option<Vec<crate::model::Band>>")]
     pub bands: Option<serde_json::Value>,
+    #[ts(optional, as = "Option<f64>")]
     pub preamp: Option<serde_json::Value>,
+    #[ts(optional)]
     pub auto_preamp: Option<bool>,
 }
 

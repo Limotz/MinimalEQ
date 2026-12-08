@@ -82,18 +82,19 @@ impl Core {
 
     pub fn state(&self) -> AppState {
         let e = &self.engine;
-        let settings = e.s.clone();
+        let per_app = e.per_app();
         AppState {
             version: env!("CARGO_PKG_VERSION").to_string(),
             platform: PLATFORM,
-            settings,
+            settings: e.settings().clone(),
+            profiles: e.profile_views(&per_app),
             selected: e.selected_profile().name.clone(),
-            active: e.active.clone(),
+            active: e.active().to_string(),
             status_text: e.status_text(),
-            backend: e.backend_status.clone(),
-            autostart: e.autostart,
+            backend: e.backend_status().clone(),
+            autostart: e.autostart(),
             app_hint: self.app_hint.clone(),
-            per_app: e.per_app(),
+            per_app,
             setup: self.setup_state(),
             dirty: e.dirty(),
             analysis: self.platform.analysis.is_some(),
@@ -115,7 +116,7 @@ impl Core {
     pub fn update_spectrum(&self) {
         let Some(spec) = self.platform.spectrum.as_ref() else { return };
         let e = &self.engine;
-        let on = e.s.spectrum && self.window_visible && !self.window_minimized;
+        let on = e.settings().spectrum && self.window_visible && !self.window_minimized;
         spec.set_active(on);
         // motore nuovo attivo: un profilo con app mostra lo spettro delle sole sue app
         let p = e.selected_profile();
@@ -125,7 +126,7 @@ impl Core {
             && st.mode == meq_core::api::EngineMode::Exclusive
             && st.fallback.is_none()
             && !p.apps.is_empty()
-            && p.name != e.s.default_profile;
+            && p.name != e.settings().default_profile;
         spec.set_channel(if own { Some(p.name.as_str()) } else { None });
     }
 

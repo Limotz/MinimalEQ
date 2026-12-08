@@ -7,13 +7,15 @@
 //! Il registro (`engine.log`) resta in italiano: serve a noi, non a chi usa l'app.
 
 use serde::Serialize;
+use ts_rs::TS;
 use std::collections::HashMap;
 use std::fmt::Display;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "lowercase")]
+#[ts(export)]
 pub enum Lang {
     It,
     En,

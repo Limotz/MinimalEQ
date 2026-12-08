@@ -75,9 +75,7 @@ fn load_lead() -> (i64, i64) {
     (v.next().unwrap_or(0), v.next().unwrap_or(0))
 }
 
-fn is_cable(name: &str) -> bool {
-    name.to_lowercase().contains("vb-audio virtual cable") || name.to_lowercase().starts_with("cable ")
-}
+use meq_core::model::is_virtual_cable as is_cable;
 
 impl NativeEngine {
     pub fn new(exe: PathBuf) -> Arc<Self> {
@@ -955,10 +953,14 @@ impl Control {
             devices: self
                 .last_outs
                 .iter()
-                .map(|id| AudioDevice {
-                    id: id.clone(),
-                    name: self.name(id),
-                    default: Some(id) == self.cable_id.as_ref() && self.saved.is_some(),
+                .map(|id| {
+                    let name = self.name(id);
+                    AudioDevice {
+                        id: id.clone(),
+                        cable: is_cable(&name),
+                        name,
+                        default: Some(id) == self.cable_id.as_ref() && self.saved.is_some(),
+                    }
                 })
                 .collect(),
             running,
