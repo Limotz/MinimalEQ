@@ -11,15 +11,17 @@
   src: url(fonts/quicksand-latin-wght-normal.woff2) format("woff2-variations");
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
+/* Colori di stato (--ok, --warn, --err) fissi in ogni tema e diversi da quelli delle onde: un avviso o
+   un errore non si confondono mai con un elemento normale, qualunque colore delle onde sia scelto */
 :root, [data-theme="dark"] {
   --bg: #121214; --side: #18181b; --card: #202025; --hover: #2e2e36; --line: #2c2c33;
-  --text: #ededf0; --sub: #8b8b95; --ok: #3ddc84; --accent: #ff6a3d; --knob: #ffffff;
+  --text: #ededf0; --sub: #8b8b95; --ok: #3ddc84; --err: #ff5c61; --warn: #f5a524; --knob: #ffffff;
   --shadow: 0 12px 32px rgba(0, 0, 0, .45);
   color-scheme: dark;
 }
 [data-theme="light"] {
   --bg: #f6f6f8; --side: #ececf0; --card: #ffffff; --hover: #d6d6de; --line: #dedee4;
-  --text: #18181c; --sub: #6c6c76; --ok: #16a34a;
+  --text: #18181c; --sub: #6c6c76; --ok: #16a34a; --err: #dc2626; --warn: #b45309;
   --shadow: 0 12px 32px rgba(20, 20, 30, .14);
   color-scheme: light;
 }
@@ -29,7 +31,14 @@
   --shadow: 0 12px 32px rgba(0, 0, 0, .7);
   color-scheme: dark;
 }
-:root { --wave: #ff6a3d; --wave-soft: rgba(255, 106, 61, .15); --pad: 26px; --danger: #e5484d; }
+/* Colore delle onde: lo imposta l'app (applyLook) secondo la scelta; questi sono i valori dell'Arancione.
+   --wave per le onde e i dettagli, --wave-fill e --on-wave per i pulsanti pieni e il loro testo
+   (contrasto sempre ≥ 4,5: vedi waveColors in shared/model.ts) */
+:root {
+  --wave: #ff6a3d; --wave-soft: rgba(255, 106, 61, .15); --wave-fill: #ff6a3d; --on-wave: #121214;
+  --wave-fill-hover: color-mix(in srgb, var(--wave-fill) 90%, var(--on-wave));
+  --pad: 26px; --danger: #c9373c;
+}
 
 /* ---------- finestre di messaggio (stile essenziale) ---------- */
 .msg-overlay {
@@ -53,8 +62,8 @@
 }
 .msg-btn:active { transform: scale(.97); }
 .msg-btn:hover { background: color-mix(in srgb, var(--hover) 80%, var(--text)); }
-.msg-btn.primary { background: var(--wave); color: #fff; font-weight: 600; }
-.msg-btn.primary:hover { background: color-mix(in srgb, var(--wave) 85%, #fff); }
+.msg-btn.primary { background: var(--wave-fill); color: var(--on-wave); font-weight: 600; }
+.msg-btn.primary:hover { background: var(--wave-fill-hover); }
 .msg-btn.danger { background: var(--danger); color: #fff; font-weight: 600; }
 .msg-btn.danger:hover { background: color-mix(in srgb, var(--danger) 85%, #fff); }
 
@@ -141,8 +150,8 @@ button { cursor: pointer; }
 .icon-btn:hover:not(:disabled) { background: var(--hover); }
 .icon-btn:active:not(:disabled) { transform: scale(.94); }
 .icon-btn:disabled { opacity: .35; cursor: default; }
-.icon-btn.save:not(:disabled) { background: var(--wave); color: #fff; box-shadow: 0 0 0 3px color-mix(in srgb, var(--wave) 22%, transparent); }
-.icon-btn.save:hover:not(:disabled) { background: color-mix(in srgb, var(--wave) 85%, #fff); }
+.icon-btn.save:not(:disabled) { background: var(--wave-fill); color: var(--on-wave); box-shadow: 0 0 0 3px color-mix(in srgb, var(--wave) 22%, transparent); }
+.icon-btn.save:hover:not(:disabled) { background: var(--wave-fill-hover); }
 .engine-note {
   margin: -4px 0 10px;
   padding: 7px 11px;
@@ -150,8 +159,8 @@ button { cursor: pointer; }
   font-size: 12.5px;
   line-height: 1.4;
   color: var(--text);
-  background: color-mix(in srgb, #eab308 14%, transparent);
-  border: 1px solid color-mix(in srgb, #eab308 38%, transparent);
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--warn) 38%, transparent);
   animation: rise .18s cubic-bezier(.2, .8, .3, 1);
 }
 
@@ -184,7 +193,7 @@ button { cursor: pointer; }
 }
 /* non sta equalizzando e bisogna saperlo */
 .status[data-state="warn"]::before {
-  background: #eab308; box-shadow: 0 0 0 3px color-mix(in srgb, #eab308 20%, transparent);
+  background: var(--warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 20%, transparent);
 }
 .status[data-state="warn"] { color: var(--text); }
 @keyframes statusPulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
@@ -220,7 +229,7 @@ button { cursor: pointer; }
   transition: background-color .12s, color .12s, border-color .12s;
 }
 .ab-btn:hover { color: var(--text); border-color: var(--sub); }
-.ab-btn[aria-pressed="true"] { color: #fff; background: var(--wave); border-color: var(--wave); }
+.ab-btn[aria-pressed="true"] { color: var(--on-wave); background: var(--wave-fill); border-color: var(--wave-fill); }
 /* I gesti del grafico: quattro pill invece di una riga di istruzioni tagliata a metà. Mentre
    lavori sulla curva si fanno da parte: hai già capito come si fa. */
 .hint { margin: 10px 0 0 2px; min-height: 24px; transition: opacity .2s; }
@@ -292,9 +301,9 @@ body.dragging .hint { opacity: .3; }
 #footer[data-state="none"]::before, #footer:empty::before { display: none; }
 #footer[data-state="ok"] { color: var(--ok); }
 #footer[data-state="ok"]::before { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 18%, transparent); }
-#footer[data-state="err"] { color: var(--accent); }
-#footer[data-state="err"]::before { background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent); }
-#footer[data-state="warn"]::before { background: #eab308; box-shadow: 0 0 0 3px color-mix(in srgb, #eab308 20%, transparent); }
+#footer[data-state="err"] { color: var(--err); }
+#footer[data-state="err"]::before { background: var(--err); box-shadow: 0 0 0 3px color-mix(in srgb, var(--err) 20%, transparent); }
+#footer[data-state="warn"]::before { background: var(--warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 20%, transparent); }
 #footer[data-state="wait"]::before { animation: statusPulse 1.4s ease-in-out infinite; }
 #backendBtn { width: 230px; }
 
@@ -315,8 +324,8 @@ body.dragging .hint { opacity: .3; }
 .pill-text { overflow: hidden; text-overflow: ellipsis; }
 .pill.on { color: var(--wave); background: color-mix(in srgb, var(--wave) 14%, transparent); }
 .pill.ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
-.pill.warn { color: #eab308; background: color-mix(in srgb, #eab308 15%, transparent); }
-.pill.err { color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, transparent); }
+.pill.warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 15%, transparent); }
+.pill.err { color: var(--err); background: color-mix(in srgb, var(--err) 15%, transparent); }
 /* fila di pill che va a capo da sola */
 .pills { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 
@@ -349,7 +358,7 @@ body.dragging .hint { opacity: .3; }
 .keys-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .keys-btn { min-width: 64px; padding: 3px 8px; border-radius: 6px; border: 1px solid var(--line, rgba(255,255,255,.18)); background: transparent; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
 .keys-btn.wait { border-color: var(--wave); color: var(--wave); }
-.keys-err { color: #eab308; font-size: 11.5px; min-height: 0; white-space: normal; }
+.keys-err { color: var(--warn); font-size: 11.5px; min-height: 0; white-space: normal; }
 
 /* menu del tipo di filtro (tasto destro su un punto del grafico): stretto, vicino al mouse */
 .band-menu { width: 190px; z-index: 30; }
@@ -412,7 +421,7 @@ body.dragging .hint { opacity: .3; }
 .settings-toggle { padding: 6px 14px 10px; }
 .toggle.disabled { opacity: .45; cursor: default; }
 .panel-note { margin: 4px 14px 8px; color: var(--sub); font-size: 11.5px; line-height: 1.4; white-space: normal; }
-.panel-note.warn { color: #eab308; }
+.panel-note.warn { color: var(--warn); }
 .panel .opt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .swatches { display: flex; justify-content: space-between; padding: 2px 10px 10px; }
 .swatch { width: 30px; height: 30px; border-radius: 50%; border: 2px solid transparent; background: transparent; padding: 4px; }
@@ -421,9 +430,9 @@ body.dragging .hint { opacity: .3; }
 .swatch.sel { border-color: var(--text); }
 
 /* ---------- configurazione guidata ---------- */
-.btn.primary { background: var(--wave); color: #fff; font-weight: 600; }
-.btn.primary:hover { background: color-mix(in srgb, var(--wave) 85%, #fff); }
-.btn.primary:active { background: color-mix(in srgb, var(--wave) 80%, #000); }
+.btn.primary { background: var(--wave-fill); color: var(--on-wave); font-weight: 600; }
+.btn.primary:hover { background: var(--wave-fill-hover); }
+.btn.primary:active { background: color-mix(in srgb, var(--wave-fill) 82%, #000); }
 .btn:disabled { opacity: .5; cursor: default; }
 .linkbtn { border: 0; background: none; padding: 0; color: var(--wave); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; font-size: inherit; }
 
@@ -451,7 +460,7 @@ body.dragging .hint { opacity: .3; }
 .badge { width: 28px; height: 28px; flex: none; border-radius: 50%; display: grid; place-items: center; font-size: 12.5px; font-weight: 700; background: var(--hover); color: var(--sub); }
 .sstep.done .badge { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
 .sstep.todo .badge { background: color-mix(in srgb, var(--wave) 20%, transparent); color: var(--wave); }
-.sstep.error .badge { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent); }
+.sstep.error .badge { background: color-mix(in srgb, var(--err) 20%, transparent); color: var(--err); }
 .badge svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 .sstep.busy .badge { background: transparent; border: 2.5px solid var(--hover); border-top-color: var(--wave); animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -459,7 +468,7 @@ body.dragging .hint { opacity: .3; }
 .stitle { font-weight: 600; font-size: 13.5px; display: flex; align-items: center; gap: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stag { font-weight: 500; font-size: 10.5px; letter-spacing: .03em; color: var(--sub); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; }
 .sdetail { margin-top: 3px; color: var(--sub); font-size: 12px; line-height: 1.4; }
-.sstep.error .sdetail { color: var(--accent); }
+.sstep.error .sdetail { color: var(--err); }
 .sbar { margin-top: 8px; height: 4px; border-radius: 2px; background: var(--hover); overflow: hidden; }
 .sbar span { display: block; height: 100%; background: var(--wave); border-radius: 2px; transition: width .2s; }
 .sstep .btn { flex: none; min-width: 96px; }
@@ -509,7 +518,7 @@ body.dragging .hint { opacity: .3; }
   width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round;
 }
 .an-step.now { color: var(--wave); background: color-mix(in srgb, var(--wave) 14%, transparent); }
-.an-step.now .an-step-badge { background: var(--wave); color: #fff; }
+.an-step.now .an-step-badge { background: var(--wave-fill); color: var(--on-wave); }
 .an-step.done { color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); }
 .an-step.done .an-step-badge { background: color-mix(in srgb, var(--ok) 22%, transparent); color: var(--ok); }
 
@@ -553,12 +562,12 @@ body.dragging .hint { opacity: .3; }
   display: flex; align-items: flex-start; gap: 9px; margin: 0 0 12px;
   padding: 10px 12px; border-radius: 10px; font-size: 12.5px; line-height: 1.4;
   color: var(--text);
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--accent) 34%, transparent);
+  background: color-mix(in srgb, var(--err) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--err) 34%, transparent);
   animation: rise .18s cubic-bezier(.2, .8, .3, 1);
 }
 .an-error svg {
-  width: 16px; height: 16px; flex: none; margin-top: 1px; color: var(--accent);
+  width: 16px; height: 16px; flex: none; margin-top: 1px; color: var(--err);
   fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round;
 }
 .an-opt {
@@ -640,7 +649,7 @@ body.dragging .hint { opacity: .3; }
 .pick-tag.live { background: var(--wave-soft); color: var(--wave); }
 .pick-tag.here { background: none; color: var(--ok); }
 .pick-note { margin: 0; padding: 14px 10px; color: var(--sub); font-size: 12.5px; line-height: 1.45; }
-.pick-note.err { color: var(--accent); }
+.pick-note.err { color: var(--err); }
 .pick-foot { margin-top: 14px; }
 .pick-foot .btn { min-width: 120px; height: 34px; }
 .pick-foot .btn:not(.primary) { background: var(--hover); }

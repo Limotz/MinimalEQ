@@ -112,6 +112,29 @@ export const WAVES: ReadonlyArray<{ name: string; rgb: [number, number, number] 
   { name: 'Giallo', rgb: [234, 179, 8] },
 ];
 
+type Rgb = readonly number[];
+
+const hex = (c: Rgb) => '#' + c.map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
+
+/** luminanza relativa di un colore sRGB (WCAG): 0 = nero, 1 = bianco */
+function luminance([r, g, b]: Rgb): number {
+  const lin = (c: number) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+/** I colori CSS di un colore delle onde: le onde del grafico (`wave`) e i pulsanti pieni
+ *  (`fill`) con il loro testo (`onFill`), che deve leggersi con contrasto ≥ 4,5 (WCAG AA).
+ *  Sui colori chiari (Arancione, Ciano, Verde, Giallo) testo scuro; sugli altri testo bianco
+ *  su una tinta più profonda del 20%. Con tutti gli 8 colori il contrasto sta tra 5,2 e 9,8. */
+export function waveColors(rgb: Rgb): { wave: string; fill: string; onFill: string } {
+  const light = luminance(rgb) > 0.3;
+  return {
+    wave: hex(rgb),
+    fill: hex(light ? rgb : rgb.map(v => v * 0.8)),
+    onFill: light ? '#121214' : '#ffffff',
+  };
+}
+
 export type ThemeName = 'dark' | 'light' | 'oled';
 
 export function themeOf(s: Pick<Settings, 'Light' | 'Oled'>): ThemeName {

@@ -9,6 +9,7 @@ use super::wasapi::{self, Com};
 use crate::excl::dsp::{Crossfeed, EqState, FilterSet, Limiter, Resampler};
 use crate::excl::log;
 use crate::excl::ring::Track;
+use crate::windows::spectrum::Feed;
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
@@ -351,6 +352,51 @@ impl AppCorr {
     }
 }
 
+/// Spettro di un solo profilo (scelto nella finestra): l'audio delle sue app passato per il
+/// profilo di base, invece di tutto il suono che senti
+struct ProfileSpectrum {
+    eq: EqState,
+    /// il profilo scelto (None = tutto il suono) e la versione della scelta già letta
+    name: Option<String>,
+    ver: u64,
+    /// in questo giro lo spettro mostra il profilo (ha l'audio delle sue app)
+    fed: bool,
+}
+
+impl ProfileSpectrum {
+    fn new() -> Self {
+        Self { eq: EqState::new(), name: None, ver: u64::MAX, fed: false }
+    }
+
+    /// Decide il giro: lo spettro mostra il profilo se è acceso, un profilo è scelto e almeno una
+    /// sua app ha la cattura pronta. Appena partita il motore la aggancia in un paio di secondi:
+    /// intanto si mostra tutto il suono, non il vuoto
+    fn select(&mut self, fd: &Feed, plan: &Plan, apps: &[Arc<Track>]) -> bool {
+        let on = fd.active.load(Ordering::Relaxed);
+        // si legge il nome solo se la scelta è cambiata
+        let v = fd.channel_ver.load(Ordering::Acquire);
+        if on && v != self.ver {
+            if let Some(c) = fd.channel() {
+                self.name = c;
+                self.ver = v;
+                self.eq.reset();
+            }
+        }
+        let fed = on && apps.iter().any(|c| c.head() >= 0 && self.has(plan, &c.exe));
+        // si riparte da zero quando l'audio delle app arriva (prima c'era tutto il suono)
+        if fed && !self.fed {
+            self.eq.reset();
+        }
+        self.fed = fed;
+        fed
+    }
+
+    /// l'app `exe` è del profilo scelto
+    fn has(&self, plan: &Plan, exe: &str) -> bool {
+        self.name.as_deref().is_some_and(|ch| plan.chan.get(exe).is_some_and(|s| s == ch))
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 unsafe fn mix_loop(
     sh: &Shared,
@@ -372,9 +418,7 @@ unsafe fn mix_loop(
     // spettro di un solo profilo: le sue app (EQ compreso) e l'originale prima della correzione
     let mut chmix = vec![0f32; cap * 2];
     let mut raw = vec![0f32; cap * 2];
-    let mut spec_eq = EqState::new();
-    let mut spec_name: Option<String> = None;
-    let mut spec_ver = u64::MAX;
+    let mut pspec = ProfileSpectrum::new();
     let fd = crate::windows::spectrum::feed();
     let mut outb = vec![0f32; frames * 2];
     let mut rs = Resampler::new(frames);
@@ -616,6 +660,9 @@ unsafe fn mix_loop(
                 ratio = 1.0 + (err * 1e-5 + drift).clamp(-0.015, 0.015);
             }
         }
+        // lo spettro di un profilo ha ricevuto in questo giro l'audio delle sue app (altrimenti
+        // riceve tutto il suono, in fondo al giro)
+        let mut spec_fed = false;
         if silent {
             // dall'ultimo campione suonato a zero, senza salto (un taglio netto = graffio)
             for i in 0..frames {
@@ -645,20 +692,8 @@ unsafe fn mix_loop(
                     }
                 }
                 super::rec::push(super::rec::TUTTO, master.rate, mix);
-                // spettro di un solo profilo (scelto nella finestra): si legge il nome solo se è cambiato
-                let spec_on = fd.active.load(Ordering::Relaxed);
-                if spec_on {
-                    let v = fd.channel_ver.load(Ordering::Acquire);
-                    if v != spec_ver {
-                        if let Some(c) = fd.channel() {
-                            spec_name = c;
-                            spec_ver = v;
-                            spec_eq.reset();
-                        }
-                    }
-                }
-                let spec_ch = if spec_on { spec_name.as_deref() } else { None };
-                if spec_ch.is_some() {
+                spec_fed = pspec.select(fd, &plan, &apps);
+                if spec_fed {
                     chmix[..take * 2].fill(0.0);
                 }
                 for c in apps.iter() {
@@ -666,7 +701,7 @@ unsafe fn mix_loop(
                         continue;
                     }
                     let Some(cf) = plan.corr.get(&c.exe) else { continue };
-                    let spec = spec_ch.is_some() && plan.chan.get(&c.exe).map(|s| s.as_str()) == spec_ch;
+                    let spec = spec_fed && pspec.has(&plan, &c.exe);
                     let slot = match corr.iter().position(|a| a.pid == c.pid) {
                         Some(i) => i,
                         None => {
@@ -743,8 +778,8 @@ unsafe fn mix_loop(
                     }
                     ac.w = if on { (w0 + fade_step * take as f32).min(1.0) } else { (w0 - fade_step * take as f32).max(0.0) };
                 }
-                if spec_ch.is_some() {
-                    spec_eq.run(&plan.base, &mut chmix[..take * 2], take);
+                if spec_fed {
+                    pspec.eq.run(&plan.base, &mut chmix[..take * 2], take);
                     fd.push_stereo(&chmix[..take * 2], take, master.rate);
                 }
                 base_eq.run(&plan.base, mix, take);
@@ -764,7 +799,7 @@ unsafe fn mix_loop(
         }
         super::rec::push(super::rec::USCITA, f.rate, &outb[..frames * 2]);
         // spettro di tutto quello che senti: il suono finale (prima del volume)
-        if fd.active.load(Ordering::Relaxed) && spec_name.is_none() {
+        if fd.active.load(Ordering::Relaxed) && !spec_fed {
             fd.push_stereo(&outb, frames, f.rate);
         }
         last_l = outb[frames * 2 - 2];

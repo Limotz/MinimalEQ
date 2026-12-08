@@ -1,6 +1,6 @@
 // Interfaccia di MinimalEQ. Nessun accesso a Node: parla col processo principale solo tramite window.meq.
 import type { AppState, MeqApi, UpdateState } from '../shared/api';
-import { appProfile, DEFAULT_Q, LIMITS, themeOf, waveOf, WAVES, type Band, type HotKeys, type Profile, type ThemeName } from '../shared/model';
+import { appProfile, DEFAULT_Q, LIMITS, themeOf, waveColors, waveOf, WAVES, type Band, type HotKeys, type Profile, type ThemeName } from '../shared/model';
 import { fmtGain, profilePreamp } from '../shared/dsp';
 import { fatigueWarning } from '../shared/zones';
 import { untouchedFromAnalysis } from './fromAnalysis';
@@ -74,8 +74,10 @@ function openAnalysis(): void {
 function applyLook(): void {
   const root = document.documentElement;
   root.dataset.theme = themeOf(st.settings);
-  const rgb = WAVES.find(w => w.name === waveOf(st.settings))!.rgb;
-  root.style.setProperty('--wave', '#' + rgb.map(v => v.toString(16).padStart(2, '0')).join(''));
+  const c = waveColors(WAVES.find(w => w.name === waveOf(st.settings))!.rgb);
+  root.style.setProperty('--wave', c.wave);
+  root.style.setProperty('--wave-fill', c.fill);
+  root.style.setProperty('--on-wave', c.onFill);
   graph.refreshColors();
   if (analysis.open) analysis.refreshColors();
 }
