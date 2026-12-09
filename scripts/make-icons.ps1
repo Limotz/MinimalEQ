@@ -1,5 +1,6 @@
-# Genera le icone di MinimalEQ (stesso disegno della versione 1.x): una per colore delle onde.
-#   resources/icons/tray-<colore>.png (16 px), tray-<colore>@2x.png (32 px), window-<colore>.png (256 px)
+# Genera le icone di MinimalEQ (stesso disegno della versione 1.x). Il logo è sempre arancione,
+# qualunque colore delle onde si scelga (LOGO_COLOR in rust/src-tauri/src/lib.rs):
+#   resources/icons/tray-arancione.png (16 px), tray-arancione@2x.png (32 px), window-arancione.png (256 px)
 #   resources/icon.png (512 px, arancione) per Linux/macOS; resources/icon.ico viene da MinimalEQ.ico
 Add-Type -AssemblyName System.Drawing
 $ErrorActionPreference = 'Stop'
@@ -7,10 +8,7 @@ $root = Split-Path $PSScriptRoot -Parent
 $out = Join-Path $root 'resources\icons'
 New-Item -ItemType Directory -Force $out | Out-Null
 
-$waves = [ordered]@{
-  arancione = @(255,106,61); rosso = @(235,64,80); rosa = @(236,72,153); viola = @(139,92,246)
-  blu = @(59,130,246); ciano = @(20,184,206); verde = @(34,197,94); giallo = @(234,179,8)
-}
+$waves = [ordered]@{ arancione = @(255,106,61) }
 
 function Draw-Logo([int]$s, [int[]]$rgb, [string]$file) {
   $bmp = New-Object System.Drawing.Bitmap $s, $s

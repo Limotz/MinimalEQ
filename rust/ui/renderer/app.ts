@@ -377,7 +377,9 @@ function renderChips(): void {
       b.classList.add('paused');
       b.appendChild(el('span', 'chip-tag', t(SKIP_TAG[skip])));
     }
-    b.appendChild(el('span', 'x', '✕'));
+    const x = el('span', 'x');
+    x.appendChild(svgIcon(ICONS.x));
+    b.appendChild(x);
     b.addEventListener('click', () => void meq.removeApp(sel.Name, app));
     box.appendChild(b);
   }
@@ -523,7 +525,9 @@ function renderSetup(): void {
   $('vbLink').parentElement!.hidden = !s.steps.some(x => x.id === 'cable');
   const sum = $('setupSummary');
   const busy = s.steps.some(x => x.state === 'busy');
-  sum.textContent = s.ready ? `●  ${t('Tutto pronto: l\'EQ è attivo su tutto l\'audio.')}` : busy ? t('Un momento…') : '';
+  sum.replaceChildren();
+  if (s.ready) sum.append(svgIcon(ICONS.check), document.createTextNode(t('Tutto pronto: l\'EQ è attivo su tutto l\'audio.')));
+  else if (busy) sum.textContent = t('Un momento…');
   sum.className = 'setup-summary' + (s.ready ? ' ok' : '');
   $('setupClose').textContent = s.ready ? t('Fatto') : t('Più tardi');
   // controllo all'avvio andato bene: si vede un attimo "Tutto pronto" e si chiude
@@ -1044,7 +1048,11 @@ function pickRow(group: HTMLElement, label: string, selected: boolean, onClick: 
   const b = el('button', 'set-row set-pick' + (selected ? ' sel' : ''));
   b.type = 'button';
   b.appendChild(el('span', 'set-lbl', label));
-  if (mark) b.appendChild(el('span', 'check', '✓'));
+  if (mark) {
+    const c = el('span', 'check');
+    c.appendChild(svgIcon(ICONS.check));
+    b.appendChild(c);
+  }
   if (onClick) b.addEventListener('click', onClick);
   else b.disabled = true;
   group.appendChild(b);

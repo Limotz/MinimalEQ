@@ -292,7 +292,8 @@ body.dragging .hint, body.hint-quiet.dragging .graph-card:hover ~ .hint { opacit
 .chip-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chip:hover { background: var(--hover); }
 .chip:active { transform: scale(.97); }
-.chip .x { color: var(--sub); font-size: 11px; transition: color .12s; }
+.chip .x { color: var(--sub); display: grid; place-items: center; transition: color .12s; }
+.chip .x svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .chip:hover .x { color: var(--text); }
 
 .footer { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 8px; min-height: 34px; }
@@ -460,7 +461,8 @@ body.dragging .hint, body.hint-quiet.dragging .graph-card:hover ~ .hint { opacit
 
 .setup-credit { margin: 14px 2px 0; color: var(--sub); font-size: 11px; line-height: 1.45; }
 .setup-foot { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 18px; }
-.setup-summary { color: var(--sub); font-size: 12px; }
+.setup-summary { color: var(--sub); font-size: 12px; display: flex; align-items: center; gap: 7px; }
+.setup-summary svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .setup-summary.ok { color: var(--ok); }
 #setupClose { min-width: 120px; }
 
@@ -800,7 +802,8 @@ label.set-row { cursor: pointer; }
 .set-pick .set-lbl { font-weight: 500; }
 .set-pick.sel .set-lbl { font-weight: 600; }
 .set-pick:disabled { cursor: default; }
-.set-pick .check { color: var(--wave); font-weight: 700; flex: none; }
+.set-pick .check { color: var(--wave); flex: none; display: grid; place-items: center; }
+.set-pick .check svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .set-pick .pill { flex: none; }
 .set-btn { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 12px; background: var(--hover); font-size: 12.5px; font-weight: 600; flex: none; }
 .set-btn:hover { background: color-mix(in srgb, var(--hover) 80%, var(--text)); }
