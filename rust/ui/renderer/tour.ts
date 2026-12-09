@@ -117,7 +117,7 @@ const STEPS: Step[] = [
   },
   {
     // le impostazioni si aprono davvero, sulla sezione dei giochi: si vede dove sono i tasti
-    target: () => $('settingsPanel'),
+    target: () => document.querySelector<HTMLElement>('#settingsPanel .set-sheet') ?? $('settingsPanel'),
     opens: 'games',
     title: 'Giochi e tasti rapidi',
     text: s => t('In gioco: {panel} apre il menu dell\'overlay, {start} avvia l\'analisi, {cycle} passa al profilo successivo. Qui cambi i tasti e accendi o spegni l\'indicatore sopra i giochi.', {

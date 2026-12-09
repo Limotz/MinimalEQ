@@ -1,4 +1,4 @@
-//! Icona nell'area di notifica, con il menu dei profili: l'icona segue il colore delle onde
+//! Icona nell'area di notifica, con il menu dei profili: l'icona è sempre arancione (`LOGO_COLOR` in lib.rs)
 //! scelto nel tema.
 //!
 //! Il menu si costruisce UNA VOLTA SOLA, all'avvio. Dopo si cambiano solo i segni di spunta e le
@@ -10,7 +10,6 @@
 use crate::core::Shared;
 use crate::{resources, show_main};
 use meq_core::i18n::t;
-use meq_core::model::wave_of;
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
@@ -102,7 +101,7 @@ fn snapshot(shared: &Shared) -> Shown {
     Shown {
         // Windows taglia il suggerimento a 64 caratteri
         tip: tip.chars().take(63).collect(),
-        wave: wave_of(e.settings()).to_string(),
+        wave: crate::LOGO_COLOR.to_string(),
         profiles: e.settings().profiles.iter().map(|p| p.name.clone()).collect(),
         active: e.active().to_string(),
         auto: e.settings().auto_switch,

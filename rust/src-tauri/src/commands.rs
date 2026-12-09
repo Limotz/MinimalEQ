@@ -558,7 +558,6 @@ pub async fn setup_action(app: AppHandle, shared: State<'_, Shared>, id: SetupAc
 }
 
 /// La pagina Ko-fi delle donazioni (MinimalEQ è gratis)
-// DA CONFERMARE: il nome della pagina Ko-fi dell'autore, prima di pubblicare
 const DONATE_URL: &str = "https://ko-fi.com/minimaleq";
 
 #[tauri::command]
@@ -567,6 +566,9 @@ pub fn open_link(app: AppHandle, id: String) -> R<()> {
         "vb-cable" => crate::open_link_safe(&app, "https://vb-audio.com/Cable/"),
         "autoeq" => crate::open_link_safe(&app, "https://autoeq.app/"),
         "donate" => crate::open_link_safe(&app, DONATE_URL),
+        // la recensione sul Microsoft Store: l'indirizzo c'è solo quando l'app è pubblicata
+        // (finché STORE_REVIEW in donate.ts è false l'interfaccia non la propone)
+        "review" => return Err("MinimalEQ non è ancora sul Microsoft Store".into()),
         _ => return Err("indirizzo non valido".into()),
     }
     Ok(())

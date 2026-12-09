@@ -84,12 +84,11 @@
     <!-- i gesti del grafico: pill riempite dall'interfaccia (icona + due parole) -->
     <div class="hint pills" id="hint"></div>
 
-    <section class="pre-row">
-      <span id="preLabel" class="pre-label"></span>
+    <section class="pre-row" aria-label="Preamp">
       <label class="toggle" title="Abbassa il volume quanto basta per non distorcere quando alzi delle bande"><input type="checkbox" id="tAutoPre"><span class="track"></span>Preamp automatico</label>
       <div class="num" id="preWrap">
-        <input id="preNum" inputmode="decimal" aria-label="Preamp in dB">
-        <div class="steps"><button id="preUp" tabindex="-1" aria-label="Aumenta">▴</button><button id="preDown" tabindex="-1" aria-label="Diminuisci">▾</button></div>
+        <input id="preNum" inputmode="decimal" aria-label="Preamp in dB"><span class="num-unit" aria-hidden="true">dB</span>
+        <div class="steps"><button id="preUp" tabindex="-1" aria-label="Aumenta"><svg viewBox="0 0 10 6" aria-hidden="true"><path d="M1 5 5 1 9 5"/></svg></button><button id="preDown" tabindex="-1" aria-label="Diminuisci"><svg viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1 5 5 9 1"/></svg></button></div>
       </div>
     </section>
 
@@ -106,7 +105,25 @@
   </main>
 
   <div id="profilePanel" class="panel" hidden role="menu"></div>
-  <div id="settingsPanel" class="panel" hidden></div>
+  <!-- impostazioni: una finestra al centro, categorie a sinistra e contenuto a destra (app.ts) -->
+  <div id="settingsPanel" class="set-overlay" hidden>
+    <section class="set-sheet" role="dialog" aria-modal="true" aria-labelledby="setTitle">
+      <nav id="setNav" class="set-nav"></nav>
+      <div id="setMain" class="set-main"></div>
+      <button id="setClose" class="set-close" type="button" aria-label="Chiudi" title="Chiudi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </section>
+  </div>
+  <!-- «Supporta MinimalEQ!»: ogni tanto, con le regole di donate.ts -->
+  <div id="supportAsk" class="msg-overlay" hidden>
+    <section class="msg-card support-card" role="alertdialog" aria-modal="true" aria-labelledby="supTitle" aria-describedby="supText">
+      <div class="support-head"><svg class="support-logo" viewBox="0 0 32 32" aria-hidden="true"><rect x="1" y="1" width="30" height="30" rx="8" class="logo-bg"/><path class="logo-wave" d="M5 19 C7.5 15.5 8 12 10 12 S13 21 15 21 S19 9 21 9 S25 14 27 16"/></svg><h2 id="supTitle" class="support-title">Supporta MinimalEQ!</h2></div>
+      <p id="supText" class="support-text"></p>
+      <p class="support-text">Nessuna pressione: puoi scegliere quante volte compare questo messaggio, oppure disattivarlo, in <b>Impostazioni › Supporto</b>.</p>
+      <button id="supKofi" class="btn primary support-cta" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h13v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z"/><path d="M17 10h1.5a2.5 2.5 0 0 1 0 5H17"/><path d="M8 3.5c0 1 1 1 1 2M12 3.5c0 1 1 1 1 2"/></svg>Dona su Ko-fi</button>
+      <button id="supReview" class="btn support-review" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg>Lascia una recensione</button>
+      <div class="support-foot"><button id="supDone" class="support-link" type="button">Ho già donato</button><button id="supLater" class="btn support-later" type="button">Più tardi</button></div>
+    </section>
+  </div>
   <div id="hpPanel" class="panel hp-panel" hidden></div>
 
   <div id="analysis" class="setup" hidden>
@@ -155,7 +172,7 @@
   <div id="picker" class="setup" hidden>
     <section class="setup-card pick-card" role="dialog" aria-modal="true" aria-labelledby="pickTitle">
       <header class="setup-head">
-        <span class="an-logo" aria-hidden="true">▣</span>
+        <span class="an-logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 9h16"/><path d="M8 13h4M8 16h7"/></svg></span>
         <div>
           <h2 id="pickTitle">Scegli l'app</h2>
           <p id="pickSub" class="setup-sub"></p>

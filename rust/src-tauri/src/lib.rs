@@ -12,7 +12,7 @@ mod update;
 
 use crate::core::{Core, Shared};
 use meq_core::api::{BackendKind, BackendStatus};
-use meq_core::model::{theme_of, wave_of};
+use meq_core::model::theme_of;
 use meq_core::Store;
 use tauri_plugin_notification::NotificationExt;
 use parking_lot::Mutex;
@@ -79,11 +79,13 @@ fn repo_root() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// Icona della finestra nel colore delle onde scelto (barra delle applicazioni e Alt+Tab).
-fn window_image(app: &AppHandle, wave: &str) -> Option<tauri::image::Image<'static>> {
-    let file = resources(app)
-        .join("icons")
-        .join(format!("window-{}.png", wave.to_lowercase()));
+/// L'icona di MinimalEQ è sempre arancione (finestra, barra delle applicazioni, area di notifica e
+/// logo nella pagina): è il marchio dell'app, non segue il colore delle onde scelto.
+pub(crate) const LOGO_COLOR: &str = "arancione";
+
+/// Icona della finestra (barra delle applicazioni e Alt+Tab)
+fn window_image(app: &AppHandle) -> Option<tauri::image::Image<'static>> {
+    let file = resources(app).join("icons").join(format!("window-{LOGO_COLOR}.png"));
     tauri::image::Image::from_path(file).ok()
 }
 
@@ -100,12 +102,9 @@ fn hex_color(hex: &str) -> Option<tauri::window::Color> {
 /// Tema e colore delle onde applicati alla finestra vera e propria: icona, sfondo sotto la
 /// pagina (si vede solo mentre ridimensioni) e icona nell'area di notifica.
 pub fn apply_look(app: &AppHandle, shared: &Shared) {
-    let (theme, wave) = {
-        let c = shared.lock();
-        (theme_of(c.engine.settings()), wave_of(c.engine.settings()).to_string())
-    };
+    let theme = theme_of(shared.lock().engine.settings());
     if let Some(w) = app.get_webview_window("main") {
-        if let Some(img) = window_image(app, &wave) {
+        if let Some(img) = window_image(app) {
             let _ = w.set_icon(img);
         }
         let _ = w.set_background_color(hex_color(theme.bg()));
