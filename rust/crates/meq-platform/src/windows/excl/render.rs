@@ -235,6 +235,9 @@ fn sync_volume(cab: &IAudioEndpointVolume, dac: &IAudioEndpointVolume, last: &mu
     }
 }
 
+/// riallineamenti "troppo avanti" in 5 secondi oltre i quali l'uscita si riapre
+const REALIGN_LIMIT: u32 = 8;
+
 // ---------- il thread ----------
 
 pub fn start(shared: Arc<Shared>, master: Arc<Track>, out_id: String, cable_id: Option<String>, fmt: OutFormat) -> Option<std::thread::JoinHandle<()>> {
@@ -479,6 +482,12 @@ unsafe fn mix_loop(
     let mut spare_short = f64::MAX;
     let mut spare_short_at = Instant::now();
     let mut spare_hour_ms = f64::MAX;
+    // Riallineamenti "troppo avanti" di fila: uno ogni tanto è normale (l'app ha mandato audio
+    // a scatti), tanti in pochi secondi vogliono dire che l'uscita consuma più piano di quanto
+    // arriva. L'11/12 dopo la sospensione il DAC-X6 è ripartito a metà velocità: un
+    // riallineamento ogni 120 ms per minuti, audio al rallentatore. Lì l'uscita si riapre.
+    let mut realigns = 0u32;
+    let mut realign_window = Instant::now();
 
     while !sh.stop.load(Ordering::Acquire) {
         if WaitForSingleObject(ev, 200).0 != 0 {
@@ -566,6 +575,14 @@ unsafe fn mix_loop(
                     ));
                 } else {
                     log::add(format!("riallineo l'uscita: troppo avanti ({} ms)", (ahead * 1000.0 / rate as f64).round()));
+                    if realign_window.elapsed().as_secs() >= 5 {
+                        realigns = 0;
+                        realign_window = Instant::now();
+                    }
+                    realigns += 1;
+                    if realigns >= REALIGN_LIMIT {
+                        return Err("l'uscita va più piano dell'audio: la riapro".into());
+                    }
                 }
                 calm_since = Instant::now();
                 src = head - lead;

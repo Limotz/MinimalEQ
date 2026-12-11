@@ -83,6 +83,7 @@ pub const EN: &[(&str, &str)] = &[
     ("gioco d'azione", "action game"),
     ("l'app ha smesso di suonare: falla ripartire e riprova", "the app stopped playing: start it again and retry"),
     ("l'uscita non risponde", "the output isn't responding"),
+    ("l'uscita va più piano dell'audio: la riapro", "the output is running slower than the audio: reopening it"),
     ("le app di chiamata non si possono analizzare", "calling apps can't be analysed"),
     ("manuale", "manual"),
     ("mensola sugli acuti ({gain} dB)", "high shelf ({gain} dB)"),
