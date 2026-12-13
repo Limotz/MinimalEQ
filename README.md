@@ -1,105 +1,96 @@
-# MinimalEQ 2.0
+<div align="center">
 
-Equalizzatore per Windows con **un EQ diverso per ogni app**, tutti attivi insieme: Spotify col suo
-profilo, il gioco col suo, il resto del PC col profilo di base. Un solo eseguibile nativo in Rust,
-nessun componente di sistema da configurare a mano.
+<img src="marketing/logo.png" width="96" alt="MinimalEQ logo">
 
-Legge lo stesso `settings.json` della 1.x (`%APPDATA%\MinimalEQ`), quindi i profili esistenti si
-aprono senza conversioni.
+# MinimalEQ
 
-> **Dov'è il codice:** tutto sotto [`rust/`](rust/). La guida operativa — prerequisiti, comandi,
-> com'è fatto dentro — sta in [`rust/README.md`](rust/README.md). Qui c'è solo il quadro d'insieme.
+**A different equalizer for every app, all running at the same time.**<br>
+Spotify with its sound, your game with its own, the rest of the PC with your base profile.
 
----
+![Windows 10 · 11](https://img.shields.io/badge/Windows-10%20%C2%B7%2011-0078d4)
+![Version 2.1.1](https://img.shields.io/badge/version-2.1.1-ff6a3d)
+![Free](https://img.shields.io/badge/price-free-2ea043)
+[![Support on Ko-fi](https://img.shields.io/badge/support-Ko--fi-29abe0)](https://ko-fi.com/minimaleq)
 
-## Com'è fatto
+**[⬇ Download for Windows](https://github.com/Limotz/MinimalEQ/releases/latest)** · Coming soon to the Microsoft Store
 
-```
-rust/
-  crates/meq-core/      dati, DSP, motore dei profili, salvataggio, configurazione guidata
-  crates/meq-platform/  tutto quello che tocca il sistema: Windows, Linux, macOS
-  src-tauri/            la finestra: comandi, icona nell'area di notifica, finestre di messaggio
-  ui/
-    renderer/           la pagina: TypeScript puro, senza framework
-    shared/             dati, DSP e contratto, gemelli in TypeScript di meq-core
-    bridge.ts           ricrea `window.meq` sopra i comandi di Tauri
-resources/              icone (generate con scripts/make-icons.ps1)
-docs/                   note di progetto (motore in esclusiva)
-marketing/              video di presentazione e materiali
-```
+<img src="docs/img/main-window.png" width="820" alt="The MinimalEQ window: a profile's EQ curve and the apps linked to it">
 
-Aggiungere un sistema operativo vuol dire aggiungere un file in `crates/meq-platform/`: il resto
-dell'app non sa su cosa sta girando.
-
-Tre file esistono in doppio, in Rust e in TypeScript (`model`, `dsp`, `api`): il nativo decide e
-applica, l'interfaccia deve validare gli stessi dati e disegnare la stessa curva che si sente.
+</div>
 
 ---
 
-## Come funziona l'audio (Windows)
+## What it does
 
-L'EQ lo applica **il motore di MinimalEQ**, non un plugin di sistema:
+| | |
+|---|---|
+| 🎚️ **An EQ for every app** | Link a profile to Spotify, a game or your browser. Each one plays with its own sound, all at once, with nothing to switch by hand. |
+| 🧠 **Smart analysis** | Listens to an app while you use it, recognises whether it's music, a film, voice or a game (and which kind of game), and suggests a curve made for it. |
+| 🎧 **Headphone correction** | Pick your model and MinimalEQ corrects its flaws with AutoEQ measurements, underneath every profile. |
+| 🔊 **Volume match and Loudness** | Switching profile changes the colour of the sound, not the volume. At low volume the bass doesn't disappear. |
+| 🅰️🅱️ **A/B compare and live spectrum** | Hold to hear the original sound; see where the energy is while you adjust. |
+| 🎙️ **No double audio when streaming** | Discord, OBS and screen sharing don't hear your audio twice. Call apps are never touched, so your microphone keeps working as it is. |
+| 🪶 **Lightweight** | One native program that lives in the notification area. Nothing to configure by hand. |
 
-1. L'uscita predefinita di Windows diventa **VB-CABLE**, un cavo audio virtuale: tutto l'audio del
-   PC finisce lì, e nessuno lo ascolta.
-2. MinimalEQ cattura quel flusso, più separatamente ogni app che ha un profilo
-   (loopback per processo).
-3. Applica a ciascuna il suo EQ, somma tutto, e applica una volta sola il profilo di base.
-4. Suona il risultato sull'uscita vera (cuffie, DAC, casse) in **modalità esclusiva**.
+## Install
 
-L'esclusiva è il punto chiave: in quella modalità nessun altro programma può catturare quel flusso,
-quindi chi guarda una tua diretta o condivisione schermo **non sente l'audio una seconda volta**.
+1. Download `MinimalEQ-Setup-2.1.1.exe` from the [Releases](https://github.com/Limotz/MinimalEQ/releases/latest) page and run it.
+2. On first launch the guided setup installs **VB-CABLE** by VB-Audio, the virtual audio cable that per-app EQ needs. It asks for administrator permission once.
+3. Create a profile, link your apps, close the window. Updates arrive by themselves.
 
-**L'unico requisito è VB-CABLE**, e lo installa l'app al primo avvio (scarica, verifica la firma di
-VB-Audio, installa: una sola richiesta di permessi). Equalizer APO non serve più.
+### Requirements
 
-Se l'esclusiva non si apre sull'uscita scelta — certe cuffie Bluetooth, certe uscite HDMI, o
-l'opzione disattivata nelle proprietà audio di Windows — MinimalEQ **non equalizza** e lo dice
-chiaramente, con il motivo e come rimediare.
+- Windows 10 or 11, 64-bit.
+- An audio output that supports exclusive mode. Almost all do: USB headphones, DACs, sound cards, speakers. Some Bluetooth headphones and HDMI outputs don't; if yours is one of them, MinimalEQ tells you why and what to do.
 
-### App di chiamata
+## Privacy
 
-Discord, Teams, Zoom e simili non vengono mai catturate: altrimenti il loro microfono smette di
-funzionare. Suonano col profilo di base. L'elenco sta in `meq-core/src/model.rs`.
+MinimalEQ collects no data and has no accounts. The window cannot connect to the internet. The program only downloads VB-CABLE from VB-Audio's official site and its own updates, which are installed only if they carry our signature. It never runs as administrator and never touches your microphones.
 
----
+## FAQ
 
-## Sicurezza
+<details>
+<summary><b>Is it really free?</b></summary>
 
-- L'app **non gira mai come amministratore**. Si rilancia come amministratore (`--admin`) solo per
-  installare VB-CABLE, e quella copia esce appena ha finito.
-- La pagina **non ha rete**: la CSP la mette Tauri nell'intestazione, con il suo nonce. Anche gli
-  aggiornamenti li scarica il processo nativo, non la pagina: l'interfaccia ha due comandi,
-  *guarda* e *aggiorna*, e non vede né l'indirizzo né la firma.
-- **Un aggiornamento si installa solo se è firmato con la nostra chiave**: l'installer scaricato
-  viene verificato con la chiave pubblica compilata nell'app. Vedi
-  [`docs/aggiornamenti.md`](docs/aggiornamenti.md).
-- I permessi di Tauri sono elencati uno per uno in `src-tauri/capabilities/default.json`: niente
-  filesystem, niente shell.
-- **Un comando per azione**, ognuno con la sua validazione: nessun canale generico tipo "esegui
-  questo" o "leggi questo file". L'apertura di indirizzi passa da `open_link_safe`, che apre solo
-  gli indirizzi ufficiali.
-- I file scaricati si verificano da amministratore, su una copia in una cartella di `%windir%\Temp`
-  che un programma senza permessi non può modificare: per VB-CABLE la firma Authenticode deve
-  essere valida e intestata a VB-Audio.
-- Solo le **uscite** audio vengono toccate: gli ingressi (microfoni) mai.
+Yes, with every feature. If you like it you can buy me a coffee on [Ko-fi](https://ko-fi.com/minimaleq). It's optional, and the app asks rarely (you can turn it off in Settings › Support).
+</details>
 
----
+<details>
+<summary><b>Does it work with Bluetooth headphones?</b></summary>
 
-## Edizioni e licenza
+It depends on the model. MinimalEQ plays through your output in exclusive mode, and some Bluetooth headphones don't allow it. If yours don't, MinimalEQ doesn't equalize and tells you so, instead of failing silently.
+</details>
 
-Una sola build, con tutto dentro. Le funzioni a pagamento si sbloccheranno con una licenza
-controllata a runtime, non con un pacchetto compilato a parte.
+<details>
+<summary><b>Why does it need VB-CABLE?</b></summary>
 
----
+Windows' default output becomes VB-CABLE, so all the PC's audio goes there and nobody hears it directly. MinimalEQ captures each app on its own, applies its EQ, mixes everything and plays the result on your real output. That's how every app can have a different EQ at the same time.
+</details>
 
-## Stato
+<details>
+<summary><b>Do Discord, Teams and Zoom keep working?</b></summary>
 
-- **Windows**: è il sistema dove MinimalEQ fa tutto.
-- **Linux**: il codice c'è (PipeWire filter-chain, `bq_peaking`), ma **non è mai stato provato su
-  una macchina Linux vera**. Non c'è l'EQ per app.
-- **macOS**: interfaccia e profili funzionano, l'audio no. Servirebbe un driver audio virtuale
-  (es. BlackHole) o un'estensione Audio Server Plug-in.
+Yes. Call apps are never captured, otherwise their microphone would stop working. They play with your base profile.
+</details>
 
-Cosa resta da provare davvero, e i dettagli di implementazione, sono in
-[`rust/README.md`](rust/README.md).
+<details>
+<summary><b>Where are my profiles saved?</b></summary>
+
+In `%APPDATA%\MinimalEQ\settings.json`. You can copy that file to another PC.
+</details>
+
+## Support MinimalEQ
+
+MinimalEQ is free and will stay free. If it's useful to you, [buy me a coffee on Ko-fi](https://ko-fi.com/minimaleq) ☕, or leave a review once it's on the Microsoft Store.
+
+## For developers
+
+How it works inside, how the audio flows and the security details: [docs/architettura.md](docs/architettura.md). How to build it: [rust/README.md](rust/README.md). Both are in Italian.
+
+## Credits
+
+Made by **Limotz** and **ZioMark**, with the help of **Claude** (Anthropic) as an AI coding assistant.
+
+VB-CABLE is a product of [VB-Audio Software](https://vb-audio.com/Cable/). Headphone measurements come from [AutoEQ](https://github.com/jaakkopasanen/AutoEq).
+
+© 2026 Limotz. All rights reserved.
