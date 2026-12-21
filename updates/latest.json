@@ -1,11 +1,11 @@
 {
-  "version": "2.1.1",
-  "notes": "Versione di prova (beta): analisi intelligente ritarata sui giochi veri, pannelli e pulsanti della finestra corretti, aggiornamenti da GitHub.",
-  "pub_date": "2026-12-21T15:18:48.663Z",
+  "version": "2.1.2",
+  "notes": "Versione di prova per controllare l'aggiornamento automatico da GitHub: nessuna novità.",
+  "pub_date": "2026-12-21T15:28:16.174Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRcDFwcHltbHVQTy80aC94TTk4YzFqdmVMRmxsWXUrWjZmNzJSWG5rZ3AwTGxocnlyMUFqYzhIQ3BMb3JMS3NBZzFQV2FVM0I5VE4vMXFLUWw4OHVuS0RPOWJlQUdIakF3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODY2MzI4CWZpbGU6TWluaW1hbEVRXzIuMS4xX3g2NC1zZXR1cC5leGUJdmVyc2lvbjoyLjEuMQpyb1pPNkQvb3VOU1l4b01pZmJaaVBpY1Y4M25zYjYzSWFBQ1Z2K3hEdk8zRE1NSjc4L0NBVURYQWxhUmxHRkE5Z1JYcmJzazlrT1V0RmFTeHJWcGNCQT09Cg==",
-      "url": "https://github.com/Limotz/MinimalEQ/releases/download/v2.1.1/MinimalEQ-Setup-2.1.1.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRcDFwcHltbHVQT3hDbnBsbnJabnhvSjBWQnNSTUcrRGRLVFBoeWMxYitNN2E2UVp2eG1wdHpVSEVhMG1oUVAzZFZUa29rZytDMTBjR0ZQTHdNbDJ0MGV3YXpLQWJ3YUE0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODY2ODk1CWZpbGU6TWluaW1hbEVRXzIuMS4yX3g2NC1zZXR1cC5leGUJdmVyc2lvbjoyLjEuMgpNSWpIbkZVemtKdVNnSC9NZmpXWHpyWHFjNTMrUTk5cmhEanBlU2NKNGx3RnR2Z0dkVjhjd2lja2w4MHdVbHNjL0Q5U0JJeFFzZWI2c3JJYWtBMGtCUT09Cg==",
+      "url": "https://github.com/Limotz/MinimalEQ/releases/download/v2.1.2/MinimalEQ-Setup-2.1.2.exe"
     }
   }
 }
