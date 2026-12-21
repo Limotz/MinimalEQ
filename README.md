@@ -11,8 +11,9 @@ Spotify with its sound, your game with its own, the rest of the PC with your bas
 ![Version 2.1.1](https://img.shields.io/badge/version-2.1.1-ff6a3d)
 ![Free](https://img.shields.io/badge/price-free-2ea043)
 [![Support on Ko-fi](https://img.shields.io/badge/support-Ko--fi-29abe0)](https://ko-fi.com/minimaleq)
+[![Discord](https://img.shields.io/badge/chat-Discord-5865f2)](https://discord.gg/WBDk2EAtQZ)
 
-**[⬇ Download for Windows](https://github.com/Limotz/MinimalEQ/releases)** · Coming soon to the Microsoft Store
+**[⬇ Download for Windows](https://github.com/Limotz/MinimalEQ/releases)** · [Join the Discord](https://discord.gg/WBDk2EAtQZ) · Coming soon to the Microsoft Store
 
 <img src="docs/img/main-window.png" width="820" alt="The MinimalEQ window: a profile's EQ curve and the apps linked to it">
 
@@ -78,6 +79,10 @@ Yes. Call apps are never captured, otherwise their microphone would stop working
 
 In `%APPDATA%\MinimalEQ\settings.json`. You can copy that file to another PC.
 </details>
+
+## Feedback
+
+MinimalEQ 2.1 is a beta and every report helps. Found a bug or have an idea? Tell us on [Discord](https://discord.gg/WBDk2EAtQZ) or [open an issue](https://github.com/Limotz/MinimalEQ/issues). For a bug, attach the diagnostics file (Settings › Export…).
 
 ## Support MinimalEQ
 
