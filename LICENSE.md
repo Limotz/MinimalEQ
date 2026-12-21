@@ -1,6 +1,6 @@
 Required Notice: Copyright 2026 Limotz and ZioMark (https://github.com/Limotz/MinimalEQ)
 
-VB-CABLE is a separate product by VB-Audio Software (https://vb-audio.com/Cable/): it is not part of MinimalEQ, it is not covered by this license and has its own terms.
+VB-CABLE is a separate product by VB-Audio Software (https://vb-audio.com/Cable/): it is not part of MinimalEQ, it is not covered by this license and has its own terms. VB-CABLE is donationware: if you find it useful, you can support VB-Audio at https://vb-audio.com/Cable/.
 
 ---
 

@@ -36,7 +36,7 @@ Spotify with its sound, your game with its own, the rest of the PC with your bas
 ## Install
 
 1. Download `MinimalEQ-Setup-2.1.1.exe` from the [Releases](https://github.com/Limotz/MinimalEQ/releases) page and run it.
-2. On first launch the guided setup installs **VB-CABLE** by VB-Audio, the virtual audio cable that per-app EQ needs. It asks for administrator permission once.
+2. On first launch the guided setup installs **VB-CABLE** by VB-Audio, the virtual audio cable that per-app EQ needs. It asks for administrator permission once. VB-CABLE is donationware: free to use, and if you find it useful you can support VB-Audio at [vb-cable.com](https://vb-audio.com/Cable/).
 3. Create a profile, link your apps, close the window. Updates arrive by themselves.
 
 ### Requirements
@@ -96,7 +96,7 @@ How it works inside, how the audio flows and the security details: [docs/archite
 
 Made by **Limotz** and **ZioMark**, with the help of **Claude** (Anthropic) as an AI coding assistant.
 
-VB-CABLE is a product of [VB-Audio Software](https://vb-audio.com/Cable/). Headphone measurements come from [AutoEQ](https://github.com/jaakkopasanen/AutoEq).
+VB-CABLE is a product of [VB-Audio Software](https://vb-audio.com/Cable/), distributed as donationware: if it is useful to you, please consider supporting VB-Audio at [vb-cable.com](https://vb-audio.com/Cable/). Headphone measurements come from [AutoEQ](https://github.com/jaakkopasanen/AutoEq).
 
 ## License
 

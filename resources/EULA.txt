@@ -20,6 +20,7 @@ https://github.com/Limotz/MinimalEQ/blob/master/LICENSE.md
 MinimalEQ is provided "as is", without any warranty. The authors are not liable for any damage that comes from using it.
 
 VB-CABLE, which MinimalEQ can install for you, is a separate product by VB-Audio Software, with its own terms: https://vb-audio.com/Cable/
+VB-CABLE is donationware: free to use, and if you find it useful you can support VB-Audio at vb-cable.com.
 
 ITALIANO
 
@@ -40,5 +41,6 @@ https://github.com/Limotz/MinimalEQ/blob/master/LICENSE.md
 MinimalEQ è fornito "così com è", senza alcuna garanzia. Gli autori non rispondono di danni derivanti dal suo uso.
 
 VB-CABLE, che MinimalEQ può installare per te, è un prodotto separato di VB-Audio Software, con i suoi termini: https://vb-audio.com/Cable/
+VB-CABLE è donationware: è gratuito, e se ti è utile puoi sostenere VB-Audio su vb-cable.com.
 
 Installing MinimalEQ means you accept these terms. / Installando MinimalEQ accetti questi termini.
