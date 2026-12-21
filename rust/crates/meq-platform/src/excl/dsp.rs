@@ -481,6 +481,58 @@ impl Limiter {
     }
 }
 
+/// Quanto di un'app c'è davvero in TUTTO (1 = tutta; meno quando Windows o Discord la abbassano
+/// durante una chiamata). Minimi quadrati tra TUTTO e la cattura dell'app, con le somme che
+/// sbiadiscono in circa un secondo: su un blocco solo (10 ms) l'altro audio del PC (un gioco, il
+/// browser) entra nella stima e la fa saltare da 0,2 a 1,2 (misurato su Spotify con altro audio
+/// allo stesso volume), e il volume dell'app corretta andava su e giù. Così resta entro qualche
+/// centesimo, e un'abbassata vera si segue in pochi secondi.
+pub struct MixLevel {
+    num: f64,
+    den: f64,
+    level: f32,
+}
+
+impl Default for MixLevel {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MixLevel {
+    /// costante di tempo delle somme, in secondi
+    pub const TAU: f64 = 1.0;
+
+    pub fn new() -> Self {
+        Self { num: 0.0, den: 0.0, level: 1.0 }
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self::new();
+    }
+
+    pub fn level(&self) -> f32 {
+        self.level
+    }
+
+    /// un blocco: `mix` (TUTTO) e `app` interlacciati e lunghi uguali; `secs` la sua durata
+    pub fn update(&mut self, mix: &[f32], app: &[f32], secs: f64) -> f32 {
+        let d = (-secs / Self::TAU).exp();
+        let (mut num, mut den) = (0f64, 0f64);
+        for (m, v) in mix.iter().zip(app.iter()) {
+            num += (*m as f64) * (*v as f64);
+            den += (*v as f64) * (*v as f64);
+        }
+        self.num = self.num * d + num;
+        self.den = self.den * d + den;
+        // con l'app in silenzio le somme si svuotano: il livello resta quello di prima
+        if self.den > 1e-3 {
+            self.level = (self.num / self.den).clamp(0.0, 1.0) as f32;
+        }
+        self.level
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -753,5 +805,46 @@ mod tests {
         }
         let x = tone(12, 0.5);
         assert_eq!(lim.run(x, 0.0).0, x);
+    }
+
+    /// rumore deterministico (generatore congruenziale), valori in -1..1
+    fn lcg(seed: &mut u64) -> f32 {
+        *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        ((*seed >> 40) as f32 / (1u64 << 23) as f32) - 1.0
+    }
+
+    /// altro audio allo stesso volume dell'app: la stima resta vicina a 1 (prima saltava tra 0,2 e 1,2);
+    /// poi Windows abbassa l'app all'80%: la stima ci arriva in pochi secondi
+    #[test]
+    fn mix_level_ignores_other_audio_and_follows_a_real_duck() {
+        let (mut s1, mut s2) = (1u64, 2u64);
+        let mut ml = MixLevel::new();
+        let blk = 480;
+        let (mut app, mut mix) = (vec![0f32; blk * 2], vec![0f32; blk * 2]);
+        let mut run = |ml: &mut MixLevel, secs: usize, true_lv: f32| -> (f32, f32) {
+            let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+            for _ in 0..secs * 100 {
+                for i in 0..blk * 2 {
+                    app[i] = lcg(&mut s1) * 0.3;
+                    mix[i] = app[i] * true_lv + lcg(&mut s2) * 0.3;
+                }
+                let l = ml.update(&mix, &app, 0.01);
+                lo = lo.min(l);
+                hi = hi.max(l);
+            }
+            (lo, hi)
+        };
+        run(&mut ml, 1, 1.0);
+        let (lo, hi) = run(&mut ml, 10, 1.0);
+        assert!(lo > 0.9 && hi <= 1.0, "stima tra {lo} e {hi}");
+        run(&mut ml, 5, 0.2);
+        let (lo, hi) = run(&mut ml, 5, 0.2);
+        assert!(lo > 0.1 && hi < 0.3, "abbassata: stima tra {lo} e {hi}");
+        // app in silenzio: il livello resta quello di prima
+        let before = ml.level();
+        for _ in 0..1000 {
+            ml.update(&[0.0; 960], &[0.0; 960], 0.01);
+        }
+        assert_eq!(ml.level(), before);
     }
 }

@@ -16,7 +16,20 @@ struct Timers {
     low: Option<u64>,
     fine: Option<u64>,
     lost: Option<u64>,
+    /// controlli di fila in cui l'app non si è trovata
+    misses: u32,
+    /// spostamento che sembra migliore di quello in uso, e in quanti controlli di fila
+    cand: i64,
+    cand_n: u32,
 }
+
+/// controlli di fila senza trovarla prima di togliere l'EQ a un'app già agganciata: con altro audio
+/// forte insieme (un gioco, il browser) un controllo isolato può non trovarla anche se è allineata
+/// (misurato su Spotify: 1-3 su 115 controlli, mai due di fila). Intanto la correzione segue il
+/// livello nel mix (MixLevel), che va a zero se l'app non c'è davvero. Lo stesso vale per uno
+/// spostamento che sembra migliore: con altro audio forte uno vicino può vincere un controllo per
+/// caso, e saltarci sfasava l'app (poi tornava indietro al controllo dopo).
+const MISSES: u32 = 3;
 
 fn older(t: Option<u64>, now: u64, ms: u64) -> bool {
     t.is_none_or(|t| now.saturating_sub(t) > ms)
@@ -117,6 +130,16 @@ impl Aligner {
             // toglie la sua energia, gli altri la aggiungono), o se il migliore la toglie quasi
             // tutta (con musica molto regolare anche gli spostamenti vicini si somigliano).
             let found = second_res - best_res > energy * 0.5 || best_res < energy * 0.001;
+            if found {
+                tm.misses = 0;
+            } else {
+                tm.misses += 1;
+            }
+            if !found && c.trusted.load(Ordering::Acquire) && tm.misses < MISSES {
+                // già agganciata: un controllo storto da solo non basta (resta com'è)
+                self.timers.insert(c.pid, tm);
+                continue;
+            }
             if !found {
                 // può essere spostata di una frazione di pacchetto (nessun pacchetto intero coincide):
                 // prima di arrendersi si cerca campione per campione (al massimo ogni 5 s)
@@ -146,6 +169,14 @@ impl Aligner {
             }
             c.set_last_cancel(db(keep_res));
             let better = best_off != keep && keep_res - best_res > energy * 0.5;
+            if better && best_off == tm.cand {
+                tm.cand_n += 1;
+            } else if better {
+                tm.cand = best_off;
+                tm.cand_n = 1;
+            } else {
+                tm.cand_n = 0;
+            }
             if !c.trusted.load(Ordering::Acquire) {
                 // appena agganciata ma tolta poco (meno di 10 dB): con la musica uno spostamento sbagliato
                 // può spiccare di poco e sembrare giusto. Prima si prova la ricerca larga (±150 ms)
@@ -179,16 +210,20 @@ impl Aligner {
                     (best_off - keep) * 1000 / rate,
                     c.last_cancel().round()
                 ));
-            } else if better {
-                // sembra sfasata: da subito non si corregge più (suona com'è) invece di sottrarre
-                // sfasato; al prossimo controllo si prende lo spostamento giusto
-                c.trusted.store(false, Ordering::Release);
+            } else if better && tm.cand_n >= MISSES {
+                // lo stesso spostamento è risultato migliore per MISSES controlli di fila: si prende
+                c.offset.store(best_off, Ordering::Release);
+                c.set_last_cancel(db(best_res));
+                c.verified.store(ws, Ordering::Release);
+                tm.cand_n = 0;
                 log::add(format!(
-                    "{}: sfasata di {} ms (annullamento {} dB): senza EQ finché non si riallinea",
+                    "{}: sfasata di {} ms, riallineata: annullamento {} dB",
                     c.exe,
                     (best_off - keep) * 1000 / rate,
                     c.last_cancel().round()
                 ));
+            } else if better {
+                // un controllo solo non basta (con altro audio forte può essere un caso): si aspetta
             } else {
                 // allineata a pacchetti interi ma l'app non sparisce del tutto: resto udibile.
                 // Succede quando è spostata di una frazione di pacchetto: si cerca campione per campione.
@@ -204,7 +239,7 @@ impl Aligner {
                     // può essere anche altro audio del PC insieme: solo registro
                     tm.low = Some(now);
                     log::add(format!(
-                        "{}: annullamento scarso {} dB (resta un po' dell'originale)",
+                        "{}: annullamento scarso {} dB (resta un po' dell'originale, o suona altro audio insieme)",
                         c.exe,
                         c.last_cancel().round()
                     ));
@@ -506,7 +541,30 @@ mod tests {
         }
         app.trusted.store(true, Ordering::Release);
         let mut al = Aligner::new();
-        al.check(&master, &[Arc::clone(&app)], 0, &|_| String::new());
+        // un controllo storto da solo non le toglie l'EQ (con altro audio forte succede anche
+        // allineata); dopo MISSES di fila sì
+        for k in 0..MISSES as u64 - 1 {
+            al.check(&master, &[Arc::clone(&app)], k * 1000, &|_| String::new());
+            assert!(app.trusted.load(Ordering::Acquire));
+        }
+        al.check(&master, &[Arc::clone(&app)], MISSES as u64 * 1000, &|_| String::new());
         assert!(!app.trusted.load(Ordering::Acquire));
+    }
+
+    /// già agganciata, e uno spostamento vicino risulta migliore: si prende solo se vince MISSES
+    /// controlli di fila (con altro audio forte uno vicino può vincere una volta per caso)
+    #[test]
+    fn better_offset_is_taken_only_after_consecutive_wins() {
+        let (m, a) = setup(480, 0.5);
+        a.trusted.store(true, Ordering::Release);
+        let mut al = Aligner::new();
+        for k in 0..MISSES as u64 - 1 {
+            al.check(&m, &[Arc::clone(&a)], k * 1000, &|_| String::new());
+            assert_eq!(a.offset.load(Ordering::Acquire), 0);
+            assert!(a.trusted.load(Ordering::Acquire));
+        }
+        al.check(&m, &[Arc::clone(&a)], MISSES as u64 * 1000, &|_| String::new());
+        assert_eq!(a.offset.load(Ordering::Acquire), 480);
+        assert!(a.trusted.load(Ordering::Acquire));
     }
 }

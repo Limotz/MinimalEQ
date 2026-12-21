@@ -1,10 +1,10 @@
 {
   "version": "2.1.1",
-  "notes": "Versione di prova (beta): analisi intelligente ritarata sui giochi veri, aspetto nuovo, correzione cuffie, aggiornamenti da GitHub.",
-  "pub_date": "2026-12-21T17:17:01.890Z",
+  "notes": "Prova: aggancio stabile con altro audio",
+  "pub_date": "2026-12-21T19:41:26.507Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRcDFwcHltbHVQTzZJNTF1c3hmaUxhSmxyWFBvSklKL0RiZm1JdDYxM0lqdkg4NEdJWC80NVFEZEdxL3BDUEIyYW1SSWk2RFl3RWlLdjdmTDd1OUtPcUJBWHJQcytZa0FJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODczNDIxCWZpbGU6TWluaW1hbEVRXzIuMS4xX3g2NC1zZXR1cC5leGUJdmVyc2lvbjoyLjEuMQpSSUJ6T2dFNStZT2c2dFhRbTYxaHhVSFo1Ym9rYTFUam5Pd2J0Nkpuc203V1liZzBxb00yNno5cVUyeHUxbU1mYlUxcWhDb2c4YU1aeGsrWFM4aFVEUT09Cg==",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRcDFwcHltbHVQTzVDVVJuU2tOMFlZSGFnYWdXWTNnM2tCTS9kdVpOQkdsVjdLaTVBVHpHZm9lZTgyd0xOenc2YkwwZGQ3Z2NmTWJuRjhiOVhaSnlWTWs2eGlXb3ZaRGc0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODgyMDg2CWZpbGU6TWluaW1hbEVRXzIuMS4xX3g2NC1zZXR1cC5leGUJdmVyc2lvbjoyLjEuMQprTmZWU080dVBWdnkxQ3hiUzZFMXR5WHVxSERUWVBUVzBlUUpwenIzY2lPSlFTRmRHTDN1aTNhMDl5b0VYbjVUeTZNQTFKWEp1NHNlNm5hYm56a3BDQT09Cg==",
       "url": "https://github.com/Limotz/MinimalEQ/releases/download/v2.1.1/MinimalEQ-Setup-2.1.1.exe"
     }
   }

@@ -6,7 +6,7 @@
 //! attimo prima).
 
 use super::wasapi::{self, Com};
-use crate::excl::dsp::{Crossfeed, EqState, FilterSet, Limiter, Resampler};
+use crate::excl::dsp::{Crossfeed, EqState, FilterSet, Limiter, MixLevel, Resampler};
 use crate::excl::log;
 use crate::excl::ring::Track;
 use crate::windows::spectrum::Feed;
@@ -345,13 +345,13 @@ struct AppCorr {
     /// quanto è accesa la correzione (0..1, in dissolvenza)
     w: f32,
     /// quanto dell'app c'è davvero in TUTTO (1 = tutta; meno durante una chiamata)
-    level: f32,
+    level: MixLevel,
     ducked: bool,
 }
 
 impl AppCorr {
     fn new(pid: u32) -> Self {
-        Self { pid, eq: EqState::new(), w: 0.0, level: 1.0, ducked: false }
+        Self { pid, eq: EqState::new(), w: 0.0, level: MixLevel::new(), ducked: false }
     }
 }
 
@@ -703,7 +703,7 @@ unsafe fn mix_loop(
                     for c in apps.iter() {
                         if c.head() >= 0 && c.trusted.load(Ordering::Acquire) {
                             // al volume a cui l'app sta nel mix (abbassata durante una chiamata)
-                            let lv = corr.iter().find(|x| x.pid == c.pid).map_or(1.0, |x| x.level);
+                            let lv = corr.iter().find(|x| x.pid == c.pid).map_or(1.0, |x| x.level.level());
                             c.read_add(a, &mut mix[off * 2..(off + len) * 2], len, lv);
                         }
                     }
@@ -731,7 +731,7 @@ unsafe fn mix_loop(
                     let on = !cf.identity() && c.usable(master, src + take as i64);
                     if !on && ac.w <= 0.0 {
                         ac.eq.reset(); // togliere e rimettere lo stesso audio: niente da fare
-                        ac.level = 1.0;
+                        ac.level.reset();
                         if spec {
                             c.read_add(src, &mut chmix[..take * 2], take, 1.0);
                         }
@@ -744,17 +744,9 @@ unsafe fn mix_loop(
                     // Quanto dell'app c'è davvero in TUTTO: durante una chiamata Windows (o Discord)
                     // abbassa le altre app, e la cattura dell'app può non saperlo. Sottrarla per
                     // intero lascerebbe l'originale in controfase (suono distorto): si misura il
-                    // rapporto (minimi quadrati sul blocco) e si sottrae quella quantità.
-                    let (mut num, mut den) = (0f64, 0f64);
-                    for (m, v) in mix.iter().zip(x[..take * 2].iter()) {
-                        num += (*m as f64) * (*v as f64);
-                        den += (*v as f64) * (*v as f64);
-                    }
-                    if den > 1e-4 {
-                        let est = (num / den).clamp(0.0, 1.2) as f32;
-                        ac.level += (est - ac.level) * 0.1;
-                    }
-                    let lv = ac.level;
+                    // rapporto (minimi quadrati su circa un secondo, vedi MixLevel) e si sottrae
+                    // quella quantità.
+                    let lv = ac.level.update(&mix[..take * 2], &x[..take * 2], take as f64 / master.rate as f64);
                     let low = lv < 0.85;
                     if low != ac.ducked && (low || lv > 0.95) {
                         ac.ducked = low;
@@ -829,7 +821,7 @@ unsafe fn mix_loop(
             xfeed.reset();
             for a in corr.iter_mut() {
                 a.w = 0.0;
-                a.level = 1.0;
+                a.level.reset();
                 a.eq.reset();
             }
             rs.reset();
