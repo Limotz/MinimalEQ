@@ -4,7 +4,8 @@
 //   node scripts/dist.mjs --notes "…"  le note di rilascio che l'app mostra nell'avviso
 //
 // Esce firmato (`.sig`), e accanto nasce `latest.json`: è il manifest che l'aggiornamento
-// automatico legge. Vanno copiati entrambi in `public/updates/` del sito, con un commit solo.
+// automatico legge: l'installer va allegato al rilascio v<versione> su GitHub, e solo dopo
+// `latest.json` si copia in `updates/` del repo e si fa push.
 // Vedi `docs/aggiornamenti.md`.
 import { spawnSync } from 'node:child_process';
 import { cp, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
@@ -28,10 +29,9 @@ const version = conf.version;
 
 // Il nome del file che l'aggiornamento scaricherà: lo stesso che carichi su GitHub Releases.
 const setupName = `MinimalEQ-Setup-${version}.exe`;
-// Dove sta l'installer: il manifest lo dice all'app. Sta sul sito, accanto al manifest stesso.
-// (Non su GitHub Releases: il repo è privato, e gli allegati di un rilascio privato non si
-// scaricano senza credenziali — l'aggiornamento prenderebbe un 404.)
-const urlBase = process.env.MEQ_UPDATE_URL_BASE ?? 'https://minimaleq.netlify.app/updates';
+// Dove sta l'installer: il manifest lo dice all'app. È l'allegato del rilascio v<versione> su
+// GitHub (repo pubblico dal 21/12/2026; prima stava sul sito, perché da un repo privato non si scarica)
+const urlBase = process.env.MEQ_UPDATE_URL_BASE ?? `https://github.com/Limotz/MinimalEQ/releases/download/v${version}`;
 // La chiave privata che firma l'aggiornamento: fuori dal repo, mai dentro.
 const keyPath = process.env.TAURI_SIGNING_PRIVATE_KEY
   ?? path.join(os.homedir(), '.tauri', 'minimaleq.key');

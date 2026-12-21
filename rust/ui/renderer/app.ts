@@ -91,8 +91,7 @@ const tour = new Tour(() => st, {
 });
 
 function openAnalysis(): void {
-  closeProfilePanel();
-  closeSettingsPanel();
+  closePanels();
   analysis.show();
 }
 
@@ -209,7 +208,7 @@ function render(s: AppState): void {
 // (o mentre il motore parte in sottofondo), senza analisi, selettore o messaggi aperti
 function maybeStartTour(): void {
   if (tour.open || tourSeen() || !$('setup').hidden || setupDeferred) return;
-  if (analysis.open || picker.open || dialogs.open || !$('profilePanel').hidden || !$('settingsPanel').hidden) return;
+  if (analysis.open || picker.open || dialogs.open || panelOpen()) return;
   // dopo il disegno: il buco si misura sugli elementi già al loro posto
   requestAnimationFrame(() => { if (!tourSeen()) tour.start(); });
 }
@@ -452,8 +451,7 @@ function markSetupSeen(): void {
 
 function openSetup(auto = false): void {
   setupAuto = auto;
-  closeProfilePanel();
-  closeSettingsPanel();
+  closePanels();
   $('setup').hidden = false;
   renderSetup();
   ($('setup').querySelector<HTMLButtonElement>('.sstep .btn') ?? $<HTMLButtonElement>('setupClose')).focus();
@@ -543,6 +541,22 @@ let renaming: string | null = null;
 // titolo di una famiglia in modifica (l'app): il pannello non si ridisegna sotto le dita
 let famRenaming: string | null = null;
 
+// ---------- pannelli ----------
+// Profili, impostazioni e cuffie: uno alla volta. Chi ne apre uno chiude gli altri con
+// `closePanels`, e chi deve sapere se la finestra è libera (guida, Ko-fi) chiede a `panelOpen`:
+// un pannello nuovo si aggiunge qui e vale per tutti
+const PANELS = ['profilePanel', 'settingsPanel', 'hpPanel'] as const;
+
+function panelOpen(): boolean {
+  return PANELS.some(id => !$(id).hidden);
+}
+
+function closePanels(): void {
+  closeProfilePanel();
+  closeSettingsPanel();
+  closeHpPanel();
+}
+
 function placePanel(panel: HTMLElement, anchor: HTMLElement, alignRight: boolean, width = 300): void {
   const r = anchor.getBoundingClientRect();
   const top = r.bottom + 4;
@@ -553,7 +567,7 @@ function placePanel(panel: HTMLElement, anchor: HTMLElement, alignRight: boolean
 }
 
 function openProfilePanel(): void {
-  closeSettingsPanel();
+  closePanels();
   const panel = $('profilePanel');
   buildProfilePanel();
   panel.hidden = false;
@@ -902,8 +916,7 @@ function commitPanelRename(): void {
 // ---------- pannello impostazioni ----------
 
 function openSettingsPanel(): void {
-  closeProfilePanel();
-  closeHpPanel();
+  closePanels();
   buildSettingsPanel();
   $('settingsPanel').hidden = false;
   $('gear').setAttribute('aria-expanded', 'true');
@@ -1173,8 +1186,7 @@ function buildSupport(main: HTMLElement): void {
 // il pulsante con le cuffie (accanto all'analisi) apre un pannellino con i tre passi: il sito,
 // quale formato scegliere, il file da caricare. La correzione vale sotto tutti i profili
 function openHpPanel(): void {
-  closeProfilePanel();
-  closeSettingsPanel();
+  closePanels();
   const panel = $('hpPanel');
   buildHpPanel();
   panel.hidden = false;
@@ -1418,8 +1430,7 @@ function armDonate(): void {
 
 function askDonate(): void {
   if (document.hidden || !donateDue()) return;
-  const busy = tour.open || analysis.open || picker.open || dialogs.open || !$('setup').hidden || !$('supportAsk').hidden
-    || !$('profilePanel').hidden || !$('settingsPanel').hidden || !$('hpPanel').hidden;
+  const busy = tour.open || analysis.open || picker.open || dialogs.open || !$('setup').hidden || !$('supportAsk').hidden || panelOpen();
   // occupato: si riprova fra un po', sempre a finestra davanti
   if (busy) { armDonate(); return; }
   donateShown();
@@ -1558,9 +1569,7 @@ function wire(): void {
     if (profActions) { closeProfActions(); return; }
     if (analysis.open) { analysis.close(); return; }
     if (!$('setup').hidden) { closeSetup(); return; }
-    closeProfilePanel();
-    closeSettingsPanel();
-    closeHpPanel();
+    closePanels();
   });
   window.addEventListener('resize', () => { closeProfilePanel(); closeHpPanel(); });
   // la versione nuova trovata a finestra chiusa si annuncia quando la finestra torna davanti

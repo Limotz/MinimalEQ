@@ -92,8 +92,10 @@ await writeFile(
   `/* pulsanti della finestra (generati da rust/ui/build.mjs) */
 .titlebar { padding-right: 0; }
 /* i pulsanti non trascinano: Tauri guarda l'elemento sotto il puntatore, e loro non hanno
-   l'attributo data-tauri-drag-region */
-.winbtns { margin-left: auto; display: flex; align-self: stretch; }
+   l'attributo data-tauri-drag-region. In più vanno tolti dalla zona "app-region: drag" della
+   barra: lì WebView2 tratta il puntatore come sulla cornice della finestra e la pagina non
+   riceve il passaggio del mouse, così i pulsanti non si illuminavano (o a scatti) */
+.winbtns { margin-left: auto; display: flex; align-self: stretch; -webkit-app-region: no-drag; app-region: no-drag; }
 .winbtn {
   width: 46px; border: 0; background: transparent; color: var(--sub);
   display: grid; place-items: center; padding: 0; transition: background-color .12s, color .12s;

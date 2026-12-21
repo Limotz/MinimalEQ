@@ -1,8 +1,7 @@
 # Aggiornamenti automatici
 
 > **La ricetta, ogni volta che pubblico una versione.** Il resto del documento spiega il perché;
-> questo pezzo è quello da seguire. Due repo: l'app in `C:\Dev\MinimalEQ`, il sito in
-> `C:\Dev\MinimalEQ-Web`.
+> questo pezzo è quello da seguire. Tutto sta su GitHub, nel repo pubblico `Limotz/MinimalEQ`.
 
 ### 1. Alza il numero di versione — tre file, lo stesso numero
 
@@ -22,48 +21,31 @@ npm run dist -- --notes "Cosa è cambiato in questa versione."
 Le `--notes` sono il testo che la gente legge nell'avviso dentro l'app: scrivile per loro, non per
 te. Finito, in `rust/release/` ci sono l'installer firmato, la sua firma e `latest.json`.
 
-### 3. Porta installer e manifest sul sito
-
-L'installer e il manifest stanno **entrambi sul sito**: il repo dell'app è privato, e gli allegati
-di un rilascio privato su GitHub non si scaricano senza credenziali — l'aggiornamento prenderebbe
-un 404.
+### 3. Salva il lavoro e crea il rilascio
 
 ```powershell
-copy C:\Dev\MinimalEQ\rust\release\MinimalEQ-Setup-2.0.1.exe C:\Dev\MinimalEQ-Web\public\updates\
-copy C:\Dev\MinimalEQ\rust\release\latest.json              C:\Dev\MinimalEQ-Web\public\updates\
-```
-
-### 4. Pubblica il sito
-
-```powershell
-cd C:\Dev\MinimalEQ-Web
-git add -A; git commit -m "MinimalEQ 2.0.1: installer e manifest"; git push
-```
-
-Un solo push porta su il file e il cartello che lo indica: non c'è la finestra in cui il manifest
-annuncia una versione che non si può ancora scaricare. Le versioni vecchie si possono lasciare in
-`public/updates/` (chi sta scaricando in quel momento non si interrompe) o cancellare dopo qualche
-giorno: l'unica che conta è quella nominata dal manifest.
-
-### 5. Controlla che sia andata
-
-```powershell
-curl.exe https://minimaleq.netlify.app/updates/latest.json
-```
-
-Deve rispondere col numero nuovo. Da qui in poi le copie installate se ne accorgono da sole entro
-sei ore, o subito dalla rotella → *Controlla aggiornamenti*.
-
-### 6. Salva il lavoro nell'app
-
-```powershell
-cd C:\Dev\MinimalEQ
 git add -A; git commit -m "MinimalEQ 2.0.1"; git tag v2.0.1; git push --follow-tags
 ```
 
+Su GitHub › Releases › *Draft a new release*: tag `v2.0.1`, allega
+`rust/release/MinimalEQ-Setup-2.0.1.exe` e pubblica. L'indirizzo dell'installer nel manifest è
+`https://github.com/Limotz/MinimalEQ/releases/download/v2.0.1/MinimalEQ-Setup-2.0.1.exe`: deve
+scaricarsi prima di andare avanti.
+
+### 4. Solo adesso annuncia la versione
+
+```powershell
+copy rust\release\latest.json updates\latest.json
+git add updates/latest.json; git commit -m "Aggiornamento: 2.0.1"; git push
+```
+
+L'app legge `https://raw.githubusercontent.com/Limotz/MinimalEQ/master/updates/latest.json`.
+GitHub lo tiene in cache qualche minuto; le copie installate se ne accorgono da sole entro sei ore,
+o subito dalla rotella › *Controlla aggiornamenti*.
+
 > **La regola da ricordare:** il manifest non deve mai dichiarare una versione il cui installer non
-> è ancora scaricabile. Copiando i due file insieme (passo 3) e pubblicandoli con un push solo
-> (passo 4) questo non può succedere — ed è il motivo per cui si fa così.
+> è ancora scaricabile. Pubblicando prima il rilascio (passo 3) e il manifest solo dopo (passo 4),
+> questo non può succedere.
 >
 > **E la chiave privata (`~/.tauri/minimaleq.key`) non si perde.** È l'unica cosa qui che non si
 > rimedia: senza di lei nessuna copia già installata potrà più aggiornarsi, mai.
@@ -129,28 +111,22 @@ In `rust/release/` trovi:
 
 | | cos'è | dove va |
 |---|---|---|
-| `MinimalEQ-Setup-2.0.1.exe` | l'installer, firmato | sito, `public/updates/` |
-| `latest.json` | il manifest che l'app legge | sito, `public/updates/` |
+| `MinimalEQ-Setup-2.0.1.exe` | l'installer, firmato | allegato del rilascio su GitHub |
+| `latest.json` | il manifest che l'app legge | `updates/latest.json` nel repo |
 | `MinimalEQ-Setup-2.0.1.exe.sig` | la firma | da nessuna parte: è già dentro `latest.json` |
 
-### Il sito (Netlify)
+### Dove stanno
 
-Il sito sta nel suo repo, `C:\Dev\MinimalEQ-Web` (Astro). **È già pronto**: il manifest va in
-`public/updates/latest.json`, e Astro copia `public/` dentro `dist/` così com'è, quindi quel file
-esce servito su `/updates/latest.json`. Il suo `netlify.toml` ha già l'intestazione che impedisce
-di metterlo in cache — senza quella, chi controlla continuerebbe a leggere la versione di prima.
+| | dove |
+|---|---|
+| `MinimalEQ-Setup-x.y.z.exe` | allegato del rilascio `vx.y.z` su GitHub |
+| `latest.json` | `updates/latest.json` nel repo, ramo `master` |
 
-Non c'è altro da fare sul sito: a ogni rilascio si sovrascrive quel file e si fa push.
-
-L'indirizzo è scritto in `src-tauri/tauri.conf.json` → `plugins.updater.endpoints`. Cambiarlo
-significa che le copie già installate continueranno a guardare il vecchio: se un giorno il sito si
-sposta, tieni in piedi un redirect da `/updates/latest.json`.
-
-Gli installer stanno sul sito e non su GitHub Releases perché **il repo dell'app è privato**: gli
-allegati di un rilascio privato vogliono le credenziali, e l'aggiornamento prenderebbe un 404.
-Se un giorno gli installer dovessero stare altrove (un repo pubblico, un CDN), la base
-dell'indirizzo che finisce nel manifest si cambia senza toccare il codice —
-`MEQ_UPDATE_URL_BASE=…` prima di `npm run dist`.
+L'indirizzo del manifest è scritto in `src-tauri/tauri.conf.json` → `plugins.updater.endpoints`.
+Cambiarlo significa che le copie già installate continueranno a guardare il vecchio. Fino alla
+2.0.9 era `minimaleq.netlify.app/updates/latest.json` (il sito): dalla 2.1.1 è GitHub, e la base
+dell'indirizzo dell'installer si cambia senza toccare il codice con `MEQ_UPDATE_URL_BASE=…`
+prima di `npm run dist`.
 
 ## Provarlo prima di pubblicare
 

@@ -12,7 +12,7 @@ Spotify with its sound, your game with its own, the rest of the PC with your bas
 ![Free](https://img.shields.io/badge/price-free-2ea043)
 [![Support on Ko-fi](https://img.shields.io/badge/support-Ko--fi-29abe0)](https://ko-fi.com/minimaleq)
 
-**[⬇ Download for Windows](https://github.com/Limotz/MinimalEQ/releases/latest)** · Coming soon to the Microsoft Store
+**[⬇ Download for Windows](https://github.com/Limotz/MinimalEQ/releases)** · Coming soon to the Microsoft Store
 
 <img src="docs/img/main-window.png" width="820" alt="The MinimalEQ window: a profile's EQ curve and the apps linked to it">
 
@@ -34,7 +34,7 @@ Spotify with its sound, your game with its own, the rest of the PC with your bas
 
 ## Install
 
-1. Download `MinimalEQ-Setup-2.1.1.exe` from the [Releases](https://github.com/Limotz/MinimalEQ/releases/latest) page and run it.
+1. Download `MinimalEQ-Setup-2.1.1.exe` from the [Releases](https://github.com/Limotz/MinimalEQ/releases) page and run it.
 2. On first launch the guided setup installs **VB-CABLE** by VB-Audio, the virtual audio cable that per-app EQ needs. It asks for administrator permission once.
 3. Create a profile, link your apps, close the window. Updates arrive by themselves.
 
