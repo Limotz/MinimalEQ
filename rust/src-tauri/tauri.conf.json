@@ -49,7 +49,9 @@
       "../../resources/icons/*": "resources/icons/",
       "../../resources/icon.png": "resources/icon.png"
     },
-    "copyright": "MinimalEQ",
+    "copyright": "Copyright 2026 Limotz and ZioMark",
+    "license": "PolyForm-Noncommercial-1.0.0",
+    "licenseFile": "../../resources/EULA.txt",
     "category": "Utility",
     "shortDescription": "Equalizzatore a profili",
     "longDescription": "Equalizzatore a profili con cambio automatico per app e giochi.",

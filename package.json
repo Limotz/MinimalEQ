@@ -4,7 +4,7 @@
   "version": "2.1.1",
   "description": "Equalizzatore a profili con cambio automatico per app e giochi",
   "author": "MinimalEQ",
-  "license": "UNLICENSED",
+  "license": "SEE LICENSE IN LICENSE.md",
   "private": true,
   "scripts": {
     "build": "node rust/scripts/prepare.mjs",

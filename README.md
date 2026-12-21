@@ -93,4 +93,8 @@ Made by **Limotz** and **ZioMark**, with the help of **Claude** (Anthropic) as a
 
 VB-CABLE is a product of [VB-Audio Software](https://vb-audio.com/Cable/). Headphone measurements come from [AutoEQ](https://github.com/jaakkopasanen/AutoEq).
 
-© 2026 Limotz. All rights reserved.
+## License
+
+MinimalEQ is **free for personal and other noncommercial use**: you can download it, use it and look at the code. You can change it and share it for free, keeping the license. You can’t sell it, or use it or its code to make money. The full terms are the [PolyForm Noncommercial License 1.0.0](LICENSE.md).
+
+Copyright © 2026 Limotz and ZioMark.
