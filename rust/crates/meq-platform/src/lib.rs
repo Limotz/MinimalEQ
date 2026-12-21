@@ -36,27 +36,36 @@ pub struct Paths {
 }
 
 /// La lingua dell'app, da quella del sistema: italiano se è italiano, altrimenti inglese.
-/// Su Windows è la lingua dell'interfaccia di Windows (quella dei menu), non il formato delle date
+/// Su Windows è la prima lingua di visualizzazione preferita dell'utente (Impostazioni › Lingua),
+/// letta con Win32_Globalization come tag BCP-47 ("it-IT", "en-US"…), non il formato delle date
 pub fn system_lang() -> meq_core::i18n::Lang {
     #[cfg(windows)]
     {
-        #[link(name = "kernel32")]
-        extern "system" {
-            fn GetUserDefaultUILanguage() -> u16;
-        }
-        // l'id della lingua principale sta nei 10 bit bassi: 0x10 = italiano
-        let id = unsafe { GetUserDefaultUILanguage() };
-        if id & 0x3FF == 0x10 {
-            meq_core::i18n::Lang::It
-        } else {
-            meq_core::i18n::Lang::En
-        }
+        meq_core::i18n::from_tag(&windows_ui_language().unwrap_or_default())
     }
     #[cfg(not(windows))]
     {
         let tag = std::env::var("LC_ALL").or_else(|_| std::env::var("LC_MESSAGES")).or_else(|_| std::env::var("LANG")).unwrap_or_default();
         meq_core::i18n::from_tag(&tag)
     }
+}
+
+/// la prima lingua dell'interfaccia scelta dall'utente in Windows, come tag ("it-IT")
+#[cfg(windows)]
+fn windows_ui_language() -> Option<String> {
+    use ::windows::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
+    use windows_core::PWSTR;
+    let (mut count, mut len) = (0u32, 0u32);
+    // prima chiamata: solo la lunghezza dell'elenco
+    unsafe { GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, None, &mut len) }.ok()?;
+    if len == 0 {
+        return None;
+    }
+    let mut buf = vec![0u16; len as usize];
+    unsafe { GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, Some(PWSTR(buf.as_mut_ptr())), &mut len) }.ok()?;
+    // elenco di tag separati da zeri: basta il primo
+    let first = buf.split(|&c| c == 0).next()?;
+    (!first.is_empty()).then(|| String::from_utf16_lossy(first))
 }
 
 /// Sceglie l'implementazione del sistema in uso. Non ci sono edizioni: quello che un sistema sa
