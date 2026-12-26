@@ -9,6 +9,7 @@ mod overlay;
 mod setup_run;
 mod tray;
 mod update;
+mod visitor;
 
 use crate::core::{Core, Shared};
 use meq_core::api::{BackendKind, BackendStatus};
@@ -340,6 +341,7 @@ pub fn run() {
                 WindowEvent::Destroyed => {
                     let mut c = shared.lock();
                     c.window_visible = false;
+                    c.dancing = false;
                     c.update_spectrum();
                     c.cancel_dialogs();
                     if let Some(an) = c.platform.analysis.clone() {
@@ -381,6 +383,8 @@ pub fn run() {
             commands::update_state,
             commands::update_check,
             commands::update_install,
+            commands::visitor_ready,
+            commands::visitor_dance,
         ])
         .build(tauri::generate_context!())
         .expect("MinimalEQ non si avvia")
@@ -416,6 +420,7 @@ fn wire_platform(app: &AppHandle, shared: &Shared) {
         let shared = shared.clone();
         platform.monitor.start(Box::new(move |snap| {
             shared.lock().engine.on_snapshot(snap);
+            visitor::on_snapshot(&shared);
         }));
     }
 

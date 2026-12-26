@@ -38,7 +38,7 @@ Il file è diviso in sezioni, ognuna con un titolo tra `=====`:
 Guarda queste cose nell'ordine.
 
 ### a) Versione
-Nella prima sezione: `versione 2.1.1`. Se è più vecchia dell'ultima uscita, la prima risposta è «aggiorna».
+Nella prima sezione: `versione 2.1.2`. Se è più vecchia dell'ultima uscita, la prima risposta è «aggiorna».
 
 ### b) Stato
 | Cosa c'è scritto | Cosa vuol dire |

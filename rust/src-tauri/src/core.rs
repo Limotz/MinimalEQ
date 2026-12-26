@@ -39,6 +39,10 @@ pub struct Core {
     /// finestra visibile e non ridotta a icona: lo spettro gira solo così
     pub window_visible: bool,
     pub window_minimized: bool,
+    /// quanta musica è suonata: dopo un po' arriva una sorpresa (`visitor.rs`)
+    pub music: crate::visitor::MusicClock,
+    /// il personaggio balla: gli serve il suono anche con lo spettro spento
+    pub dancing: bool,
     // ---------- finestre di messaggio ----------
     pub dialog_next: u64,
     pub dialog_waiting: HashMap<u64, Sender<usize>>,
@@ -62,6 +66,8 @@ impl Core {
             recheck_backend_at: None,
             window_visible: true,
             window_minimized: false,
+            music: Default::default(),
+            dancing: false,
             dialog_next: 1,
             dialog_waiting: HashMap::new(),
             pending_state: false,
@@ -116,12 +122,13 @@ impl Core {
     pub fn update_spectrum(&self) {
         let Some(spec) = self.platform.spectrum.as_ref() else { return };
         let e = &self.engine;
-        let on = e.settings().spectrum && self.window_visible && !self.window_minimized;
+        let on = (e.settings().spectrum || self.dancing) && self.window_visible && !self.window_minimized;
         spec.set_active(on);
         // motore nuovo attivo: un profilo con app mostra lo spettro delle sole sue app
         let p = e.selected_profile();
         let st = e.per_app();
-        let own = e.per_app_on()
+        let own = e.settings().spectrum
+            && e.per_app_on()
             && e.new_engine_on()
             && st.mode == meq_core::api::EngineMode::Exclusive
             && st.fallback.is_none()

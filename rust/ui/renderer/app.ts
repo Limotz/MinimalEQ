@@ -10,6 +10,7 @@ import { AppPicker } from './picker';
 import { AppInfo } from './appinfo';
 import { MessageDialogs } from './dialog';
 import { Tour, tourSeen } from './tour';
+import { Visitor } from './visitor';
 import { DONATE_CHOICES, donateDue, donateEvery, donateInit, donateShown, setDonateEvery, STORE_REVIEW } from './donate';
 import { $, el, ICONS, pill, svgIcon, type IconPath } from './ui';
 import { setLang, shownName, t, translatePage } from '../shared/i18n';
@@ -1428,11 +1429,15 @@ function armDonate(): void {
   donateTimer = window.setTimeout(askDonate, DONATE_AFTER_MS);
 }
 
+// c'è qualcosa aperto sopra la finestra principale
+function uiBusy(): boolean {
+  return tour.open || analysis.open || picker.open || dialogs.open || !$('setup').hidden || !$('supportAsk').hidden || panelOpen();
+}
+
 function askDonate(): void {
   if (document.hidden || !donateDue()) return;
-  const busy = tour.open || analysis.open || picker.open || dialogs.open || !$('setup').hidden || !$('supportAsk').hidden || panelOpen();
   // occupato: si riprova fra un po', sempre a finestra davanti
-  if (busy) { armDonate(); return; }
+  if (uiBusy()) { armDonate(); return; }
   donateShown();
   openSupportAsk();
 }
@@ -1721,6 +1726,7 @@ async function init(): Promise<void> {
   $('graph').focus({ preventScroll: true });
   donateInit();
   armDonate();
+  new Visitor(meq, uiBusy).start();
 }
 
 void init();

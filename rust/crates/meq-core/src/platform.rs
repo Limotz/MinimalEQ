@@ -176,6 +176,10 @@ pub trait AnalysisSource: Send + Sync {
     /// annulla
     fn stop(&self);
     fn on_data(&self, cb: AnalysisCb);
+    /// ascolta l'uscita per `secs` (bloccante): è musica? `false` anche dove non si può sapere
+    fn output_is_music(&self, _secs: std::time::Duration) -> bool {
+        false
+    }
 }
 
 /// Catalogo delle app installate per il selettore (nome leggibile + icona).

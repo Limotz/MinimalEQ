@@ -663,3 +663,22 @@ pub fn window_action(app: AppHandle, id: String) -> R<()> {
     }
     Ok(())
 }
+
+// ---------- la sorpresa (visitor.rs) ----------
+
+/// è suonata abbastanza musica, e sta suonando adesso?
+#[tauri::command]
+pub fn visitor_ready(shared: State<'_, Shared>) -> bool {
+    shared.lock().music.ready()
+}
+
+/// il personaggio è in scena (e intanto riceve lo spettro, per ballare a tempo) o se n'è andato
+#[tauri::command]
+pub fn visitor_dance(shared: State<'_, Shared>, on: bool) {
+    let mut c = shared.lock();
+    c.dancing = on;
+    if on {
+        c.music.reset();
+    }
+    c.update_spectrum();
+}

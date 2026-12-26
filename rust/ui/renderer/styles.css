@@ -902,3 +902,9 @@ label.set-row { cursor: pointer; }
 .prof-act.danger { color: var(--danger); }
 .prof-act-note { display: flex; gap: 6px; margin: 0; padding: 6px 10px 6px; color: var(--sub); font-size: 11px; line-height: 1.4; }
 .prof-act-note svg { margin-top: 1px; }
+
+/* la sorpresa dopo un po' di musica (visitor.ts): sta sul fondo della finestra, sotto ai pannelli */
+.visitor { position: fixed; bottom: 0; z-index: 5; pointer-events: none; }
+.visitor canvas { display: block; image-rendering: pixelated; }
+.visitor-hit { position: absolute; left: 20%; right: 20%; bottom: 0; height: 68%; pointer-events: auto; cursor: pointer; }
+.visitor.still { animation: fade .3s ease-out; }

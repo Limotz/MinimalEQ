@@ -68,6 +68,8 @@ const api: MeqApi = {
   revertProfile: name => done(act({ type: 'revertProfile', name })),
   // lo spettro arriva come array di byte: l'interfaccia vuole una Uint8Array
   onSpectrum: cb => on<number[]>('meq:spectrum', levels => cb(new Uint8Array(levels))),
+  visitorReady: () => call<boolean>('visitor_ready'),
+  visitorDance: on => call('visitor_dance', { on }),
   setSpectrum: on => done(act({ type: 'setSpectrum', on })),
   setEqualLoudness: on => done(act({ type: 'setEqualLoudness', on })),
   setLoudness: (on, level) => done(act({ type: 'setLoudness', on, level })),

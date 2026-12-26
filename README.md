@@ -8,7 +8,7 @@
 Spotify with its sound, your game with its own, the rest of the PC with your base profile.
 
 ![Windows 10 · 11](https://img.shields.io/badge/Windows-10%20%C2%B7%2011-0078d4)
-![Version 2.1.1](https://img.shields.io/badge/version-2.1.1-ff6a3d)
+![Version 2.1.2](https://img.shields.io/badge/version-2.1.2-ff6a3d)
 ![Free](https://img.shields.io/badge/price-free-2ea043)
 [![Support on Ko-fi](https://img.shields.io/badge/support-Ko--fi-29abe0)](https://ko-fi.com/minimaleq)
 [![Discord](https://img.shields.io/badge/chat-Discord-5865f2)](https://discord.gg/WBDk2EAtQZ)
@@ -35,7 +35,7 @@ Spotify with its sound, your game with its own, the rest of the PC with your bas
 
 ## Install
 
-1. Download `MinimalEQ-Setup-2.1.1.exe` from the [Releases](https://github.com/Limotz/MinimalEQ/releases) page and run it.
+1. Download `MinimalEQ-Setup-2.1.2.exe` from the [Releases](https://github.com/Limotz/MinimalEQ/releases) page and run it.
 2. On first launch the guided setup installs **VB-CABLE** by VB-Audio, the virtual audio cable that per-app EQ needs. It asks for administrator permission once. VB-CABLE is donationware: free to use, and if you find it useful you can support VB-Audio at [vb-cable.com](https://vb-audio.com/Cable/).
 3. Create a profile, link your apps, close the window. Updates arrive by themselves.
 
@@ -82,7 +82,7 @@ In `%APPDATA%\MinimalEQ\settings.json`. You can copy that file to another PC.
 
 ## Feedback
 
-MinimalEQ 2.1 is a beta and every report helps. Found a bug or have an idea? Tell us on [Discord](https://discord.gg/WBDk2EAtQZ) or [open an issue](https://github.com/Limotz/MinimalEQ/issues). For a bug, attach the diagnostics file (Settings › Export…).
+Every report helps make MinimalEQ better. Found a bug or have an idea? Tell us on [Discord](https://discord.gg/WBDk2EAtQZ) or [open an issue](https://github.com/Limotz/MinimalEQ/issues). For a bug, attach the diagnostics file (Settings › Export…).
 
 ## Support MinimalEQ
 

@@ -5,15 +5,16 @@
 use super::apps::AppWatcher;
 use super::excl::capture;
 use super::excl::wasapi::{self, Com};
-use crate::analysis::{BandAnalyzer, MAX_SECONDS, RATE};
+use crate::analysis::{classify, AppKind, BandAnalyzer, MAX_SECONDS, RATE};
 use meq_core::api::AnalysisMsg;
 use meq_core::model::CALL_APPS;
 use meq_core::platform::{AnalysisCb, AnalysisSource};
 use parking_lot::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::Win32::Media::Audio::*;
+use windows::Win32::System::Com::CLSCTX_ALL;
 use windows::Win32::System::Threading::WaitForSingleObject;
 
 /// una sessione di ascolto
@@ -131,7 +132,27 @@ impl Analysis {
 
 /// cattura stereo 48 kHz dell'app (e dei suoi sotto-processi) finché `stop`
 fn listen(pid: u32, an: &Mutex<BandAnalyzer>, stop: &AtomicBool) -> Result<(), String> {
-    let cl = capture::activate(pid, false)?;
+    pump(capture::activate(pid, false)?, an, &|| stop.load(Ordering::Acquire))
+}
+
+/// Che suono esce dal PC: qualche secondo dell'uscita predefinita, senza toccare le app (catturare
+/// un browser in chiamata può bloccargli il microfono). Vale come per un browser o un lettore.
+fn output_is_music(secs: Duration) -> Option<bool> {
+    let _com = Com::init();
+    let cl: IAudioClient = unsafe {
+        let dev = wasapi::enumerator().ok()?.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
+        dev.Activate(CLSCTX_ALL, None).ok()?
+    };
+    let an = Mutex::new(BandAnalyzer::new());
+    let end = Instant::now() + secs;
+    pump(cl, &an, &|| Instant::now() >= end).ok()?;
+    let an = an.into_inner();
+    // quasi tutto silenzio: troppo poco per dirlo
+    (an.useful_seconds() >= secs.as_secs_f64() / 2.0).then(|| classify(AppKind::Video, &an.traits()).1 == "musica")
+}
+
+/// dalla cattura all'analizzatore finché `stop`
+fn pump(cl: IAudioClient, an: &Mutex<BandAnalyzer>, stop: &dyn Fn() -> bool) -> Result<(), String> {
     let fmt = wasapi::float_format(RATE);
     unsafe {
         // loopback + evento + conversione automatica + ricampionamento di qualità
@@ -144,9 +165,9 @@ fn listen(pid: u32, an: &Mutex<BandAnalyzer>, stop: &AtomicBool) -> Result<(), S
             let cap: IAudioCaptureClient = cl.GetService().map_err(|_| meq_core::i18n::t("cattura non disponibile").to_string())?;
             cl.Start().map_err(|_| meq_core::i18n::t("cattura non avviata").to_string())?;
             let mut lr = vec![0f32; RATE as usize * 2];
-            while !stop.load(Ordering::Acquire) {
+            while !stop() {
                 WaitForSingleObject(ev, 100);
-                while !stop.load(Ordering::Acquire) {
+                while !stop() {
                     match cap.GetNextPacketSize() {
                         Ok(n) if n > 0 => {}
                         _ => break,
@@ -196,5 +217,9 @@ impl AnalysisSource for AnalysisHandle {
 
     fn on_data(&self, cb: AnalysisCb) {
         *self.0.cb.lock() = Some(Arc::new(cb));
+    }
+
+    fn output_is_music(&self, secs: Duration) -> bool {
+        output_is_music(secs).unwrap_or(false)
     }
 }

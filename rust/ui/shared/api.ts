@@ -70,6 +70,9 @@ export interface MeqApi {
   // spettro: livelli 0-255 (= -90..0 dB) su bande logaritmiche da 20 Hz a 20 kHz
   onSpectrum(cb: (levels: Uint8Array) => void): () => void;
   setSpectrum(on: boolean): Promise<void>;
+  // la sorpresa dopo un po' di musica (renderer/visitor.ts)
+  visitorReady(): Promise<boolean>;
+  visitorDance(on: boolean): Promise<void>;
   setEqualLoudness(on: boolean): Promise<void>;
   setLoudness(on: boolean, level: number): Promise<void>;
   setTips(on: boolean): Promise<void>;
