@@ -1,10 +1,10 @@
 {
   "version": "2.1.2",
   "notes": "Per-app EQ keeps a steady volume, even when other apps play at the same time. The app language follows your Windows display language. And if you listen to music for a while... someone may drop by.",
-  "pub_date": "2026-12-26T03:56:02.320Z",
+  "pub_date": "2026-12-26T04:53:24.527Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRcDFwcHltbHVQTzdpS0lEdUZVQmUrZElpMkM4bEpOOTA0dmZoWUxwMmlxT1FSV2JodXh1TFIzT1c2Q05yWmQ4ZzRmWHgwQjJaRGFsV2I0ZUt6TXlwNjhJL3h6QW1vc2dJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MjU3MzYyCWZpbGU6TWluaW1hbEVRXzIuMS4yX3g2NC1zZXR1cC5leGUJdmVyc2lvbjoyLjEuMgp0S00zOTNGLzFGN003REU3dW10SVFTRnVZQU15cHRzVGpZYlE5Z0k2OXlwMVRsVTJYYzVtVHNmclhjaVFodmRCc3JWU0U0N1RhemFKRVQwcE14dExBZz09Cg==",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRcDFwcHltbHVQTzJlSlM2WFF4ckNyVUVCMVdrSnlpMFYzbDZ3Vm9Uc3JGVytzZTBUQlgxeUgvOGlpVnVpaUkxKzNvYVJUWHlIMThFRDdIOXJsdlA4aC9DMmxtTzl3aFEwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MjYwODA0CWZpbGU6TWluaW1hbEVRXzIuMS4yX3g2NC1zZXR1cC5leGUJdmVyc2lvbjoyLjEuMgp0USsybVNNOFo3VUdwb3BhR3hGVXVCMks5UmFjME90Z3p2L1BidkpJdVRReGtZRHBuV0Yrayt0WmJBZklucW9zTmZROTF5MjRlMnVTYTZRWGFIWERBQT09Cg==",
       "url": "https://github.com/Limotz/MinimalEQ/releases/download/v2.1.2/MinimalEQ-Setup-2.1.2.exe"
     }
   }

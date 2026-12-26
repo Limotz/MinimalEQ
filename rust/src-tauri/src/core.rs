@@ -133,7 +133,10 @@ impl Core {
             && st.mode == meq_core::api::EngineMode::Exclusive
             && st.fallback.is_none()
             && !p.apps.is_empty()
-            && p.name != e.settings().default_profile;
+            && p.name != e.settings().default_profile
+            // il personaggio balla con quello che suona davvero, anche se non è un'app di questo
+            // profilo (il grafico intanto resta fermo: lo decide la pagina)
+            && !(self.dancing && !e.playing().iter().any(|x| p.apps.contains(x)));
         spec.set_channel(if own { Some(p.name.as_str()) } else { None });
     }
 
