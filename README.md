@@ -90,7 +90,7 @@ MinimalEQ is free and will stay free. If it's useful to you, [buy me a coffee on
 
 ## For developers
 
-How it works inside, how the audio flows and the security details: [docs/architettura.md](docs/architettura.md). How to build it: [rust/README.md](rust/README.md). Both are in Italian.
+How to build it: [rust/README.md](rust/README.md). How to help: [CONTRIBUTING.md](CONTRIBUTING.md). How the audio flows and the security details: [docs/architettura.md](docs/architettura.md) (in Italian).
 
 ## Credits
 

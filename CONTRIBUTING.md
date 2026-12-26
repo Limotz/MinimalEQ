@@ -1,158 +1,136 @@
-# Lavorare su MinimalEQ
+# Contributing to MinimalEQ
 
-Questo documento è per chi mette le mani nel codice: **le regole da rispettare perché non si rompa
-niente**, cosa è coperto da prove automatiche e cosa invece va collaudato a mano.
+Thanks for helping! You don't need to write code to be useful: a clear bug report is worth a lot.
 
-Per prerequisiti e comandi: [`rust/README.md`](rust/README.md). Per il quadro d'insieme e come
-funziona l'audio: [`README.md`](README.md).
+- **Found a bug or have an idea?** [Open an issue](https://github.com/Limotz/MinimalEQ/issues) or tell us on [Discord](https://discord.gg/WBDk2EAtQZ). For bugs, add your MinimalEQ and Windows versions, your headphones or speakers, and the diagnostics file exported right after the problem (Settings → Help → Diagnostics → Export…).
+- **Want to change the code?** For anything bigger than a small fix, open an issue first so we can agree on the direction.
+- **License:** MinimalEQ is under the [PolyForm Noncommercial License](LICENSE.md). You can read, use and modify it, but not for commercial purposes.
+
+The rest of this page is for people working on the code: the rules that keep things from breaking, what the automatic tests cover and what has to be checked by hand.
+
+Code comments and most of the technical documents are in Italian. Issues and pull requests in English or Italian are both fine. To set up your PC and build the app, see [`rust/README.md`](rust/README.md); for how the audio works, see [`docs/architettura.md`](docs/architettura.md) (in Italian).
 
 ---
 
-## 1. Dove sta cosa
+## Quick start
 
-| la cosa è… | va in |
+You need Windows 10 or 11, Rust, the Visual Studio C++ build tools and Node.js.
+
+```bash
+npm install                  # from the repository root
+cd rust
+node scripts/prepare.mjs     # builds the interface
+cargo run                    # builds and starts the app
+```
+
+Before opening a pull request:
+
+```bash
+cd rust
+cargo test --workspace
+cargo clippy --workspace --all-targets
+node scripts/i18n-check.mjs  # lists texts without an English translation
+cd ..
+npm run typecheck
+```
+
+---
+
+## 1. Where things go
+
+| If it is… | it goes in |
 |---|---|
-| dati, regole, calcoli, niente I/O | `rust/crates/meq-core` (e scrivici una prova) |
-| parla col sistema operativo | `rust/crates/meq-platform`, dietro un tratto di `platform.rs` |
-| riguarda finestra, comandi, icona, dialoghi | `rust/src-tauri` |
-| si vede nella pagina | `rust/ui/renderer` |
-| dati/DSP/contratto che servono **anche** alla pagina | `rust/ui/shared` **e** `meq-core` (vedi §2) |
+| data, rules, maths, no I/O | `rust/crates/meq-core` (and write a test for it) |
+| talking to the operating system | `rust/crates/meq-platform`, behind a trait in `platform.rs` |
+| about windows, commands, the tray icon, dialogs | `rust/src-tauri` |
+| visible on the page | `rust/ui/renderer` |
+| needed by the page **and** the native side | `rust/ui/shared` and `meq-core` (see section 2) |
 
-Se una cosa può stare in `meq-core`, mettila lì: è l'unica parte che si prova in automatico e
-l'unica che non dipende né dal sistema né dall'interfaccia.
+If something can live in `meq-core`, put it there: it depends on neither the system nor the interface, so it is the easiest part to test.
 
 ---
 
-## 2. Tre file esistono in doppio, e devono restare d'accordo
+## 2. What Rust and TypeScript share
 
-`model`, `dsp` e `api` esistono in Rust (`meq-core/src/`) e in TypeScript (`rust/ui/shared/`).
-Non è una svista: il nativo decide e applica, ma la pagina deve validare gli stessi dati e
-disegnare la stessa curva che si sente. Se tocchi uno, controlla il gemello.
+**Types are generated.** The types in `rust/ui/shared/gen/` come from the Rust ones through [ts-rs](https://github.com/Aleph-Alpha/ts-rs). Never edit them by hand: change the Rust type, then run `node rust/scripts/prepare.mjs` or `cargo test`.
 
-| Rust | TypeScript | cosa deve combaciare |
+**Two files are written twice and must agree.** The native side decides and applies, but the page has to check the same data and draw the same curve you hear. If you touch one, check its twin:
+
+| Rust | TypeScript | What must match |
 |---|---|---|
-| `meq-core/src/model.rs` | `ui/shared/model.ts` | nomi dei campi, limiti, elenco app di chiamata |
-| `meq-core/src/dsp.rs` | `ui/shared/dsp.ts` | la curva dei filtri, cifra per cifra |
-| `meq-core/src/api.rs` | `ui/shared/api.ts` | nomi dei campi di stato e nomi dei canali |
+| `meq-core/src/model.rs` | `ui/shared/model.ts` | limits, default values, the list of call apps |
+| `meq-core/src/dsp.rs` | `ui/shared/dsp.ts` | the filter curve, digit by digit |
 
-Dopo aver toccato `rust/ui/**`, rilancia `node rust/scripts/prepare.mjs`: altrimenti l'app usa
-ancora l'interfaccia compilata di prima.
+After changing anything in `rust/ui/`, run `node rust/scripts/prepare.mjs` again, or the app keeps using the interface built before.
 
-Della pagina `build.mjs` cambia tre cose, e **si lamenta se non le trova** (così un cambio in
-`index.html` non passa inosservato): toglie il `<meta>` della CSP (la mette Tauri
-nell'intestazione, col suo nonce), carica `bridge.js` prima di `app.js`, aggiunge
-`data-tauri-drag-region` alla barra del titolo.
+`build.mjs` also adjusts `index.html` (it removes the CSP `<meta>`, which Tauri sends as a header, loads `bridge.js` before `app.js` and makes the title bar draggable). It **stops with an error** if it can't find those lines, so a change in the page doesn't go unnoticed.
 
 ---
 
-## 3. Aggiungere un'azione (IPC): quattro posti
+## 3. Adding an action
 
-1. `rust/ui/shared/api.ts` → la costante in `CH` e il metodo in `MeqApi`
-2. `rust/src-tauri/src/commands.rs` → il comando, **con la sua validazione**
-3. `rust/src-tauri/src/lib.rs` → il nome dentro `tauri::generate_handler![…]`
-4. `rust/ui/bridge.ts` → la chiamata `call('nome_comando', { … })`
+Most actions go through one command, `dispatch`, with a closed list of actions:
 
-I nomi: in TypeScript `camelCase`, in Rust `snake_case`. Tauri converte da solo gli argomenti da
-`camelCase` a `snake_case`, ma **il nome del comando no**: va scritto in `snake_case` nel ponte.
-Attenzione alle parole riservate di Rust: `final` è diventato `finalEdit`/`final_edit`.
+1. `meq-core/src/action.rs`: add the variant to `Action` and handle it in `run`, **checking its arguments**.
+2. `ui/shared/api.ts`: add the method to `MeqApi`.
+3. `ui/bridge.ts`: call `act({ type: 'yourAction', … })`.
 
-Per controllare di non aver dimenticato un pezzo: i metodi di `MeqApi` devono comparire tutti in
-`bridge.ts`, e tutti i comandi chiamati devono stare in `generate_handler!`.
+If the action needs the shell (file dialogs, hotkeys, updates…), it gets its own command instead:
 
-**Mai un canale generico.** Niente "esegui questo" o "leggi questo file": un comando per azione,
-ognuno che valida i suoi argomenti.
+1. `src-tauri/src/commands.rs`: the command, **checking its arguments**.
+2. `src-tauri/src/lib.rs`: its name inside `tauri::generate_handler![…]`.
+3. `ui/shared/api.ts` and `ui/bridge.ts`: the method, and `call('your_command', { … })`.
 
----
+Tauri converts argument names from `camelCase` to `snake_case`, but **not the command name**: write that in `snake_case` in the bridge.
 
-## 4. Il lock non si tiene mai durante un'attesa
-
-Lo stato sta in un solo `Arc<Mutex<Core>>`. Regola fissa: **si prende il lock solo per leggere o
-aggiornare lo stato, mai mentre si aspetta qualcosa.**
-
-Finestre di scelta file, lettura del catalogo delle app (fino a 45 s), installazioni (fino a 12
-minuti) e letture del registro girano tutti su thread di lavoro: i comandi lunghi sono `async` e
-usano l'aiutante `blocking(…)` in `commands.rs`. Se aggiungi qualcosa che può durare, fai lo stesso.
+**Never add a generic channel.** No "run this" or "read this file": every action has a name and checks what it receives.
 
 ---
 
-## 5. I tempi non usano timer che si richiamano da soli
+## 4. Texts and translations
 
-Le scadenze (`apply_at`, `push_at`) le controlla **un solo filo** ogni 16 ms, in `start_ticker`:
-60 ms durante il trascinamento, 50 ms verso il motore, 600 ms per il salvataggio, 16 ms per
-l'invio dello stato. Se ti serve una nuova scadenza, aggiungila lì, non con un thread che dorme.
+The Italian text in the code is also the key for its translation. English lives in `rust/ui/shared/i18n.en.ts` (page) and `rust/crates/meq-core/src/i18n_en.rs` (native side). Add the English text whenever you add or change an Italian one, then run `node rust/scripts/i18n-check.mjs`. It always lists "Preamp" and "dB", which are the same in both languages: anything else is missing.
 
 ---
 
-## 6. I numeri devono uscire come in JavaScript
+## 5. Never hold the lock while waiting
 
-`meq_core::dsp::to_fixed` riproduce `Number.prototype.toFixed` (la metà si arrotonda allontanandosi
-da zero; Rust userebbe il pari più vicino). Serve perché i valori calcolati dal nativo e
-dall'interfaccia devono combaciare cifra per cifra — ed è una prova automatica. Usa `to_fixed`
-ovunque un numero finisca in un file o in un comando, mai `format!("{:.1}")`.
+The state lives in a single lock. **Take it only to read or update the state, never while waiting for something.**
 
----
-
-## 7. Il formato su disco non si tocca
-
-`Settings` e `Profile` usano `#[serde(rename_all = "PascalCase")]` per restare compatibili con il
-`settings.json` della 1.x e della 2.0. Se aggiungi un campo: dallo stesso nome che ha in
-`model.ts`, e assicurati che `sanitize_settings` gli dia un valore di ripiego, perché il file può
-arrivare da una versione più vecchia.
-
-Le chiavi che non servono più **si ignorano, non si rifiutano**: un file scritto da una versione
-nuova deve restare leggibile da una vecchia e viceversa. (Es. `PerApp`, che era l'interruttore
-dell'EQ per app prima che diventasse sempre attivo.)
+File dialogs, reading the app catalog and installations can take from seconds to minutes, so they run on worker threads: long commands are `async` and use the `blocking(…)` helper in `commands.rs`. Do the same for anything that may take time.
 
 ---
 
-## 8. Aggiungere un sistema operativo
+## 6. Deadlines live in one place
 
-Si implementano i tratti di `meq-core/src/platform.rs` in un nuovo file di `meq-platform`, e lo si
-aggancia in `load_platform`. Il resto dell'app non cambia di una riga.
-
-I tratti opzionali (`per_app`, `spectrum`, `analysis`, `catalog`, `setup`) sono `Option`: quello
-che un sistema non sa fare resta `None`, e l'interfaccia nasconde da sé la funzione. È così che
-l'EQ per app è "sempre attivo su Windows e assente altrove" senza un solo `if` sul sistema nel
-codice dell'app.
+Short deadlines (applying a change, updating the engine, sending the state to the page) are checked by **one thread** every 16 ms, in `start_ticker`. If you need a new one, add it there instead of starting a thread that sleeps.
 
 ---
 
-## 9. Prove automatiche
+## 7. Numbers must come out as in JavaScript
 
-`cargo test --workspace` esegue **65 prove** (32 in `meq-core`, 33 in `meq-platform`), scritte sul
-comportamento vero, non sui dettagli interni:
-
-- regole del cambio automatico (app in primo piano, app che suona, ultima usata);
-- modifiche "in prova": su disco va la versione salvata finché non premi Salva; tornare al valore
-  di partenza non lascia modifiche in sospeso;
-- i canali dell'EQ per app annullano esattamente la curva del profilo di base;
-- l'EQ per app è attivo dove c'è il motore e spento dove non c'è, senza impostazioni;
-- rinomina che aggiorna predefinito, manuale, attivo e selezionato;
-- import che non sovrascrive mai e non ruba le app ad altri profili;
-- `settings.json` rovinato o di una versione vecchia (`Flat` → `Predefinito`);
-- i passi della configurazione guidata e i loro messaggi d'errore, compreso il caso
-  "l'esclusiva non si apre";
-- allineamento delle catture, ricampionamento e filtri del motore in esclusiva;
-- catalogo delle app, analisi intelligente, spettro, verifica delle firme digitali.
-
-Il livello Tauri (`src-tauri`) non ha prove automatiche: lì la verifica è a mano.
+`meq_core::dsp::to_fixed` reproduces `Number.prototype.toFixed`, so that numbers written by the native side match, digit by digit, the ones shown on the page. Use it wherever a number ends up in a file or a command, never `format!("{:.1}")`.
 
 ---
 
-## 10. Stato: cosa è provato e cosa no
+## 8. Don't break the settings file
 
-**Provato:** compilazione senza avvisi, le 65 prove, avvio dell'app con interfaccia disegnata
-correttamente, lettura/scrittura delle impostazioni, ~34,6 MB di RAM misurati.
+`Settings` and `Profile` use `#[serde(rename_all = "PascalCase")]` to stay compatible with the `settings.json` of older versions. If you add a field, make sure `sanitize_settings` gives it a fallback value: the file may come from an older version.
 
-**Mai eseguito davvero:** la costruzione dell'installer, e l'installazione di VB-CABLE con la
-richiesta UAC (provabile solo su un PC che non lo ha già). Chi ci mette mano per primo collauda.
+Keys that are no longer used are **ignored, not rejected**: files must stay readable between older and newer versions.
 
-**Da sapere:**
+---
 
-- la notifica "continuo a funzionare qui" quando l'app si nasconde nell'area di notifica è una
-  notifica di sistema: Windows la mostra solo alle app **installate**, quindi in sviluppo può non
-  comparire;
-- l'interfaccia gira in WebView2, quindi segue gli aggiornamenti di Windows invece di avere il suo
-  Chromium: su Linux (WebKitGTK) e macOS (WKWebView) il CSS potrebbe richiedere ritocchi;
-- **macOS** non è una priorità: manca l'audio e il clic sull'icona nel Dock;
-- **Linux** è scritto ma non è mai stato provato su una macchina vera.
+## 9. Other operating systems
+
+MinimalEQ is made for Windows. The code for Linux exists but has never been tried on a real machine, and on macOS the audio part is missing.
+
+To add a system, implement the traits in `meq-core/src/platform.rs` in a new file of `meq-platform`, and connect it in `load_platform`. Optional features (`per_app`, `spectrum`, `analysis`, `catalog`, `setup`) are `Option`: leave what the system can't do as `None`, and the interface hides it.
+
+---
+
+## 10. Tests
+
+`cargo test --workspace` covers the behaviour that matters most: automatic profile switching, unsaved edits, importing profiles, damaged or old settings files, guided setup, per-app EQ (alignment, level and cancellation), filters, smart analysis, the app catalog and signature checks.
+
+**The window, the tray icon, the installer and real audio have to be checked by hand.** If you touch the audio engine, listen to an app with its own profile while something else is playing, and check `%APPDATA%\MinimalEQ\engine.log`.
